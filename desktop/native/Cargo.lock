@@ -2464,6 +2464,7 @@ dependencies = [
  "es-core",
  "es-i18n",
  "es-shell",
+ "es-update",
  "futures",
  "gpui-kit",
  "image",

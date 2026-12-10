@@ -14,7 +14,8 @@ use es_shell::server::{self, Event, LocalServer, StartOptions};
 use es_shell::{Dirs, sessions};
 use futures::StreamExt;
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::{Theme as KitTheme, ThemeMode};
+use gpui_kit::component::notification::Notification;
+use gpui_kit::component::{Theme as KitTheme, ThemeMode, WindowExt};
 use gpui_kit::*;
 
 use crate::images::ServerImages;
@@ -70,6 +71,8 @@ pub struct EasyStudy {
     auto_connect: bool,
     /// A smoke run (smoke.rs): it connects by itself or through the chooser, never from the saved choice.
     pub smoke: crate::smoke::Smoke,
+    /// In-app updates (updates.rs).
+    pub updates: Entity<crate::updates::Updates>,
     _subs: Vec<Subscription>,
 }
 
@@ -92,6 +95,22 @@ impl EasyStudy {
             }));
         }
         subs.push(cx.observe_window_appearance(window, |this, window, cx| this.apply_theme(window, cx)));
+        let updates = cx.new(|cx| crate::updates::Updates::new(dirs.clone(), &config, smoke.on(), cx));
+        subs.push(cx.observe(&updates, |_, _, cx| cx.notify()));
+        subs.push(cx.subscribe_in(&updates, window, |_, _, event: &crate::updates::UpdatesEvent, window, cx| {
+            let note = match event {
+                crate::updates::UpdatesEvent::Info(text) => Notification::info(text.clone()),
+                crate::updates::UpdatesEvent::Error(text) => Notification::error(text.clone()),
+            };
+            window.push_notification(note, cx);
+        }));
+        if let Some(text) = updates.update(cx, |u, _| u.welcome.take()) {
+            cx.spawn_in(window, async move |_, cx| {
+                let _ = cx.update(|window, cx| window.push_notification(Notification::info(text), cx));
+            })
+            .detach();
+        }
+        let config = config::load(&dirs);
         let mode = if config.mode == "remote" { Mode::Remote } else { Mode::Local };
         let mut this = EasyStudy {
             dirs,
@@ -115,6 +134,7 @@ impl EasyStudy {
             attempt: 0,
             auto_connect: false,
             smoke,
+            updates,
             _subs: subs,
         };
         this.apply_theme(window, cx);
@@ -187,6 +207,13 @@ impl EasyStudy {
                 self.connect_remote(url, Some(code), self.remember, window, cx);
             }
         }
+    }
+
+    /// This computer's server again (an update that could not be installed had stopped it).
+    pub fn reconnect_local(&mut self, remember: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.connection = None;
+        self.images.set_client(None);
+        self.connect_local(remember, window, cx);
     }
 
     fn connect_local(&mut self, remember: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -538,15 +565,22 @@ impl Render for EasyStudy {
             Some(workspace) => workspace.clone().into_any_element(),
             None => self.render_chooser(window, cx).into_any_element(),
         };
+        let banner = self.render_update_banner(cx);
         div()
             .id("easy-study")
+            .flex()
+            .flex_col()
             .key_context("EasyStudy")
             .on_action(cx.listener(Self::change_connection))
             .on_action(cx.listener(Self::open_settings))
+            .on_action(cx.listener(|this, _: &crate::CheckForUpdates, _, cx| {
+                this.updates.update(cx, |u, cx| u.check(es_update::How::Manual, cx));
+            }))
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(body)
+            .children(banner)
+            .child(div().flex_1().min_h_0().child(body))
     }
 }
 

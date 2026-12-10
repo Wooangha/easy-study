@@ -32,6 +32,7 @@ pub mod settings;
 pub mod smoke;
 pub mod versions;
 pub mod state;
+pub mod updates;
 pub mod viewer;
 pub mod workspace;
 
@@ -46,7 +47,7 @@ pub const IDENTIFIER: &str = match option_env!("ES_IDENTIFIER") {
 /// The app's version (package.json, build.rs).
 pub const VERSION: &str = env!("ES_VERSION");
 
-actions!(easy_study, [Quit, ChangeConnection, OpenSettings]);
+actions!(easy_study, [Quit, ChangeConnection, OpenSettings, CheckForUpdates]);
 
 /// The app: its window, until it is closed.
 pub fn run() {
@@ -59,6 +60,8 @@ pub fn run() {
     let smoke = smoke::Smoke::from_env();
     // A second launch brings the running copy to the front and ends here (not a smoke run: handed over, it would
     // exit 0 without testing anything).
+    // After an update: the copy that installed this one may still be quitting.
+    es_shell::instance::wait_for_previous(std::time::Duration::from_secs(20));
     let instance = match smoke.on() {
         true => None,
         false => match es_shell::instance::claim(&dirs.config_dir()) {
@@ -107,6 +110,7 @@ pub fn run() {
         cx.set_menus(vec![
             Menu { name: "easy-study".into(), disabled: false, items: vec![
                     MenuItem::action(m.settings.open, OpenSettings),
+                    MenuItem::action(m.update.menu_check, CheckForUpdates),
                     MenuItem::action(m.main.change_connection, ChangeConnection),
                     MenuItem::separator(),
                     MenuItem::action("Quit", Quit),

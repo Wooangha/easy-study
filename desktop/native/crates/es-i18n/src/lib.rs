@@ -233,8 +233,70 @@ pub struct Texts {
     /// Recording a lecture (DESIGN §22): the 녹음 tab, the recorder bar and strip, speech recognition, the transcript,
     /// playback.
     pub recording: Recording,
+    /// In-app updates (DESIGN §24): the banner over the window, 설정 › 정보, the menu.
+    pub update: Update,
     /// Dates.
     pub format: Format,
+}
+
+pub struct Update {
+    // What went wrong (es_update::Problem): never an error's own text (paths, user names).
+    pub network: &'static str,
+    pub no_file: &'static str,
+    pub signature: &'static str,
+    pub wrong_file: &'static str,
+    pub mac_permission: &'static str,
+    pub appimage_permission: &'static str,
+    pub installer: &'static str,
+    pub other: &'static str,
+    // Why this copy updates from the release page (es_update::Reason), or not at all (a trial build).
+    pub reason_move_app: &'static str,
+    pub reason_extracted: &'static str,
+    pub reason_deb: &'static str,
+    pub reason_rpm: &'static str,
+    pub reason_arch: &'static str,
+    pub reason_installer: &'static str,
+    pub reason_dev: &'static str,
+    pub reason_trial: &'static str,
+    /// 설정 › 정보's row and its controls.
+    pub title: &'static str,
+    pub check: &'static str,
+    /// The app menu's entry.
+    pub menu_check: &'static str,
+    pub auto_check: &'static str,
+    pub install_restart: &'static str,
+    pub later: &'static str,
+    pub open_download: &'static str,
+    pub release_notes: &'static str,
+    // The state, in the banner and in 설정.
+    pub checking: &'static str,
+    pub not_checked: &'static str,
+    /// (this version)
+    pub latest: fn(&str) -> String,
+    /// (found version, this version)
+    pub available: fn(&str, &str) -> String,
+    /// (percent, when the size is known)
+    pub downloading: fn(Option<u32>) -> String,
+    /// (version)
+    pub downloaded: fn(&str) -> String,
+    /// (version)
+    pub installing: fn(&str) -> String,
+    /// (text)
+    pub could_not_check: fn(&str) -> String,
+    pub failed: fn(&str) -> String,
+    /// (this version) The install of the last launch did not take.
+    pub did_not_take: fn(&str) -> String,
+    /// (this version) The first launch after an update.
+    pub updated: fn(&str) -> String,
+    /// macOS, after an update: the microphone permission may be asked again (a new signature).
+    pub mac_mic_hint: &'static str,
+    /// Before an install that would stop an answer or an upload.
+    pub confirm_title: &'static str,
+    pub busy_warning: &'static str,
+    /// No install while a recording runs (the audio would stop).
+    pub blocked_recording: &'static str,
+    /// (why it waits) The download is kept for later.
+    pub kept_download: fn(&str) -> String,
 }
 
 pub struct Common {

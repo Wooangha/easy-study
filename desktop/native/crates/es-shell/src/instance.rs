@@ -37,6 +37,32 @@ pub struct Instance {
     file: PathBuf,
 }
 
+/// Set on the copy an update relaunches: the pid of the copy that installed it and is quitting. The new copy waits for
+/// it to end before it claims (wait_for_previous), or it would hand over to the copy that is going away.
+pub const RELAUNCH_ENV: &str = "EASY_STUDY_DESKTOP_RELAUNCHED_FROM";
+
+/// A relaunched copy (RELAUNCH_ENV) waits up to `limit` for the previous one to end.
+pub fn wait_for_previous(limit: Duration) {
+    let Some(pid) = std::env::var(RELAUNCH_ENV).ok().and_then(|p| p.parse::<u32>().ok()) else { return };
+    let start = std::time::Instant::now();
+    while alive(pid) && start.elapsed() < limit {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[cfg(unix)]
+fn alive(pid: u32) -> bool {
+    // SAFETY: signal 0 only checks that the process exists.
+    let r = unsafe { libc::kill(pid as libc::pid_t, 0) };
+    r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+/// Windows relaunches through the installer, after the app has quit.
+#[cfg(not(unix))]
+fn alive(_pid: u32) -> bool {
+    false
+}
+
 /// Hands over to a running copy, or becomes the one (`config_dir` is the app's settings folder).
 pub fn claim(config_dir: &Path) -> Claim {
     let file = config_dir.join(FILE);

@@ -12,7 +12,7 @@ use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::radio::Radio;
-use gpui_kit::component::{ActiveTheme, Sizable, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -381,6 +381,7 @@ impl SettingsView {
                     .into_any_element(),
             ));
         }
+        let updates = self.app().map(|app| Self::update_row(app, cx));
         let keys = shortcut_keys();
         let shortcuts = v_flex().gap_1().children(m.keys.iter().zip(keys.iter()).map(|(what, keys)| {
             h_flex()
@@ -389,7 +390,57 @@ impl SettingsView {
                 .child(div().w(px(150.)).flex_none().font_family(theme.mono_font_family.clone()).text_color(theme.muted_foreground).child(*keys))
                 .child(div().child(*what))
         }));
-        v_flex().gap_5().child(versions).child(field(m.shortcuts, Some(m.shortcuts_hint), shortcuts, cx)).into_any_element()
+        v_flex().gap_5().child(versions).children(updates).child(field(m.shortcuts, Some(m.shortcuts_hint), shortcuts, cx)).into_any_element()
+    }
+
+    /// 업데이트: the state, 업데이트 확인, the install or the release page, the automatic checks.
+    fn update_row(app: Entity<EasyStudy>, cx: &mut Context<Self>) -> AnyElement {
+        use es_update::{Install, Phase};
+        let m = &es_i18n::msg().update;
+        let theme = cx.theme().clone();
+        let u = app.read(cx).updates.read(cx);
+        let (enabled, install, phase, status, reason, auto, url, notes) =
+            (u.enabled(), u.install, u.phase, u.status(), u.reason, u.auto, u.release_url(), u.notes());
+        let updates = app.read(cx).updates.downgrade();
+        let mut body = v_flex().gap_2();
+        if !enabled {
+            body = body.children(reason.map(|r| hint(r, cx)));
+            return field(m.title, None, body, cx).into_any_element();
+        }
+        let busy = matches!(phase, Phase::Checking | Phase::Downloading | Phase::Installing);
+        let target = updates.clone();
+        let mut buttons = h_flex().gap_2().flex_wrap().child(Button::new("settings-update-check").small().outline().label(m.check).disabled(busy).on_click(move |_, _, cx| {
+            let _ = target.update(cx, |u, cx| u.check(es_update::How::Manual, cx));
+        }));
+        if matches!(phase, Phase::Available | Phase::Downloaded) {
+            let app = app.downgrade();
+            let label = if install == Install::InApp { m.install_restart } else { m.open_download };
+            buttons = buttons.child(Button::new("settings-update-install").small().primary().label(label).on_click(move |_, window, cx| {
+                let _ = app.update(cx, |a, cx| a.install_update(window, cx));
+            }));
+        } else if phase == Phase::Error || install != Install::InApp {
+            buttons = buttons.child(Button::new("settings-update-page").small().ghost().label(m.open_download).on_click(move |_, _, cx| cx.open_url(&url)));
+        }
+        body = body.child(div().text_sm().child(status));
+        if let Some(notes) = notes.filter(|_| matches!(phase, Phase::Available | Phase::Downloaded)) {
+            body = body.child(
+                v_flex()
+                    .gap_1()
+                    .p_2()
+                    .rounded_md()
+                    .bg(theme.muted)
+                    .text_xs()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(m.release_notes))
+                    .child(div().text_color(theme.muted_foreground).child(notes)),
+            );
+        }
+        body = body.child(buttons).children(reason.map(|r| hint(r, cx)));
+        let target = updates;
+        body = body.child(Checkbox::new("settings-update-auto").label(m.auto_check).checked(auto).on_click(move |on: &bool, _, cx| {
+            let on = *on;
+            let _ = target.update(cx, |u, cx| u.set_auto(on, cx));
+        }));
+        field(m.title, None, body, cx).into_any_element()
     }
 }
 

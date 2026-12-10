@@ -72,6 +72,7 @@ pub const STRIP_ENV: &[&str] = &[
     "EASY_STUDY_DESKTOP_SMOKE_WRITE",
     "NODE_OPTIONS",
     "WATCH_REPORT_DEPENDENCIES",
+    crate::instance::RELAUNCH_ENV,
 ];
 
 /// The variable that turns the bundled server's share mode on (server/desktop.ts desktopServerOptions).

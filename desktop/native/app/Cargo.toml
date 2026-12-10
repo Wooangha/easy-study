@@ -21,6 +21,7 @@ es-shell.workspace = true
 es-api.workspace = true
 es-core.workspace = true
 es-audio.workspace = true
+es-update.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 url.workspace = true
