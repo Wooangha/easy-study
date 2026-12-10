@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use es_core::annotation_store::{
-    AfterEvent, AfterFailure, DocAnnotations, Failure, KEEP_RADIUS, MAX_LOAD_RADIUS, NETWORK_RETRY_MS, Notice, Patch, Refusal,
+    AfterEvent, AfterFailure, DocAnnotations, Failure, KEEP_RADIUS, MAX_LOAD_RADIUS, NETWORK_RETRY_MS, Notice, Patch, Refusal, Step,
 };
 use es_core::annotations::{RECORDING_STAMP_BYTES, annotation_bytes, applied, empty_slide_annotations, item_bounds, stamp_room};
 use es_core::ink::MAX_INK_POINTS;
@@ -74,6 +74,11 @@ fn loaded(docs: impl IntoIterator<Item = SlideAnnotations>) -> DocAnnotations {
         store.fetched(d.slide, d);
     }
     store
+}
+
+/// Where a ⌘Z / ⇧⌘Z step was (slide, item).
+fn at(step: Step) -> (u32, Option<String>) {
+    (step.slide, step.item)
 }
 
 fn held(store: &DocAnnotations, slide: u32) -> &SlideAnnotations {
@@ -170,7 +175,7 @@ fn a_group_action_on_more_items_than_a_patch_takes_goes_out_in_several_in_order_
     assert_eq!(s.next_patch(3), None);
     assert_eq!(held(&s, 3).rev, 3);
     // ⌘Z: the 150 re-adds, in z-order, again in two PATCHes.
-    assert_eq!(s.undo(0), Some((3, Some(item_ids[0].to_string()))));
+    assert_eq!(s.undo(0).map(at), Some((3, Some(item_ids[0].to_string()))));
     assert_eq!(ids(&s, 3), item_ids, "the original order");
     assert_eq!(s.next_patch(3).map(|p| p.ops.len()), Some(MAX_ANNOTATION_OPS));
     s.patched(3, doc(3, 4, items[..MAX_ANNOTATION_OPS].to_vec()));
@@ -393,18 +398,18 @@ fn undo_sends_the_inverse_ops_redo_the_ops_again_entries_whose_items_vanished_ar
     s.patched(3, doc(3, 2, vec![rect(A)]));
     edit(&mut s, 3, &[update(A, json!({ "color": "blue" }))]).expect("sent");
     s.patched(3, doc(3, 3, vec![colored(rect(A), AnnotationColor::Blue)]));
-    assert_eq!(s.undo(0), Some((3, Some(A.into()))));
+    assert_eq!(s.undo(0).map(at), Some((3, Some(A.into()))));
     assert_eq!(held(&s, 3).items[0].color, AnnotationColor::Yellow);
     assert_eq!(s.next_patch(3).map(|p| p.ops), Some(vec![update(A, json!({ "color": "yellow" }))]));
     s.patched(3, doc(3, 4, vec![rect(A)]));
-    assert_eq!(s.redo(0), Some((3, Some(A.into()))));
+    assert_eq!(s.redo(0).map(at), Some((3, Some(A.into()))));
     assert_eq!(held(&s, 3).items[0].color, AnnotationColor::Blue);
     assert_eq!(s.next_patch(3).map(|p| p.ops), Some(vec![update(A, json!({ "color": "blue" }))]));
     s.patched(3, doc(3, 5, vec![colored(rect(A), AnnotationColor::Blue)]));
     assert!(!s.history.can_redo());
     // Another device removes A: the remaining entries about it no longer apply and are dropped.
     s.event(&slide_event(3, 6, "x", vec![remove(A)]));
-    assert_eq!(s.undo(0), None);
+    assert_eq!(s.undo(0).map(at), None);
     assert!(!s.history.can_undo() && !s.history.can_redo());
     assert_eq!(s.next_patch(3), None);
 }
@@ -417,16 +422,16 @@ fn undo_is_of_the_whole_lecture_an_entry_of_a_slide_no_longer_held_is_skipped() 
     edit(&mut s, 40, &[add(rect(B))]).expect("sent");
     ack(&mut s, 40, 2);
     // ⌘Z undoes the most recent edit wherever it is.
-    assert_eq!(s.undo(0), Some((40, Some(B.into()))));
+    assert_eq!(s.undo(0).map(at), Some((40, Some(B.into()))));
     s.next_patch(40).expect("sent");
     ack(&mut s, 40, 3);
-    assert_eq!(s.redo(0), Some((40, Some(B.into()))));
+    assert_eq!(s.redo(0).map(at), Some((40, Some(B.into()))));
     s.next_patch(40).expect("sent");
     ack(&mut s, 40, 4);
     // Far from the focus, slide 40 is dropped: its entry is skipped, the one before it is undone.
     s.set_window(3, 1., 60);
     assert!(s.slide(40).is_none());
-    assert_eq!(s.undo(0), Some((3, Some(A.into()))));
+    assert_eq!(s.undo(0).map(at), Some((3, Some(A.into()))));
     assert!(held(&s, 3).items.is_empty());
     assert!(!s.history.can_undo());
     assert_eq!(s.history.redo.iter().map(|e| e.slide).collect::<Vec<_>>(), [3]);
@@ -553,13 +558,14 @@ fn an_undo_the_caps_refuse_moves_to_the_redo_stack_and_undoes_nothing_else_in_it
     ack(&mut s, 3, 3);
     // Another device fills the slide again: putting the removed rect back would pass MAX_ANNOTATION_ITEMS.
     s.event(&slide_event(3, 4, "x", vec![add(rect(&id(999)))]));
-    assert_eq!(s.undo(0), Some((3, Some(id(1)))), "the app shows where (the web client toasts the refusal)");
+    let step = s.undo(0).expect("a step");
+    assert_eq!((step.slide, step.item.as_deref(), step.refused), (3, Some(id(1).as_str()), Some(Refusal::TooManyItems)), "the app shows where and why");
     assert_eq!(held(&s, 3).items.len(), MAX_ANNOTATION_ITEMS);
     assert_eq!(s.next_patch(3), None, "nothing sent");
     assert_eq!(held(&s, 3).items[0].color, AnnotationColor::Blue, "the older edit is not undone in its place");
     assert_eq!((s.history.undo.len(), s.history.redo.len()), (1, 1));
     // The next ⌘Z is the older edit.
-    assert_eq!(s.undo(0), Some((3, Some(id(0)))));
+    assert_eq!(s.undo(0).map(at), Some((3, Some(id(0)))));
     assert_eq!(held(&s, 3).items[0].color, AnnotationColor::Yellow);
 }
 
@@ -629,11 +635,11 @@ fn a_write_that_only_adds_refused_because_the_slide_is_full_drops_just_those_ite
     // The history keeps the slide's other entries: ⌘Z takes back the rect, then (past the recolor of the stroke that
     // is gone) the filler's color.
     s.patched(3, doc(3, 3, vec![held(&s, 3).items[0].clone(), rect(A)]));
-    assert_eq!(s.undo(0), Some((3, Some(A.into()))));
+    assert_eq!(s.undo(0).map(at), Some((3, Some(A.into()))));
     assert_eq!(ids(&s, 3), [F]);
     s.next_patch(3).expect("sent");
     ack(&mut s, 3, 4);
-    assert_eq!(s.undo(0), Some((3, Some(F.into()))));
+    assert_eq!(s.undo(0).map(at), Some((3, Some(F.into()))));
     assert_eq!(held(&s, 3).items[0].color, AnnotationColor::Yellow);
 }
 

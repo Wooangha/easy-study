@@ -425,6 +425,18 @@ describe('fixtures', () => {
       await fixture('annotations-tags', tags.json);
     });
 
+    test('GET /api/docs/:id/annotations/removed (빠진 슬라이드)', async () => {
+      // What a new version that dropped slide 2 of rev 1 leaves: its document with removedAt, and its old thumbnail.
+      const current = await call('GET', slide(2));
+      const dir = path.join(docPaths(DOC).annotationsDir, 'removed', 'r1');
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(path.join(dir, '2.json'), JSON.stringify({ ...(current.json as object), removedAt: '2026-09-30T09:00:00.000Z' }));
+      await fs.writeFile(path.join(dir, '2.webp'), 'not really a webp');
+      const removed = await call('GET', `/api/docs/${DOC}/annotations/removed`);
+      assert.equal(removed.status, 200, JSON.stringify(removed.json));
+      await fixture('annotations-removed', removed.json);
+    });
+
     test('GET /api/docs/:id/text-layout/:slide (missing, and as the PDF worker wrote it)', async () => {
       const missing = await call('GET', `/api/docs/${DOC}/text-layout/1`);
       assert.equal(missing.status, 404);

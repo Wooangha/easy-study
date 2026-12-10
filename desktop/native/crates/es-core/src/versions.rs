@@ -4,7 +4,8 @@
 
 use std::collections::BTreeMap;
 
-use crate::types::{DeckChange, SlideChangeKind, VersionPlan};
+use crate::memo_list::js_space;
+use crate::types::{AnnotationColor, AnnotationItem, DeckChange, ItemKind, SlideChangeKind, VersionPlan};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
@@ -140,4 +141,44 @@ pub fn step_slide(list: &[u32], focused: u32, dir: i32) -> Option<u32> {
     } else {
         list.iter().rev().copied().find(|s| *s < focused).or(list.last().copied())
     }
+}
+
+/// What a 필기 of the 빠진 슬라이드 archive says: the first non-blank line of a memo, a text box or a text highlight;
+/// None for the rest.
+pub fn removed_item_text(item: &AnnotationItem) -> Option<&str> {
+    let text = match &item.kind {
+        ItemKind::Memo { text, .. } | ItemKind::Text { text, .. } | ItemKind::TextHighlight { text, .. } => text,
+        _ => return None,
+    };
+    text.split('\n').map(|l| l.trim_matches(js_space)).find(|l| !l.is_empty())
+}
+
+/// A row of a removed slide in 빠진 슬라이드: an item's text, else its kind (ItemKind::name, named by the UI); the
+/// slide's 펜 strokes as one row of their count.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RemovedText<'a> {
+    Text(&'a str),
+    Kind(&'static str),
+    Ink(usize),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RemovedRow<'a> {
+    pub key: &'a str,
+    pub color: AnnotationColor,
+    pub text: RemovedText<'a>,
+}
+
+/// The rows of a removed slide's 필기: one per item, and the 펜 strokes as one last row (DESIGN §29).
+pub fn removed_rows(items: &[AnnotationItem]) -> Vec<RemovedRow<'_>> {
+    let strokes: Vec<&AnnotationItem> = items.iter().filter(|it| matches!(it.kind, ItemKind::Ink { .. })).collect();
+    let mut rows: Vec<RemovedRow> = items
+        .iter()
+        .filter(|it| !matches!(it.kind, ItemKind::Ink { .. }))
+        .map(|it| RemovedRow { key: &it.id, color: it.color, text: removed_item_text(it).map_or(RemovedText::Kind(it.kind.name()), RemovedText::Text) })
+        .collect();
+    if let Some(first) = strokes.first() {
+        rows.push(RemovedRow { key: "ink", color: first.color, text: RemovedText::Ink(strokes.len()) });
+    }
+    rows
 }

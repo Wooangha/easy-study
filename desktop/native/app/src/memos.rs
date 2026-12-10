@@ -2,8 +2,9 @@
 //! loaded for it), searched over text and tags (es_core::memo_list), filtered by a tag or to the focused slide. A row
 //! opens the memo on its slide; its 🗑 deletes it (after a question when it holds text).
 
-use es_api::MemoSummary;
+use es_api::{ApiError, Client, MemoSummary, RemovedSlide};
 use es_core::memo_list::{MemoListFilter, filter_memos, memo_lines, memo_tag_counts};
+use es_core::versions::{RemovedText, removed_rows};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
@@ -27,6 +28,9 @@ pub struct MemoList {
     tag: Option<String>,
     current_only: bool,
     focused: u32,
+    /// 빠진 슬라이드: the archive with 필기 on it (loaded once: the tab is made again for a new deck), and unfolded.
+    removed: Option<Result<Vec<RemovedSlide>, String>>,
+    removed_open: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -43,7 +47,120 @@ impl MemoList {
                 }
             }),
         ];
-        MemoList { annotations, search, tag: None, current_only: false, focused, _subscriptions: subscriptions }
+        let (client, doc_id) = {
+            let a = annotations.read(cx);
+            (a.client(), a.doc_id.clone())
+        };
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_executor().spawn(async move { client.removed_slides(&doc_id) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.removed = Some(match result {
+                    Ok(slides) => Ok(slides.into_iter().filter(|s| !s.items.is_empty()).collect()),
+                    // A server without the archive has nothing to show.
+                    Err(ApiError::Status { status: 404, .. }) => Ok(Vec::new()),
+                    Err(e) => Err(e.to_string()),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+        MemoList { annotations, search, tag: None, current_only: false, focused, removed: None, removed_open: false, _subscriptions: subscriptions }
+    }
+
+    /// Folds 빠진 슬라이드 open or shut.
+    pub fn toggle_removed(&mut self, cx: &mut Context<Self>) {
+        self.removed_open = !self.removed_open;
+        cx.notify();
+    }
+
+    /// The archive's slides with 필기, once loaded.
+    pub fn removed(&self) -> Option<&[RemovedSlide]> {
+        self.removed.as_ref()?.as_ref().ok().map(Vec::as_slice)
+    }
+
+    /// 빠진 슬라이드 under the list: a fold with the count of rows, each slide's old thumbnail and "예전 p.N", and a row per
+    /// item (read-only).
+    fn removed_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let theme = cx.theme().clone();
+        let m = &es_i18n::msg().memos;
+        let slides = match self.removed.as_ref()? {
+            Err(e) => {
+                return Some(
+                    h_flex()
+                        .gap_1p5()
+                        .px_3()
+                        .py_2()
+                        .text_xs()
+                        .text_color(theme.danger)
+                        .child(Icon::new(IconName::TriangleAlert).xsmall())
+                        .child((m.removed_load_failed)(e))
+                        .into_any_element(),
+                );
+            }
+            Ok(slides) if slides.is_empty() => return None,
+            Ok(slides) => slides,
+        };
+        let count: usize = slides.iter().map(|s| removed_rows(&s.items).len()).sum();
+        let open = self.removed_open;
+        let client = self.annotations.read(cx).client();
+        let doc_id = self.annotations.read(cx).doc_id.clone();
+        let head = h_flex()
+            .id("removed-head")
+            .gap_1p5()
+            .px_3()
+            .py_2()
+            .text_sm()
+            .cursor(CursorStyle::PointingHand)
+            .hover(|s| s.bg(theme.accent))
+            .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new(es_i18n::msg().memos.removed_title).build(window, cx))
+            .child(Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).xsmall().text_color(theme.muted_foreground))
+            .child(m.removed_heading)
+            .child(div().text_xs().text_color(theme.muted_foreground).child(count.to_string()))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_removed(cx)));
+        let body = open.then(|| {
+            v_flex().children(slides.iter().map(|s| {
+                let rows = removed_rows(&s.items);
+                v_flex()
+                    .gap_1()
+                    .px_3()
+                    .py_2()
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .when(s.thumb, |h| {
+                                h.child(
+                                    div()
+                                        .w(px(64.))
+                                        .h(px(40.))
+                                        .rounded_sm()
+                                        .overflow_hidden()
+                                        .bg(theme.muted)
+                                        .child(img(client.url(&Client::removed_thumb_path(&doc_id, s.rev, s.slide))).size_full().object_fit(ObjectFit::Contain)),
+                                )
+                            })
+                            .child(div().px_1p5().rounded_sm().border_1().border_color(theme.border).text_xs().child((m.old_page)(s.slide))),
+                    )
+                    .children(rows.into_iter().map(|row| {
+                        let color = match row.text {
+                            RemovedText::Ink(_) => crate::layer::ink_color(row.color),
+                            _ => crate::layer::annot_color(row.color),
+                        };
+                        let text = match row.text {
+                            RemovedText::Text(t) => t.to_string(),
+                            RemovedText::Kind(name) => (m.kind)(name).to_string(),
+                            RemovedText::Ink(n) => (m.ink_strokes)(n),
+                        };
+                        h_flex()
+                            .gap_2()
+                            .text_sm()
+                            .child(div().flex_none().w_1().h(px(14.)).rounded_full().bg(color))
+                            .child(div().min_w_0().truncate().child(text))
+                    }))
+            }))
+        });
+        Some(v_flex().border_t_1().border_color(theme.border).child(head).children(body).into_any_element())
     }
 
     pub fn set_focused(&mut self, slide: u32, cx: &mut Context<Self>) {
@@ -226,10 +343,11 @@ impl Render for MemoList {
                 v_flex().children(rows).into_any_element()
             }
         };
+        let removed = self.removed_section(cx);
         v_flex()
             .size_full()
             .child(toolbar)
             .children(tag_bar)
-            .child(div().id("memo-scroll").flex_1().min_h_0().overflow_y_scroll().border_t_1().border_color(theme.border).child(body))
+            .child(div().id("memo-scroll").flex_1().min_h_0().overflow_y_scroll().border_t_1().border_color(theme.border).child(body).children(removed))
     }
 }

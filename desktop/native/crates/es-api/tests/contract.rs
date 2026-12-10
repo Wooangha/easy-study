@@ -38,6 +38,7 @@ fn every_fixture_reads_and_writes_back_unchanged() {
             "annotations-conflict" => round_trip::<SlideAnnotationsConflict>(&name, &json),
             "annotations-summary" => round_trip::<AnnotationSummary>(&name, &json),
             "annotations-tags" => round_trip::<AnnotationTagsResponse>(&name, &json),
+            "annotations-removed" => round_trip::<Vec<RemovedSlide>>(&name, &json),
             "annotation-event-slide" => round_trip::<AnnotationEvent>(&name, &json),
             "text-layout" => round_trip::<SlideTextLayout>(&name, &json),
             "text-layout-missing" => round_trip::<TextLayoutMissingResponse>(&name, &json),

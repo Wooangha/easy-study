@@ -1,0 +1,151 @@
+[
+  {
+    "rev": 1,
+    "slide": 2,
+    "removedAt": "2026-09-30T09:00:00.000Z",
+    "thumb": true,
+    "items": [
+      {
+        "id": "an-000000000001",
+        "color": "yellow",
+        "createdAt": "2026-09-29T10:00:00.000Z",
+        "updatedAt": "<updatedAt>",
+        "type": "highlight",
+        "rect": {
+          "x": 0.1,
+          "y": 0.2,
+          "w": 0.5,
+          "h": 0.028
+        }
+      },
+      {
+        "id": "an-000000000002",
+        "color": "green",
+        "createdAt": "2026-09-29T10:00:00.000Z",
+        "updatedAt": "<updatedAt>",
+        "type": "textHighlight",
+        "rects": [
+          {
+            "x": 0.1,
+            "y": 0.3,
+            "w": 0.42,
+            "h": 0.05
+          },
+          {
+            "x": 0.1,
+            "y": 0.36,
+            "w": 0.2,
+            "h": 0.05
+          }
+        ],
+        "chars": [
+          0,
+          12
+        ],
+        "engine": "pdfium-3",
+        "text": "Slide 2 text"
+      },
+      {
+        "id": "an-000000000003",
+        "color": "pink",
+        "createdAt": "2026-09-29T10:00:00.000Z",
+        "updatedAt": "<updatedAt>",
+        "type": "rect",
+        "rect": {
+          "x": 0.05,
+          "y": 0.5,
+          "w": 0.3,
+          "h": 0.2
+        }
+      },
+      {
+        "id": "an-000000000004",
+        "color": "blue",
+        "createdAt": "2026-09-29T10:00:00.000Z",
+        "updatedAt": "<updatedAt>",
+        "type": "ellipse",
+        "rect": {
+          "x": 0.4,
+          "y": 0.5,
+          "w": 0.15,
+          "h": 0.15
+        }
+      },
+      {
+        "id": "an-000000000005",
+        "color": "blue",
+        "createdAt": "2026-09-29T10:00:00.000Z",
+        "updatedAt": "<updatedAt>",
+        "type": "text",
+        "rect": {
+          "x": 0.6,
+          "y": 0.1,
+          "w": 0.3,
+          "h": 0.06
+        },
+        "text": "텍스트 상자\n두 줄",
+        "size": 0.0444,
+        "font": "serif",
+        "autoWidth": true
+      },
+      {
+        "id": "an-000000000006",
+        "color": "yellow",
+        "createdAt": "2026-09-29T10:00:00.000Z",
+        "updatedAt": "<updatedAt>",
+        "recordedAt": {
+          "rid": "20260929-100000-abcd",
+          "t": 12.5
+        },
+        "type": "memo",
+        "at": {
+          "x": 0.7,
+          "y": 0.3
+        },
+        "text": "고친 메모",
+        "tags": [
+          "시험",
+          "중요"
+        ],
+        "collapsed": true,
+        "tutor": true,
+        "links": [
+          {
+            "kind": "slide",
+            "slide": 3
+          },
+          {
+            "kind": "doc",
+            "docId": "other-deck-ccc333",
+            "slide": 2
+          },
+          {
+            "kind": "doc",
+            "docId": "other-deck-ccc333"
+          },
+          {
+            "kind": "recording",
+            "rid": "20260929-100000-abcd",
+            "t": 12.5
+          }
+        ],
+        "size": 0.0222
+      },
+      {
+        "id": "an-000000000007",
+        "color": "black",
+        "createdAt": "2026-09-29T10:00:00.000Z",
+        "updatedAt": "<updatedAt>",
+        "type": "ink",
+        "rect": {
+          "x": 0.6,
+          "y": 0.62,
+          "w": 0.12,
+          "h": 0.05
+        },
+        "width": 0.0032,
+        "pts": "BVZmgaq5ms-qQAW"
+      }
+    ]
+  }
+]

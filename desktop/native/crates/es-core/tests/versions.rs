@@ -1,7 +1,8 @@
 //! 새 버전 올리기 on the client (es_core::versions), the cases of web/tests/versions.test.ts.
 
-use es_core::types::{DeckChange, OnRemoved, SlideChangeKind, VersionPlan, VersionPlanSlide};
-use es_core::versions::{Badge, ChangedSlide, Counts, banner_shown, change_badges, change_slides, old_to_new_of, plan_view, remap_remembered, remap_slide, step_slide};
+use es_core::types::{AnnotationColor, AnnotationItem, DeckChange, ItemKind, OnRemoved, RegionRect, SlideChangeKind, VersionPlan, VersionPlanSlide};
+use es_core::versions::{
+    Badge, ChangedSlide, Counts, RemovedRow, RemovedText, banner_shown, removed_item_text, removed_rows, change_badges, change_slides, old_to_new_of, plan_view, remap_remembered, remap_slide, step_slide};
 
 fn slide(slide: u32, from: Option<u32>, change: SlideChangeKind, moved: bool) -> VersionPlanSlide {
     VersionPlanSlide { slide, from, change, moved }
@@ -115,4 +116,42 @@ fn the_banner() {
     assert_eq!(step_slide(&list, 6, -1), Some(5));
     assert_eq!(step_slide(&list, 2, -1), Some(9));
     assert_eq!(step_slide(&[], 3, 1), None);
+}
+
+#[test]
+fn removed_slides_show_the_first_line_of_a_text_and_the_strokes_as_one_row() {
+    let item = |id: &str, color: AnnotationColor, kind: ItemKind| AnnotationItem { id: id.into(), color, created_at: "2026-10-02T10:00:00.000Z".into(), updated_at: String::new(), recorded_at: None, kind };
+    let rect = RegionRect { x: 0., y: 0., w: 0.1, h: 0.1 };
+    let mut memo = es_core::annotations::new_memo(
+        es_core::annotations::ItemSeed { id: "an-0000000000a1".into(), color: AnnotationColor::Pink, created_at: "2026-10-02T10:00:00.000Z".into(), recorded_at: None },
+        es_api_point(),
+    );
+    if let ItemKind::Memo { text, .. } = &mut memo.kind {
+        *text = "\n  첫 줄 \n둘째".into();
+    }
+    assert_eq!(removed_item_text(&memo), Some("첫 줄"));
+    let mut blank = memo.clone();
+    if let ItemKind::Memo { text, .. } = &mut blank.kind {
+        *text = "   ".into();
+    }
+    assert_eq!(removed_item_text(&blank), None);
+    let square = item("an-0000000000a2", AnnotationColor::Blue, ItemKind::Rect { rect });
+    assert_eq!(removed_item_text(&square), None);
+
+    let ink = |id: &str, color| item(id, color, ItemKind::Ink { rect, width: 0.003, pts: String::new() });
+    let band = item("an-00000000000c", AnnotationColor::Yellow, ItemKind::Highlight { rect });
+    let items = [ink("an-00000000000a", AnnotationColor::Black), band, ink("an-00000000000b", AnnotationColor::Red), memo.clone()];
+    let rows = removed_rows(&items);
+    assert_eq!(
+        rows,
+        [
+            RemovedRow { key: "an-00000000000c", color: AnnotationColor::Yellow, text: RemovedText::Kind("highlight") },
+            RemovedRow { key: "an-0000000000a1", color: AnnotationColor::Pink, text: RemovedText::Text("첫 줄") },
+            RemovedRow { key: "ink", color: AnnotationColor::Black, text: RemovedText::Ink(2) },
+        ]
+    );
+}
+
+fn es_api_point() -> es_core::types::ImagePoint {
+    es_core::types::ImagePoint { x: 0., y: 0. }
 }

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use es_api::{
     AnnotationEvent, AnnotationOp, AnnotationSummary, ApiError, Client, DocMeta, ItemKind, PatchSlideAnnotationsRequest, SlideAnnotations, SlideTextLayout, WriteError,
 };
-use es_core::annotation_store::{AfterFailure, DocAnnotations, Failure, LOAD_RETRY_MS, NETWORK_RETRY_MS, Notice, Refusal};
+use es_core::annotation_store::{AfterFailure, DocAnnotations, Failure, LOAD_RETRY_MS, NETWORK_RETRY_MS, Notice, Refusal, Step};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui_kit::*;
@@ -205,6 +205,10 @@ impl Annotations {
         None
     }
 
+    pub fn client(&self) -> Arc<Client> {
+        self.client.clone()
+    }
+
     /// Fetches the summary now (the 메모 tab's 새로고침, the first time).
     pub fn load_summary(&mut self, cx: &mut Context<Self>) {
         self.summary_gen += 1;
@@ -302,7 +306,6 @@ impl Annotations {
     /// Applies ops to a slide (shown at once, recorded for undo when `undoable`) and sends them; false when they change nothing or a
     /// cap refuses them (a toast says which).
     pub fn mutate(&mut self, slide: u32, ops: Vec<AnnotationOp>, undoable: bool, cx: &mut Context<Self>) -> bool {
-        let m = &es_i18n::msg().annot;
         match self.core.mutate(slide, &ops, undoable, now_ms()) {
             Ok(()) => {
                 self.flush(slide, cx);
@@ -310,13 +313,7 @@ impl Annotations {
                 true
             }
             Err(refusal) => {
-                let text = match refusal {
-                    Refusal::Unchanged => return false,
-                    Refusal::TooManyItems => (m.too_many_items)(es_api::MAX_ANNOTATION_ITEMS),
-                    Refusal::TooManyHidden => m.too_many_hidden.to_string(),
-                    Refusal::TooMuchOnSlide => m.too_much_on_slide.to_string(),
-                };
-                cx.emit(AnnotationsEvent::Notice(text, true));
+                self.refused(&refusal, cx);
                 false
             }
         }
@@ -408,12 +405,26 @@ impl Annotations {
         self.after_step(step, cx)
     }
 
-    fn after_step(&mut self, step: Option<(u32, Option<String>)>, cx: &mut Context<Self>) -> Option<(u32, Option<String>)> {
-        if let Some((slide, _)) = &step {
-            self.flush(*slide, cx);
+    /// Sends what the step changed, or says which cap refused it (the step is used up all the same).
+    fn after_step(&mut self, step: Option<Step>, cx: &mut Context<Self>) -> Option<(u32, Option<String>)> {
+        let step = step?;
+        match &step.refused {
+            Some(refusal) => self.refused(refusal, cx),
+            None => self.flush(step.slide, cx),
         }
         cx.notify();
-        step
+        Some((step.slide, step.item))
+    }
+
+    fn refused(&mut self, refusal: &Refusal, cx: &mut Context<Self>) {
+        let m = &es_i18n::msg().annot;
+        let text = match refusal {
+            Refusal::Unchanged => return,
+            Refusal::TooManyItems => (m.too_many_items)(es_api::MAX_ANNOTATION_ITEMS),
+            Refusal::TooManyHidden => m.too_many_hidden.to_string(),
+            Refusal::TooMuchOnSlide => m.too_much_on_slide.to_string(),
+        };
+        cx.emit(AnnotationsEvent::Notice(text, true));
     }
 
     // ---- the stream -----------------------------------------------------------------------------------------------

@@ -681,6 +681,12 @@ pub fn with_link(links: &[MemoLink], link: MemoLink) -> Option<Vec<MemoLink>> {
     Some(out)
 }
 
+/// localeCompare for tags, near enough without ICU: case-insensitive, lower case first on a tie. Punctuation and
+/// Hanja against Hangul still go by code point.
+pub fn locale_order(a: &str, b: &str) -> std::cmp::Ordering {
+    a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| b.cmp(a))
+}
+
 /// Tag suggestions for what is being typed: tags that start with it, then those containing it (most used first);
 /// tags already on the memo are left out.
 pub fn suggest_tags(typed: &str, candidates: &[TagCount], taken: &[String], limit: usize) -> Vec<String> {
@@ -706,7 +712,7 @@ pub fn suggest_tags(typed: &str, candidates: &[TagCount], taken: &[String], limi
         }
     };
     let mut ranked: Vec<(String, u32, u8)> = counts.into_iter().map(|(t, n)| (t.clone(), n, rank(&t))).filter(|c| c.2 < 2).collect();
-    ranked.sort_by(|a, b| a.2.cmp(&b.2).then(b.1.cmp(&a.1)).then_with(|| a.0.cmp(&b.0)));
+    ranked.sort_by(|a, b| a.2.cmp(&b.2).then(b.1.cmp(&a.1)).then_with(|| locale_order(&a.0, &b.0)));
     ranked.into_iter().take(limit).map(|c| c.0).collect()
 }
 

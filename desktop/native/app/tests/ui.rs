@@ -265,6 +265,27 @@ fn zoom(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Worksp
 fn digest(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Workspace>, seeded: &Seeded, home: &std::path::Path, out: Option<&PathBuf>) {
     use easy_study::digest::DigestEvent;
     let lecture = seeded.lectures[0].clone();
+    // 빠진 슬라이드 of the lecture (for the 메모 tab): a slide 3 of rev 0 that a new version dropped, with a memo, a
+    // rectangle and two 펜 strokes.
+    let removed = home.join("library").join(&lecture).join("annotations").join("removed").join("r0");
+    std::fs::create_dir_all(&removed).unwrap();
+    let at = "2026-09-30T09:00:00.000Z";
+    let item = |id: &str, color: &str, rest: serde_json::Value| {
+        let mut v = serde_json::json!({ "id": id, "color": color, "createdAt": at, "updatedAt": at });
+        v.as_object_mut().unwrap().extend(rest.as_object().unwrap().clone());
+        v
+    };
+    let rect = serde_json::json!({ "x": 0.6, "y": 0.62, "w": 0.12, "h": 0.05 });
+    let archived = serde_json::json!({
+        "version": 1, "slide": 3, "rev": 4, "updatedAt": at, "removedAt": at, "hiddenMarkers": [],
+        "items": [
+            item("an-00000000d001", "pink", serde_json::json!({ "type": "memo", "at": { "x": 0.1, "y": 0.1 }, "text": "지워진 장의 메모", "tags": [], "collapsed": false, "tutor": true, "links": [] })),
+            item("an-00000000d002", "blue", serde_json::json!({ "type": "rect", "rect": rect })),
+            item("an-00000000d003", "red", serde_json::json!({ "type": "ink", "rect": rect, "width": 0.0032, "pts": "BVZmgaq5ms-qQAW" })),
+            item("an-00000000d004", "red", serde_json::json!({ "type": "ink", "rect": rect, "width": 0.0032, "pts": "BVZmgaq5ms-qQAW" })),
+        ],
+    });
+    std::fs::write(removed.join("3.json"), serde_json::to_vec(&archived).unwrap()).unwrap();
     cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.open_lecture(&lecture, window, cx))).unwrap();
     let panel = |cx: &mut HeadlessAppContext| cx.update(|cx| ws.read(cx).digest.clone().unwrap());
     settle(cx, window, |cx| ws.read(cx).digest.as_ref().is_some_and(|d| d.read(cx).info.is_some()));
@@ -825,6 +846,9 @@ fn annotations(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity
     });
     let memos = cx.update(|cx| ws.read(cx).memos.clone()).expect("the 메모 tab");
     settle(cx, window, |cx| memos.read(cx).shown(cx).len() == 1);
+    // 빠진 슬라이드 under the list, unfolded: 예전 p.3 with its memo, its rectangle and its strokes as one row.
+    settle(cx, window, |cx| memos.read(cx).removed().is_some_and(|r| r.len() == 1 && r[0].slide == 3 && r[0].items.len() == 4));
+    cx.update(|cx| memos.update(cx, |m, cx| m.toggle_removed(cx)));
     wait_for_images(cx, window);
     snapshot(cx, window, out, "memo-tab");
     cx.update_window(window, |_, window, cx| memos.update(cx, |m, cx| m.set_query("없는말", window, cx))).unwrap();

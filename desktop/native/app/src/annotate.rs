@@ -1064,7 +1064,7 @@ impl Viewer {
             tag_row.push(div().min_w(px(72.)).flex_1().child(Input::new(input).xsmall()).into_any_element());
         }
         let typed = tag_input.as_ref().map(|i| i.read(cx).value().to_string()).unwrap_or_default();
-        let suggestions = if typed.trim().is_empty() { Vec::new() } else { suggest_tags(&typed, &self.annotations.read(cx).tag_candidates(), tags, 6) };
+        let suggestions = if typed.trim().is_empty() { Vec::new() } else { suggest_tags(&typed, &self.annotations.read(cx).tag_candidates(), tags, 8) };
         let suggestion_row: Vec<AnyElement> = suggestions
             .into_iter()
             .map(|tag| {

@@ -618,6 +618,14 @@ pub struct Memos {
     pub go_to_slide: fn(u32) -> String,
     /// A memo with no text.
     pub blank: &'static str,
+    // 빠진 슬라이드: the 필기 of the slides new versions dropped.
+    pub removed_heading: &'static str,
+    pub removed_title: &'static str,
+    pub old_page: fn(u32) -> String,
+    pub removed_load_failed: fn(&str) -> String,
+    pub ink_strokes: fn(usize) -> String,
+    /// An item's kind by its type name on the wire (ItemKind::name).
+    pub kind: fn(&str) -> &'static str,
 }
 
 pub struct Format {

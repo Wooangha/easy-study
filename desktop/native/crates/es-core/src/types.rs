@@ -661,6 +661,20 @@ pub struct SlideAnnotationsConflict {
     pub current: SlideAnnotations,
 }
 
+/// A slide a new version dropped, with its 필기 (GET …/annotations/removed, the 빠진 슬라이드 archive).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemovedSlide {
+    /// DocMeta.deck_rev of the deck the slide was in.
+    pub rev: u32,
+    /// Its 1-based number in that deck.
+    pub slide: u32,
+    pub removed_at: String,
+    /// A thumbnail exists (removed_thumb_path).
+    pub thumb: bool,
+    pub items: Vec<AnnotationItem>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MemoSummary {

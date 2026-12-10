@@ -37,6 +37,15 @@ pub enum Refusal {
     TooMuchOnSlide,
 }
 
+/// What ⌘Z / ⇧⌘Z did: the slide and item it was about (to show where), and the cap that refused it, if one did
+/// (the entry moved to the other stack all the same).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Step {
+    pub slide: u32,
+    pub item: Option<String>,
+    pub refused: Option<Refusal>,
+}
+
 /// A PATCH to send: `ops` on top of `base_rev`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Patch {
@@ -385,23 +394,23 @@ impl DocAnnotations {
     }
 
     /// Undo the most recent edit of the lecture (wherever it is): the slide and item it touched.
-    pub fn undo(&mut self, now: u64) -> Option<(u32, Option<String>)> {
+    pub fn undo(&mut self, now: u64) -> Option<Step> {
         self.step(true, now)
     }
 
-    pub fn redo(&mut self, now: u64) -> Option<(u32, Option<String>)> {
+    pub fn redo(&mut self, now: u64) -> Option<Step> {
         self.step(false, now)
     }
 
-    fn step(&mut self, undo: bool, now: u64) -> Option<(u32, Option<String>)> {
+    fn step(&mut self, undo: bool, now: u64) -> Option<Step> {
         loop {
             let entry = if undo { self.history.pop_undo()? } else { self.history.pop_redo()? };
             let ops = if undo { &entry.undo } else { &entry.redo };
             if self.slides.get(&entry.slide).is_some_and(|doc| apply_ops(&mut doc.clone(), ops)) {
                 // A cap may still refuse it (the slide filled up meanwhile): the entry stays moved and nothing else is
                 // undone in its place, as in the web client (which toasts the refusal).
-                let _ = self.mutate(entry.slide, ops, false, now);
-                return Some((entry.slide, entry_item_id(&entry).map(str::to_string)));
+                let refused = self.mutate(entry.slide, ops, false, now).err().filter(|r| *r != Refusal::Unchanged);
+                return Some(Step { slide: entry.slide, item: entry_item_id(&entry).map(str::to_string), refused });
             }
             // Its items vanished (another device deleted them) or the slide is no longer held: drop the entry.
             if undo {

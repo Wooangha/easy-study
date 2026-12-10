@@ -312,6 +312,16 @@ impl Client {
         self.get_json(&format!("/api/docs/{}/annotations", segment(doc_id)))
     }
 
+    /// The 빠진 슬라이드 archive, newest rev first (a server without it: 404).
+    pub fn removed_slides(&self, doc_id: &str) -> Result<Vec<RemovedSlide>> {
+        self.get_json(&format!("/api/docs/{}/annotations/removed", segment(doc_id)))
+    }
+
+    /// The old thumbnail of a slide of the archive (RemovedSlide.thumb), for `img(client.url(…))`.
+    pub fn removed_thumb_path(doc_id: &str, rev: u32, slide: u32) -> String {
+        format!("/api/docs/{}/annotations/removed/{rev}/{slide}.webp", segment(doc_id))
+    }
+
     pub fn slide_annotations(&self, doc_id: &str, slide: u32) -> Result<SlideAnnotations> {
         self.get_json(&format!("/api/docs/{}/annotations/{slide}", segment(doc_id)))
     }

@@ -252,6 +252,9 @@ fn items_tags_links() {
     assert_eq!(suggest_tags("시", &candidates, &[], 8), ["시험", "시험범위", "중간시험"]);
     assert_eq!(suggest_tags("", &candidates, &["시험".into()], 8), ["중간시험", "예제", "시험범위"]);
     assert!(suggest_tags("zzz", &candidates, &[], 8).is_empty());
+    // A tie in counts goes by localeCompare: case-insensitive, lower case first.
+    let mixed: Vec<TagCount> = ["OS", "b", "os", "A"].iter().map(|&t| TagCount { tag: t.into(), count: 1 }).collect();
+    assert_eq!(suggest_tags("", &mixed, &[], 8), ["A", "b", "os", "OS"]);
 
     assert_eq!(memo_preview("  첫 줄\n둘째 줄", 24), "첫 줄");
     assert_eq!(memo_preview(&"가".repeat(30), 24), format!("{}…", "가".repeat(23)));
