@@ -78,6 +78,10 @@ pub struct Workspace {
     pub uploading: Vec<String>,
     /// Where the drag in progress would land (dnd.rs).
     pub drop_spot: Option<crate::dnd::Spot>,
+    /// The lecture picker's panel, open (picker.rs).
+    pub picker: Option<crate::picker::PickerPanel>,
+    /// The workspace's own focus (the library has no other): ⌘K and the window's keys start from it.
+    pub focus: FocusHandle,
     /// The library request the answers belong to.
     generation: u64,
     polling: bool,
@@ -108,9 +112,12 @@ impl Workspace {
             naming: None,
             uploading: Vec::new(),
             drop_spot: None,
+            picker: None,
+            focus: cx.focus_handle(),
             generation: 0,
             polling: false,
         };
+        window.focus(&this.focus, cx);
         this.reload(true, window, cx);
         this
     }
@@ -276,6 +283,7 @@ impl Workspace {
             return;
         }
         self.ui.server().last_doc = Some(doc.id.clone());
+        self.remember_recent(&doc.id);
         self.ui.save();
         let start = self.ui.get().slide(&doc.id, doc.deck_rev.unwrap_or(0)).unwrap_or(1);
         let client = self.client.clone();
@@ -300,13 +308,14 @@ impl Workspace {
             self.choose_shelf(course.map(Shelf::Course).unwrap_or(Shelf::Uncategorized), cx);
         }
         self.screen = Screen::Library;
+        window.focus(&self.focus, cx);
         self.ui.server().last_doc = None;
         self.ui.save();
         self.reload(false, window, cx);
         cx.notify();
     }
 
-    fn render_top_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_top_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let m = es_i18n::msg();
         let theme = cx.theme().clone();
         let place = match &self.remote {
@@ -314,10 +323,8 @@ impl Workspace {
             None => m.main.connected_local.to_string(),
         };
         let server_version = self.health.version.clone().unwrap_or_default();
-        let lecture = match &self.screen {
-            Screen::Lecture(viewer) => Some(viewer.read(cx).doc.title.clone()),
-            Screen::Library => None,
-        };
+        let in_lecture = matches!(self.screen, Screen::Lecture(_));
+        let picker = self.render_picker(window, cx);
         h_flex()
             .flex_none()
             .px_4()
@@ -325,7 +332,7 @@ impl Workspace {
             .gap_3()
             .border_b_1()
             .border_color(theme.border)
-            .when_some(lecture, |bar, title| {
+            .when(in_lecture, |bar| {
                 bar.child(
                     Button::new("back-to-library")
                         .small()
@@ -333,12 +340,12 @@ impl Workspace {
                         .label(format!("← {}", m.org.back_to_library))
                         .on_click(cx.listener(|this, _, window, cx| this.back_to_library(window, cx))),
                 )
-                .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(title))
             })
-            .when(matches!(self.screen, Screen::Library), |bar| {
-                bar.child(div().font_weight(FontWeight::BOLD).child("easy-study"))
-                    .child(div().text_sm().text_color(theme.muted_foreground).child(place))
+            .when(!in_lecture, |bar| {
+                bar.child(div().flex_none().font_weight(FontWeight::BOLD).child("easy-study"))
+                    .child(div().flex_none().text_sm().text_color(theme.muted_foreground).child(place))
             })
+            .child(picker)
             .child(div().flex_1())
             .when(!server_version.is_empty() && matches!(self.screen, Screen::Library), |bar| {
                 bar.child(div().text_xs().text_color(theme.muted_foreground).child(format!("server {server_version} · app {VERSION}")))
@@ -356,6 +363,9 @@ impl Render for Workspace {
             Screen::Lecture(viewer) => viewer.clone().into_any_element(),
         };
         v_flex_full()
+            .key_context("Workspace")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(Self::toggle_picker))
             // A drag that ends anywhere else leaves no mark behind.
             .on_mouse_up(
                 MouseButton::Left,
@@ -365,7 +375,7 @@ impl Render for Workspace {
                     }
                 }),
             )
-            .child(self.render_top_bar(cx))
+            .child(self.render_top_bar(window, cx))
             .child(div().flex_1().min_h_0().child(body))
     }
 }

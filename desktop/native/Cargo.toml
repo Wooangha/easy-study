@@ -26,6 +26,8 @@ url = "2"
 jiff = "1.1"
 dirs = "6"
 libc = "0.2"
+# NFKC for matching lecture titles (the web client's String.normalize).
+unicode-normalization = "0.1"
 
 [profile.dev]
 # GPUI is slow unoptimized; the spikes measure frame times, so optimize dependencies even in dev builds.

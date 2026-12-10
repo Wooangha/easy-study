@@ -3022,6 +3022,13 @@ The server adds:
   (in that one's section), onto a section's heading, a course of the tree or 미분류; courses and groups before or after
   a row of the tree or into a group (the middle of its row); sections within their course. The row under the pointer
   shows where the drop lands (a line, or an outline), and the drop is the same organizer move a menu makes.
+- The lecture picker (app/src/picker.rs, the model and search `crates/es-core/src/picker.rs` with the web tests' cases
+  in tests/picker.rs): the top bar's button with the open lecture's course and place between ‹ ›, ⌘K / Ctrl+K from
+  anywhere (the workspace keeps a focus of its own so the library has one). Its keys are bound in
+  `LecturePicker > Input`, which outranks the search field's own ↑↓ / Enter / Esc; a key the panel does not use (→ on
+  a lecture row, anything while a Korean syllable is composed) is passed back to the field. Titles are matched after
+  NFKC (unicode-normalization), as the web client's `normalize('NFKC')`, so decomposed Hangul from macOS file names
+  is found too. The lectures opened last are kept per server in ui-state.json (`recent`).
 - Slide images go through GPUI's own image loading (`img(url)`): the app's HTTP client (app/src/images.rs) fetches only
   URLs of the server it is connected to, with its credentials, and refuses any other. The viewer keeps the last 12
   decoded slides (the P1 spike's bounded cache); the library's thumbnails stay cached.

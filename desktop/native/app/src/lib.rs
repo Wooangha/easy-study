@@ -9,6 +9,7 @@ pub mod dnd;
 pub mod images;
 pub mod library;
 pub mod organize;
+pub mod picker;
 pub mod state;
 pub mod viewer;
 pub mod workspace;
@@ -40,6 +41,7 @@ pub fn run() {
         let images = images::ServerImages::new();
         cx.set_http_client(images.clone());
         viewer::bind_keys(cx);
+        picker::bind_keys(cx);
         cx.on_action(|_: &Quit, cx| cx.quit());
         #[cfg(target_os = "macos")]
         cx.bind_keys([KeyBinding::new("cmd-q", Quit, None), KeyBinding::new("cmd-shift-k", ChangeConnection, None)]);

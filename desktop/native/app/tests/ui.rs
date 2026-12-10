@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use easy_study::images::ServerImages;
 use easy_study::dnd::{Dragged, Row};
 use easy_study::organize::Act;
+use easy_study::picker::PickerRow;
 use easy_study::workspace::{Screen, Shelf, Workspace};
 use es_core::organizer::Op;
 use es_core::types::LayoutItem;
@@ -45,6 +46,7 @@ fn main() {
         gpui_kit::init(cx);
         cx.set_http_client(images.clone());
         easy_study::viewer::bind_keys(cx);
+        easy_study::picker::bind_keys(cx);
     });
     let slot: Rc<RefCell<Option<Entity<Workspace>>>> = Rc::default();
     let ui_file = home.join("ui-state.json");
@@ -98,6 +100,7 @@ fn main() {
         None => unreachable!(),
     };
     cx.update(|cx| assert_eq!(viewer.read(cx).doc.id, lecture));
+    lecture_picker(&mut cx, window, &ws, &seeded, out.as_ref());
 
     // Back to the library: the lecture's course is chosen, and the next launch reopens it there.
     cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.back_to_library(window, cx))).unwrap();
@@ -112,6 +115,87 @@ fn main() {
     assert!(how.contains("종료 코드 0") || how.contains("exit code 0"), "{how}");
     std::fs::remove_dir_all(&home).unwrap();
     eprintln!("ui: ok");
+}
+
+/// The top bar's lecture picker, by its keys: ⌘K opens it on the open lecture's course, a search narrows it, Enter
+/// opens the lecture, the one left comes back under 최근, Esc closes it and the keys go back to the slides.
+fn lecture_picker(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Workspace>, seeded: &Seeded, out: Option<&PathBuf>) {
+    let key = |cx: &mut HeadlessAppContext, k: &'static str| press(cx, window, k);
+    let shortcut = if cfg!(target_os = "macos") { "cmd-k" } else { "ctrl-k" };
+    let rows = |cx: &mut HeadlessAppContext| cx.update(|cx| ws.read(cx).picker_rows(cx));
+    let open_doc = |cx: &mut HeadlessAppContext| {
+        cx.update(|cx| match &ws.read(cx).screen {
+            Screen::Lecture(v) => Some(v.read(cx).doc.id.clone()),
+            Screen::Library => None,
+        })
+    };
+    let lecture_ids = |rows: &[PickerRow]| -> Vec<String> {
+        rows.iter()
+            .filter_map(|r| match r {
+                PickerRow::Lecture { doc, .. } => Some(doc.id.clone()),
+                PickerRow::Course { .. } => None,
+            })
+            .collect()
+    };
+
+    key(cx, shortcut);
+    cx.update(|cx| assert!(ws.read(cx).picker.is_some(), "the shortcut opens it"));
+    let (shown, recent) = rows(cx);
+    assert_eq!(recent, 0, "the open lecture is not a recent one");
+    match &shown[0] {
+        PickerRow::Course { label, open, count, .. } => {
+            assert_eq!((label.as_str(), *open, *count), ("2026-2학기 › 전공 › 운영체제", true, 4), "its course comes unfolded");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(lecture_ids(&shown[1..5]), seeded.lectures[..4]);
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "picker");
+
+    // ↓↓ then ← on a lecture row moves the field's cursor, not the list; ↑ to the course row and ← folds it.
+    key(cx, "down");
+    key(cx, "down");
+    cx.update(|cx| assert_eq!(ws.read(cx).picker.as_ref().unwrap().active, 2));
+    key(cx, "up");
+    key(cx, "up");
+    key(cx, "left");
+    assert_eq!(lecture_ids(&rows(cx).0), Vec::<String>::new(), "folded: only the courses (and 미분류)");
+    key(cx, "right");
+
+    // A search: "3" is only in 운영체제 3강; Enter opens it.
+    key(cx, "3");
+    let (hits, _) = rows(cx);
+    assert_eq!(lecture_ids(&hits), [seeded.lectures[2].clone()]);
+    match &hits[0] {
+        PickerRow::Lecture { tag, ranges, .. } => {
+            assert_eq!(tag.as_deref(), Some("2026-2학기 › 전공 › 운영체제"));
+            assert_eq!(ranges.as_deref(), Some(&[(5, 6)][..]), "the 3 of 운영체제 3강 is marked");
+        }
+        other => panic!("{other:?}"),
+    }
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "picker-search");
+    key(cx, "enter");
+    settle(cx, window, |cx| ws.read(cx).picker.is_none());
+    assert_eq!(open_doc(cx), Some(seeded.lectures[2].clone()));
+
+    // The lecture left before comes first, under 최근; Esc closes, and j is the slides' again.
+    key(cx, shortcut);
+    let (shown, recent) = rows(cx);
+    assert_eq!((recent, lecture_ids(&shown[..1])), (1, vec![seeded.lectures[1].clone()]));
+    key(cx, "escape");
+    cx.update(|cx| assert!(ws.read(cx).picker.is_none(), "Esc closes it"));
+    let focused = cx.update(|cx| match &ws.read(cx).screen {
+        Screen::Lecture(v) => v.read(cx).focused,
+        Screen::Library => unreachable!(),
+    });
+    key(cx, "j");
+    cx.update(|cx| match &ws.read(cx).screen {
+        Screen::Lecture(v) => assert_eq!(v.read(cx).focused, focused + 1, "the slides have the keys again"),
+        Screen::Library => unreachable!(),
+    });
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "lecture-bar");
 }
 
 /// The library's own changes, as its menus make them: a new course (its name field), a lecture moved into it, a PDF
@@ -431,6 +515,16 @@ fn wait_for_images(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
         }
         last = image;
     }
+}
+
+fn press(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &'static str) {
+    let keystroke = Keystroke::parse(key).unwrap();
+    cx.update_window(window, move |_, window, cx| {
+        window.dispatch_keystroke(keystroke, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    draw(cx, window);
 }
 
 fn pointer(cx: &mut HeadlessAppContext, window: AnyWindowHandle, event: PlatformInput) {

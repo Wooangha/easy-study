@@ -4,6 +4,7 @@
 
 pub mod layout;
 pub mod organizer;
+pub mod picker;
 pub mod revision;
 pub mod types;
 pub mod units;

@@ -211,6 +211,8 @@ pub struct Texts {
     pub org: Org,
     /// Organising the library: new, rename, delete, move, upload.
     pub organize: Organize,
+    /// The top bar's lecture picker (⌘K).
+    pub picker: Picker,
     /// A lecture's slides.
     pub viewer: Viewer,
     /// Dates.
@@ -349,6 +351,29 @@ pub struct Org {
     pub load_failed: fn(&str) -> String,
     pub layout_failed: fn(&str) -> String,
     pub back_to_library: &'static str,
+}
+
+pub struct Picker {
+    pub placeholder: &'static str,
+    pub no_docs: &'static str,
+    /// The button's tooltip, with the shortcut.
+    pub button_title: fn(&str) -> String,
+    pub prev_title: fn(&str) -> String,
+    pub next_title: fn(&str) -> String,
+    pub no_prev: &'static str,
+    pub no_next: &'static str,
+    pub search_placeholder: &'static str,
+    pub recent: &'static str,
+    pub courses: &'static str,
+    pub all_lectures: &'static str,
+    pub results: fn(usize) -> String,
+    pub no_results: &'static str,
+    pub converting: fn(u32) -> String,
+    pub failed: &'static str,
+    /// Where the lecture was left on this device.
+    pub left_at: fn(u32, u32) -> String,
+    pub add_pdf: &'static str,
+    pub add_pdf_to: fn(&str) -> String,
 }
 
 pub struct Organize {

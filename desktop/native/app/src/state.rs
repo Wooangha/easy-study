@@ -24,6 +24,9 @@ pub struct ServerState {
     /// The lecture open last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_doc: Option<String>,
+    /// The lectures opened last, newest first (the lecture picker, es_core::picker).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent: Vec<String>,
     /// Where each lecture was left: its slide (1-based) and the deck revision it belongs to.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub slides: BTreeMap<String, (u32, u32)>,

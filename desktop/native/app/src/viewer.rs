@@ -60,7 +60,7 @@ pub struct Viewer {
     images: Entity<LruImages>,
     focus: FocusHandle,
     /// 1-based.
-    focused: u32,
+    pub focused: u32,
     /// The slide to bring to the centre once the list has been laid out.
     pending: Option<u32>,
 }
