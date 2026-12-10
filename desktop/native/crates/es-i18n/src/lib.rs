@@ -230,6 +230,9 @@ pub struct Texts {
     pub annot: Annot,
     /// The 메모 tab of the side panel (DESIGN §25): every memo of the lecture, searched and filtered.
     pub memos: Memos,
+    /// Recording a lecture (DESIGN §22): the 녹음 tab, the recorder bar and strip, speech recognition, the transcript,
+    /// playback.
+    pub recording: Recording,
     /// Dates.
     pub format: Format,
 }
@@ -239,8 +242,11 @@ pub struct Common {
     pub cancel: &'static str,
     pub close: &'static str,
     pub copy: &'static str,
+    pub rename: &'static str,
     pub connect: &'static str,
     pub retry: &'static str,
+    /// A request the server did not answer (web common.api.cannotConnect).
+    pub cannot_connect: &'static str,
     pub no_resource_dir: fn(&str) -> String,
     pub no_node: fn(&str) -> String,
     pub exit_code: fn(i32) -> String,
@@ -640,6 +646,479 @@ pub struct Memos {
     pub ink_strokes: fn(usize) -> String,
     /// An item's kind by its type name on the wire (ItemKind::name).
     pub kind: fn(&str) -> &'static str,
+}
+
+/// web/src/i18n recording: the 녹음 tab, the recorder bar and its strip, speech recognition (ASR) settings, the
+/// transcript, playback. A text with an element inside (the web's `rich`: a bold name, a button's label) is the pieces
+/// around it, in order: a tuple of texts, or a function that returns them when the sentence also has values.
+pub struct Recording {
+    /// The status badge of a recording (es_core recording::labels StatusText, StatusTitle).
+    pub status: RecordingStatus,
+    /// How the slides were assigned: a badge and its tooltip.
+    pub alignment: RecordingAlignment,
+    /// The model of "AI 정밀 정렬" when the provider names none.
+    pub default_model: &'static str,
+    /// A live recording's length and how far it is transcribed (two clocks): "12:34 · 받아쓰기 11:50까지".
+    pub duration_live: fn(&str, &str) -> String,
+    /// The lecture language options of a recording (RecordingLanguage).
+    pub languages: RecordingLanguages,
+    /// A language whisper can report for an 'auto' recording, by its code ("en" → "영어"); None for the others, which
+    /// are shown as their code.
+    pub detected_languages: fn(&str) -> Option<&'static str>,
+    /// An 'auto' recording once whisper found its language: "자동 감지 (영어)".
+    pub auto_detected: fn(&str) -> String,
+    /// Why transcription cannot run.
+    pub asr: RecordingAsr,
+    /// Microphone problems: a failed start, a lost or silent input.
+    pub mic: RecordingMic,
+    /// Why a page cannot record at all (a browser's).
+    pub unavailable: RecordingUnavailable,
+    /// The one-time notice before the first recording.
+    pub consent: RecordingConsent,
+    /// A picked recording file refused before uploading.
+    pub files: RecordingFiles,
+    /// A span of time in a sentence (es_core recording::timeline Span): "45초", "3분 12초", "1시간 2분".
+    pub span: RecordingSpan,
+    /// "여기부터 p.N" markers.
+    pub markers: RecordingMarkers,
+    /// The speech recognition settings, and the model's download and removal.
+    pub asr_settings: RecordingAsrSettings,
+    /// The composer's chip while the lecture is being recorded.
+    pub speech: RecordingSpeech,
+    /// A lecture's recording files uploading (percent).
+    pub upload_badge: fn(u32) -> String,
+    /// The top bar's record button and running recording.
+    pub bar: RecordingBar,
+    /// The strip under the top bar.
+    pub strip: RecordingStrip,
+    /// The transcript's lines.
+    pub transcript: RecordingTranscript,
+    /// The 녹음 tab's toolbar and list.
+    pub panel: RecordingPanel,
+    /// The selected recording: player, transcript, markers, menu.
+    pub detail: RecordingDetail,
+    /// "AI 정밀 정렬".
+    pub ai_align: RecordingAiAlign,
+    /// The playback speed.
+    pub rate: RecordingRate,
+    /// The record buttons' dialogs and toasts.
+    pub actions: RecordingActions,
+    /// Uploading recording files.
+    pub uploads: RecordingUploads,
+    /// The live recorder's errors and toasts.
+    pub recorder: RecordingRecorder,
+    /// Why the live upload is retrying or gave up (a tooltip, or the detail of a toast).
+    pub uploader: RecordingUploader,
+}
+
+pub struct RecordingStatus {
+    pub recording: &'static str,
+    pub paused: &'static str,
+    pub converting: &'static str,
+    pub converting_title: &'static str,
+    pub error: &'static str,
+    pub queued: &'static str,
+    pub queued_title: &'static str,
+    /// The share transcribed is unknown.
+    pub transcribing: &'static str,
+    pub transcribing_percent: fn(u32) -> String,
+    pub transcribed: &'static str,
+    pub transcript_failed: &'static str,
+    pub not_transcribed: &'static str,
+}
+
+/// es_core AlignmentKind: timeline, lexical, llm.
+pub struct RecordingAlignment {
+    pub timeline: &'static str,
+    pub timeline_title: &'static str,
+    pub lexical: &'static str,
+    pub lexical_title: &'static str,
+    pub llm: &'static str,
+    pub llm_title: &'static str,
+}
+
+pub struct RecordingLanguages {
+    pub ko: &'static str,
+    pub en: &'static str,
+    pub auto: &'static str,
+}
+
+pub struct RecordingAsr {
+    pub engine_missing: &'static str,
+    pub no_model: &'static str,
+    /// The recording goes on, but the engine is missing (why).
+    pub blocked_engine: fn(&str) -> String,
+    /// …or its model is not downloaded yet (the model, its size).
+    pub blocked_model: fn(&str, &str) -> String,
+}
+
+pub struct RecordingMic {
+    /// Where each system keeps the microphone permission.
+    pub privacy_setting: RecordingPrivacySetting,
+    /// Where the permission is (privacy_setting).
+    pub not_allowed: fn(&str) -> String,
+    /// Added after not_allowed on macOS (after a space).
+    pub not_allowed_mac: &'static str,
+    pub not_found: &'static str,
+    pub not_found_linux: &'static str,
+    pub not_readable: &'static str,
+    pub not_supported: &'static str,
+    pub failed: &'static str,
+    pub failed_detail: fn(&str) -> String,
+    pub disconnected: &'static str,
+    pub silent: &'static str,
+}
+
+/// es_core MicPlatform.
+pub struct RecordingPrivacySetting {
+    pub mac: &'static str,
+    pub windows: &'static str,
+    pub linux: &'static str,
+    pub ios: &'static str,
+    pub android: &'static str,
+    pub other: &'static str,
+}
+
+pub struct RecordingUnavailable {
+    /// Not a secure context (the page's origin).
+    pub insecure: fn(&str) -> String,
+    pub no_media_devices: &'static str,
+    pub no_audio_worklet: &'static str,
+}
+
+pub struct RecordingConsent {
+    pub title: &'static str,
+    pub message: &'static str,
+    pub confirm_label: &'static str,
+}
+
+pub struct RecordingFiles {
+    pub not_audio: fn(&str) -> String,
+    pub empty: fn(&str) -> String,
+    /// The file's name, the largest upload ("4.3 GB").
+    pub too_large: fn(&str, &str) -> String,
+}
+
+/// A zero second or minute is left out.
+pub struct RecordingSpan {
+    pub seconds: fn(u64) -> String,
+    /// Minutes, seconds.
+    pub minutes: fn(u64, u64) -> String,
+    /// Hours, minutes.
+    pub hours: fn(u64, u64) -> String,
+}
+
+pub struct RecordingMarkers {
+    pub from_slide: fn(u32) -> String,
+    pub from_here_off: &'static str,
+    /// The short forms on a marker chip.
+    pub to_slide: fn(u32) -> String,
+    pub to_off: &'static str,
+    pub save_failed: fn(&str) -> String,
+}
+
+pub struct RecordingAsrSettings {
+    // A model's state and badges in the model picker.
+    pub installed: &'static str,
+    pub downloading: &'static str,
+    pub download_failed: &'static str,
+    pub needs_download: &'static str,
+    pub recommended: &'static str,
+    pub accel_metal: &'static str,
+    pub accel_vulkan: &'static str,
+    pub cpu_after_gpu_error: &'static str,
+    pub status_failed: fn(&str) -> String,
+    pub problem_hint: &'static str,
+    /// Around the model's name (bold), with the sizes received and in all: (before, after).
+    pub downloading_model: fn(&str, &str) -> (String, String),
+    pub downloading_hint: &'static str,
+    /// Around the model's name (bold), with its size: (before, after).
+    pub needs_model: fn(&str) -> (String, String),
+    pub last_download_failed: fn(&str) -> String,
+    pub download: &'static str,
+    pub download_again: &'static str,
+    pub model_stays_local: &'static str,
+    pub remove_confirm: RecordingRemoveConfirm,
+    pub model: &'static str,
+    /// Around the smaller model's name (bold), with its size: (before, after).
+    pub cpu_hint: fn(&str) -> (String, String),
+    pub integrated_gpu_hint: fn(&str) -> (String, String),
+    pub lecture_language: &'static str,
+    pub live_transcribe: &'static str,
+    pub live_transcribe_hint: &'static str,
+    pub engine: &'static str,
+    pub none: &'static str,
+    pub file_conversion: &'static str,
+    pub available: &'static str,
+    pub remove_model: fn(&str) -> String,
+    pub applies_here: &'static str,
+    pub model_download_failed: fn(&str) -> String,
+    pub model_removed: &'static str,
+    pub model_remove_failed: fn(&str) -> String,
+}
+
+pub struct RecordingRemoveConfirm {
+    pub title: fn(&str) -> String,
+    /// The model's size.
+    pub message: fn(&str) -> String,
+    pub confirm_label: &'static str,
+}
+
+pub struct RecordingSpeech {
+    pub chip_title: &'static str,
+    pub recent_minutes: fn(u32) -> String,
+    pub recording_paused: &'static str,
+}
+
+pub struct RecordingBar {
+    pub start: &'static str,
+    pub start_title: &'static str,
+    pub starting_mic: &'static str,
+    pub saving_title: &'static str,
+    pub saving: &'static str,
+    /// How much is left to send (a span: "3분 12초").
+    pub saving_left: fn(&str) -> String,
+    pub login_to_continue: &'static str,
+    /// How much is kept unsent (a span).
+    pub offline: fn(&str) -> String,
+    pub label: &'static str,
+    /// Recording another lecture (its title).
+    pub other_doc_title: fn(&str) -> String,
+    /// Recording this one (the recording's title).
+    pub this_doc_title: fn(&str) -> String,
+    pub paused: &'static str,
+    pub resume: &'static str,
+    pub pause_title: &'static str,
+    pub pause: &'static str,
+    pub stop_title: &'static str,
+    pub stop: &'static str,
+}
+
+pub struct RecordingStrip {
+    pub label: &'static str,
+    /// Around the recording's title (bold, in ‘’), with how much is saved (a clock): (before, after).
+    pub interrupted: fn(&str) -> (String, String),
+    /// …and how much is still being sent (a span).
+    pub interrupted_sending: fn(&str, &str) -> (String, String),
+    pub continue_: &'static str,
+    pub finish_here: &'static str,
+    pub finish_here_title: &'static str,
+    pub not_persistent: &'static str,
+    pub ios_keep_open: &'static str,
+    pub live_title: &'static str,
+    pub waiting_first: &'static str,
+    /// How far the transcript lags.
+    pub behind: fn(&str) -> String,
+    pub nearly_live: &'static str,
+    pub after_stop: &'static str,
+    pub recording_tab: &'static str,
+    pub expand_title: &'static str,
+    pub collapse_title: &'static str,
+    pub expand: &'static str,
+    pub collapse: &'static str,
+}
+
+pub struct RecordingTranscript {
+    pub empty_live: &'static str,
+    pub empty: &'static str,
+    pub nothing_on_slide: &'static str,
+    pub nothing_on_slide_yet: &'static str,
+    pub off_slide_title: &'static str,
+    pub off_slide: &'static str,
+    pub go_to_slide: &'static str,
+    pub play_from_here: &'static str,
+    /// The slide being viewed.
+    pub mark_title: fn(u32) -> String,
+    /// A clock.
+    pub play_from: fn(&str) -> String,
+    /// What the marker says (markers.from_slide / from_here_off).
+    pub marker_title: fn(&str) -> String,
+    /// A marker of "슬라이드 밖" on its line (a marker of a slide shows "p.N").
+    pub marker_off: &'static str,
+    pub sentence_menu: fn(&str) -> String,
+    pub off_slide_hint: &'static str,
+    pub remove_marker: &'static str,
+}
+
+pub struct RecordingPanel {
+    pub live_chip_title: &'static str,
+    pub saving: &'static str,
+    pub recording_elsewhere: &'static str,
+    pub start_title: &'static str,
+    pub start: &'static str,
+    pub upload_no_ffmpeg: &'static str,
+    pub upload_title: &'static str,
+    pub upload: &'static str,
+    pub settings_title: &'static str,
+    pub refresh: &'static str,
+    pub list_failed: fn(&str) -> String,
+    pub empty_title: &'static str,
+    /// Around the start button's label (start), then the upload button's (upload): (before, between, after).
+    pub empty_body: (&'static str, &'static str, &'static str),
+    pub tip_ask: &'static str,
+    pub tip_slides: &'static str,
+    pub tip_replay: &'static str,
+    pub tip_local: &'static str,
+    pub list: &'static str,
+}
+
+pub struct RecordingDetail {
+    pub no_playable_file: &'static str,
+    pub audio_errors: RecordingAudioErrors,
+    pub rename_failed: fn(&str) -> String,
+    pub delete_confirm: RecordingDeleteConfirm,
+    pub deleted: fn(&str) -> String,
+    pub delete_failed: fn(&str) -> String,
+    pub marked_off: &'static str,
+    pub marked_slide: fn(u32) -> String,
+    pub finish: &'static str,
+    pub finish_hint: &'static str,
+    pub clear_markers: &'static str,
+    pub delete: &'static str,
+    pub name_label: &'static str,
+    pub aligning_title: &'static str,
+    pub align_after_transcript: &'static str,
+    pub align_title: &'static str,
+    pub aligning: &'static str,
+    pub align: &'static str,
+    /// The recording's title.
+    pub menu: fn(&str) -> String,
+    pub manual_markers: &'static str,
+    pub markers_elsewhere: &'static str,
+    pub markers: &'static str,
+    pub markers_realigning: &'static str,
+    /// A clock.
+    pub remove_marker_at: fn(&str) -> String,
+    pub view_mode: &'static str,
+    pub current_slide: fn(u32) -> String,
+    pub all: &'static str,
+    pub sentences: fn(usize) -> String,
+    pub transcript_failed: fn(&str) -> String,
+    pub pause: &'static str,
+    pub play: &'static str,
+    pub position: &'static str,
+    pub follow_title: &'static str,
+    pub follow: &'static str,
+    pub replay_title: &'static str,
+    pub replay: &'static str,
+    pub latest_title: &'static str,
+    pub latest: &'static str,
+    pub preparing: &'static str,
+}
+
+/// The player's errors.
+pub struct RecordingAudioErrors {
+    pub format: &'static str,
+    pub play: &'static str,
+    pub press_play: &'static str,
+    pub load: &'static str,
+}
+
+pub struct RecordingDeleteConfirm {
+    pub title: fn(&str) -> String,
+    pub message: &'static str,
+    /// Deleting the recording being made.
+    pub message_live: &'static str,
+    pub confirm_label: &'static str,
+}
+
+pub struct RecordingAiAlign {
+    pub started: &'static str,
+    pub failed: fn(&str) -> String,
+    /// Around the map-pin icon of the markers: (before, after).
+    pub intro: (&'static str, &'static str),
+    pub no_llm: &'static str,
+    pub llm_label: &'static str,
+    pub starting: &'static str,
+    pub start: &'static str,
+    pub model: fn(&str) -> String,
+}
+
+/// The rates are es_core recording::rate format_rate's ("1.25").
+pub struct RecordingRate {
+    pub title: &'static str,
+    pub button: fn(&str) -> String,
+    pub reset: &'static str,
+    pub reset_title: &'static str,
+    pub value_text: fn(&str) -> String,
+    pub slider_title: &'static str,
+    pub not_a_number: &'static str,
+    /// The lowest rate, the highest, the rate set.
+    pub clamped: fn(&str, &str, &str) -> String,
+    pub box_title: &'static str,
+    pub box_label: &'static str,
+}
+
+pub struct RecordingActions {
+    pub unavailable_title: &'static str,
+    /// Ending a recording that another device is making.
+    pub finish_elsewhere: RecordingFinishElsewhere,
+    /// It kept a new recording from starting (the recording's title).
+    pub finished_blocking: fn(&str) -> String,
+    pub finished: fn(&str) -> String,
+    pub finish_failed: fn(&str) -> String,
+    pub stop_failed: fn(&str) -> String,
+}
+
+pub struct RecordingFinishElsewhere {
+    pub title_blocking: &'static str,
+    pub title: fn(&str) -> String,
+    /// The recording's title, how much of it the server has (a clock).
+    pub message: fn(&str, &str) -> String,
+    /// Added after the message when the recording keeps a new one from starting.
+    pub blocking_note: &'static str,
+    pub confirm_label: &'static str,
+}
+
+pub struct RecordingUploads {
+    /// The recording's title, the lecture's.
+    pub uploaded: fn(&str, &str) -> String,
+    pub canceled: fn(&str) -> String,
+    pub too_large: fn(&str) -> String,
+    /// The file's name, why.
+    pub failed: fn(&str, &str) -> String,
+}
+
+pub struct RecordingRecorder {
+    pub all_uploaded: fn(&str) -> String,
+    pub gone: fn(&str) -> String,
+    pub not_live: fn(&str) -> String,
+    pub local_missing: fn(&str) -> String,
+    /// The recording's title, why (an uploader text).
+    pub cannot_upload: fn(&str, &str) -> String,
+    pub still_saving: &'static str,
+    pub already_recording: &'static str,
+    /// A start refused because another recording is live (after the server's own message and " — ").
+    pub busy: &'static str,
+    pub start_failed: fn(&str) -> String,
+    pub cannot_store: fn(&str) -> String,
+    pub cannot_continue: &'static str,
+    pub storing_again: &'static str,
+    pub storage_full: &'static str,
+    pub store_failed_quota: &'static str,
+    pub store_failed: fn(&str) -> String,
+    pub paused_store_failed: fn(&str) -> String,
+    /// How much is unsent (a span).
+    pub backlog: fn(&str) -> String,
+    pub resume_store_failed: &'static str,
+    /// How much was lost (a span).
+    pub last_part_lost: fn(&str) -> String,
+    pub read_failed: fn(&str) -> String,
+    pub saved: fn(&str) -> String,
+    pub saved_transcribing: fn(&str) -> String,
+}
+
+pub struct RecordingUploader {
+    pub timeout: &'static str,
+    pub local_missing: &'static str,
+    pub gone: &'static str,
+    /// The offset (bytes) after which this device has nothing.
+    pub data_lost_at: fn(u64) -> String,
+    pub out_of_sync: &'static str,
+    pub not_live: &'static str,
+    /// How many bytes the server has.
+    pub server_ahead: fn(u64) -> String,
+    pub data_lost: &'static str,
 }
 
 pub struct Format {

@@ -8,8 +8,10 @@ pub static TEXTS: Texts = Texts {
         cancel: "Cancel",
         close: "Close",
         copy: "Copy",
+        rename: "Rename",
         connect: "Connect",
         retry: "Try again",
+        cannot_connect: "Can't connect to the server",
         no_resource_dir: |e| format!("Couldn't find the app's resource folder: {e}"),
         no_node: |path| format!("Couldn't find the Node.js that comes with the app: {path}. Try reinstalling the app."),
         exit_code: |code| format!("exit code {code}"),
@@ -866,6 +868,400 @@ pub static TEXTS: Texts = Texts {
             "rect" => "rectangle",
             "ellipse" => "circle",
             _ => "handwriting",
+        },
+    },
+    recording: Recording {
+        status: RecordingStatus {
+            recording: "Recording",
+            paused: "Paused",
+            converting: "Converting",
+            converting_title: "Extracting the audio from the uploaded file",
+            error: "Error",
+            queued: "Waiting to transcribe",
+            queued_title: "Another recording is being transcribed. This one starts when it's its turn",
+            transcribing: "Transcribing",
+            transcribing_percent: |percent| format!("Transcribing {percent}%"),
+            transcribed: "Transcribed",
+            transcript_failed: "Transcription failed",
+            not_transcribed: "Not transcribed",
+        },
+        alignment: RecordingAlignment {
+            timeline: "By viewed slides",
+            timeline_title: "Split by the slides you were viewing while recording (adjusted a little by what was said)",
+            lexical: "Auto-aligned",
+            lexical_title: "Split by comparing what was said with the text on the slides",
+            llm: "AI-aligned",
+            llm_title: "Split by an LLM comparing what was said with the slides",
+        },
+        default_model: "Default model",
+        duration_live: |total, transcribed| format!("{total} · transcribed up to {transcribed}"),
+        languages: RecordingLanguages { ko: "Korean", en: "English", auto: "Auto-detect" },
+        detected_languages: |code| match code {
+            "ko" => Some("Korean"),
+            "en" => Some("English"),
+            "ja" => Some("Japanese"),
+            "zh" => Some("Chinese"),
+            _ => None,
+        },
+        auto_detected: |language| format!("Auto-detected ({language})"),
+        asr: RecordingAsr {
+            engine_missing: "Couldn't find the speech recognition engine (whisper.cpp).",
+            no_model: "No speech recognition model is available.",
+            blocked_engine: |reason| format!("The recording is saved, but it can't be transcribed yet: {reason}"),
+            blocked_model: |model, size| {
+                format!(
+                    "The speech recognition model for transcripts isn't downloaded yet: {model} ({size}). Once you download it in \
+                     the Recordings tab, transcription starts — the recording goes on meanwhile."
+                )
+            },
+        },
+        mic: RecordingMic {
+            privacy_setting: RecordingPrivacySetting {
+                mac: "System Settings › Privacy & Security › Microphone",
+                windows: "Settings › Privacy & security › Microphone (also turn on ‘Let desktop apps access your microphone’)",
+                linux: "your system's sound settings",
+                ios: "Settings › Privacy & Security › Microphone",
+                android: "Settings › Apps › Permissions › Microphone",
+                other: "your operating system's privacy (microphone) settings",
+            },
+            not_allowed: |setting| {
+                format!(
+                    "Microphone access isn't allowed. Allow the microphone for this site from the microphone icon in the address \
+                     bar, and check that this app (or browser) is turned on in {setting}."
+                )
+            },
+            not_allowed_mac: "If it's on and still doesn't work, turn it off and on again (this can happen after an app update).",
+            not_found: "Couldn't find a microphone. Check that one is connected.",
+            not_found_linux: "Couldn't find a microphone. Check that one is connected and that the audio server (PipeWire or PulseAudio) is running.",
+            not_readable: "Can't open the microphone. Check that no other app (a video call, for example) is using it, and try again.",
+            not_supported: "This browser doesn't support 16 kHz recording. Use a recent Chrome, Edge or Safari, or the easy-study app.",
+            failed: "Couldn't start the microphone",
+            failed_detail: |detail| format!("Couldn't start the microphone: {detail}"),
+            disconnected: "The microphone was disconnected. Recording is paused — check the microphone and press ‘Resume’.",
+            silent: "No sound is coming from the microphone (the system blocked it, or another app is using it).",
+        },
+        unavailable: RecordingUnavailable {
+            insecure: |origin| {
+                format!(
+                    "This address ({origin}) isn't a secure connection (HTTPS), so the browser blocks the microphone. To record, \
+                     open easy-study on the server computer (in the easy-study app or at http://127.0.0.1), connect to that \
+                     computer with the easy-study app (the app records even on an http address), or connect over HTTPS (for \
+                     example tailscale serve, or EASY_STUDY_TLS_CERT/KEY). Uploading recording files works here too."
+                )
+            },
+            no_media_devices: "The microphone isn't available in this browser (or app window). Use a recent Chrome, Edge or Safari, or the easy-study app.",
+            no_audio_worklet: "This browser lacks a feature recording needs (AudioWorklet). Use a recent Chrome, Edge or Safari, or the easy-study app.",
+        },
+        consent: RecordingConsent {
+            title: "Before you record a class",
+            message: "Check your professor's and your school's rules on recording first. Don't record a class without permission.\n\
+                      Recordings are stored only on this computer (or the easy-study server you connected to), and they're \
+                      transcribed there too. You can delete recordings and transcripts in the Recordings tab at any time.",
+            confirm_label: "Got it, start recording",
+        },
+        files: RecordingFiles {
+            not_audio: |name| format!("‘{name}’ isn't an audio or video file."),
+            empty: |name| format!("‘{name}’ is empty."),
+            too_large: |name, max| format!("‘{name}’ is too large (max {max})."),
+        },
+        span: RecordingSpan {
+            seconds: |s| format!("{s} sec"),
+            minutes: |m, s| if s > 0 { format!("{m} min {s} sec") } else { format!("{m} min") },
+            hours: |h, m| if m > 0 { format!("{h} hr {m} min") } else { format!("{h} hr") },
+        },
+        markers: RecordingMarkers {
+            from_slide: |slide| format!("From here: p.{slide}"),
+            from_here_off: "From here: off slides",
+            to_slide: |slide| format!("→ p.{slide}"),
+            to_off: "→ off slides",
+            save_failed: |reason| format!("Couldn't save the slide markers: {reason}"),
+        },
+        asr_settings: RecordingAsrSettings {
+            installed: "Installed",
+            downloading: "Downloading",
+            download_failed: "Download failed",
+            needs_download: "Needs download",
+            recommended: "Recommended",
+            accel_metal: "GPU (Metal)",
+            accel_vulkan: "GPU (Vulkan)",
+            cpu_after_gpu_error: "CPU · transcribing on the CPU after a GPU error",
+            status_failed: |error| format!("Couldn't check speech recognition: {error}"),
+            problem_hint: "Recording and uploading still work; transcription starts once the engine is ready.",
+            downloading_model: |received, total| ("Downloading the speech recognition model ".into(), format!(" · {received} / {total}")),
+            downloading_hint: "You can record while it downloads. Transcription starts once the model is ready.",
+            needs_model: |size| ("Transcripts need a speech recognition model: ".into(), format!(" ({size}). You only download it once.")),
+            last_download_failed: |error| format!("The last download failed: {error}"),
+            download: "Download",
+            download_again: "Download again",
+            model_stays_local: "The model is stored only on the server computer, and transcription happens there (nothing is sent over the internet).",
+            remove_confirm: RecordingRemoveConfirm {
+                title: |model| format!("Delete the {model} model?"),
+                message: |size| {
+                    format!("This frees {size} of disk space. To transcribe with this model, you'll need to download it again. Recordings and transcripts stay.")
+                },
+                confirm_label: "Delete model",
+            },
+            model: "Speech recognition model",
+            cpu_hint: |size| {
+                (
+                    "This computer transcribes without GPU acceleration (on the CPU). If it's slow, the smaller ".into(),
+                    format!(" model ({size}) is several times faster."),
+                )
+            },
+            integrated_gpu_hint: |size| {
+                ("This computer transcribes with integrated graphics. If it's slow, the smaller ".into(), format!(" model ({size}) is faster."))
+            },
+            lecture_language: "Lecture language",
+            live_transcribe: "Transcribe while recording",
+            live_transcribe_hint: "when off, transcription runs after the recording ends (less load during class on a slow computer)",
+            engine: "Engine",
+            none: "none",
+            file_conversion: "File conversion (ffmpeg)",
+            available: "available",
+            remove_model: |model| format!("Delete {model}"),
+            applies_here: "These settings apply to new recordings started on this device. For uploaded files, the server detects the language itself.",
+            model_download_failed: |reason| format!("Couldn't download the speech recognition model: {reason}"),
+            model_removed: "Deleted the speech recognition model.",
+            model_remove_failed: |reason| format!("Couldn't delete the model: {reason}"),
+        },
+        speech: RecordingSpeech {
+            chip_title: "Sends the tutor what the professor said recently in the lecture being recorded (the transcript) along with your question. The transcript may contain errors.",
+            recent_minutes: |minutes| if minutes == 1 { "Last minute included".into() } else { format!("Last {minutes} min included") },
+            recording_paused: "Recording paused",
+        },
+        upload_badge: |percent| format!("Uploading recording {percent}%"),
+        bar: RecordingBar {
+            start: "Start recording",
+            start_title: "Start recording — records this lecture and transcribes it as you go (the tutor also learns what the professor said)",
+            starting_mic: "Starting the microphone…",
+            saving_title: "Sending the rest of the recording to the server",
+            saving: "Saving recording…",
+            saving_left: |left| format!("Saving recording · {left} left"),
+            login_to_continue: "Log in to keep sending",
+            offline: |unsent| format!("Not connected to the server, kept on this device ({unsent})"),
+            label: "Recording",
+            other_doc_title: |lecture| format!("Recording the lecture ‘{lecture}’ — click to go to it"),
+            this_doc_title: |title| format!("Recording ‘{title}’ — click to open the Recordings tab"),
+            paused: "Paused",
+            resume: "Resume recording",
+            pause_title: "Pause (for a break, for example)",
+            pause: "Pause recording",
+            stop_title: "Stop recording — the rest of the transcript and the slide alignment follow",
+            stop: "Stop recording",
+        },
+        strip: RecordingStrip {
+            label: "Recording",
+            interrupted: |saved| ("The recording ".into(), format!(" stopped partway (saved up to {saved}).")),
+            interrupted_sending: |saved, sending| {
+                ("The recording ".into(), format!(" stopped partway (saved up to {saved} · sending {sending} to the server)."))
+            },
+            continue_: "Continue recording",
+            finish_here: "Finish here",
+            finish_here_title: "Keep only what was recorded so far and finish the transcript",
+            not_persistent: "This browser can't keep the recording on this device. If you reload or close the window, the part not yet sent to the server can be lost.",
+            ios_keep_open: "Keep this screen on and open while recording (the recording stops if you switch apps or the screen turns off).",
+            live_title: "Live transcript",
+            waiting_first: "Waiting for the first sentence…",
+            behind: |lag| format!("{lag} behind"),
+            nearly_live: "Almost live",
+            after_stop: "Transcribed when the recording ends (you can change this in the settings)",
+            recording_tab: "Recordings tab",
+            expand_title: "Show a few more recent lines",
+            collapse_title: "Show only the last line",
+            expand: "Expand",
+            collapse: "Collapse",
+        },
+        transcript: RecordingTranscript {
+            empty_live: "Transcribed sentences appear here…",
+            empty: "No transcribed sentences yet.",
+            nothing_on_slide: "Nothing was said on this slide.",
+            nothing_on_slide_yet: "Nothing said on this slide yet.",
+            off_slide_title: "Speech unrelated to the slides (announcements, small talk, …)",
+            off_slide: "Off slides",
+            go_to_slide: "Go to this slide",
+            play_from_here: "Play from here",
+            mark_title: |slide| {
+                format!("Mark this sentence as the start of the slide you're viewing (p.{slide}) — the sentences after it are realigned too")
+            },
+            play_from: |time| format!("Play from {time}"),
+            marker_title: |marker| format!("Marked by you: {marker}"),
+            marker_off: "off-slide",
+            sentence_menu: |time| format!("Menu of the sentence at {time}"),
+            off_slide_hint: "Announcements, small talk",
+            remove_marker: "Remove this marker",
+        },
+        panel: RecordingPanel {
+            live_chip_title: "Show the recording in progress (stop it from the recording bar at the top)",
+            saving: "Saving",
+            recording_elsewhere: "Another lecture is being recorded",
+            start_title: "Record this lecture and transcribe it as you go",
+            start: "Record",
+            upload_no_ffmpeg: "Recording files can't be uploaded: the server has no file conversion tool (ffmpeg)",
+            upload_title: "Upload a file you already recorded (audio or video) to transcribe it and match it to the slides",
+            upload: "Upload recording",
+            settings_title: "Transcript settings (model, language, live transcript)",
+            refresh: "Refresh",
+            list_failed: |error| format!("Couldn't load the recordings: {error}"),
+            empty_title: "No recordings yet",
+            empty_body: ("Press ", " during class to record the lecture and transcribe it as you go. For a file you already recorded, use ", "."),
+            tip_ask: "Questions you ask while recording also send the tutor what the professor said in the last few minutes",
+            tip_slides: "Transcribed sentences are split by slide, and the tutor knows what was said on a slide when it explains it",
+            tip_replay: "Later, click a sentence to listen again from there, and the slides follow along",
+            tip_local: "Transcription happens on the server computer (recordings are not sent over the internet)",
+            list: "Recordings",
+        },
+        detail: RecordingDetail {
+            no_playable_file: "There is no playable file yet.",
+            audio_errors: RecordingAudioErrors {
+                format: "Couldn't play it. This browser may not be able to play this format.",
+                play: "Couldn't play it.",
+                press_play: "Couldn't play it. Press the play button.",
+                load: "Couldn't load the recording file.",
+            },
+            rename_failed: |reason| format!("Couldn't rename it: {reason}"),
+            delete_confirm: RecordingDeleteConfirm {
+                title: |title| format!("Delete the recording ‘{title}’?"),
+                message: "The recording file, its transcript and the slide alignment will all be deleted. This can't be undone. \
+                          The tutor won't use this recording anymore.",
+                message_live: "The recording stops and is deleted. The recording file, its transcript and the slide alignment will \
+                               all be deleted. This can't be undone. The tutor won't use this recording anymore.",
+                confirm_label: "Delete recording",
+            },
+            deleted: |title| format!("Deleted the recording ‘{title}’."),
+            delete_failed: |reason| format!("Couldn't delete the recording: {reason}"),
+            marked_off: "Marked from here as off slides and realigned.",
+            marked_slide: |slide| format!("Marked p.{slide} from here and realigned."),
+            finish: "Stop recording",
+            finish_hint: "Recorded on another device",
+            clear_markers: "Remove all your markers",
+            delete: "Delete recording",
+            name_label: "Recording name",
+            aligning_title: "The AI is aligning it",
+            align_after_transcript: "Available once the transcript is done",
+            align_title: "An LLM compares the transcript with the slides and splits it more precisely",
+            aligning: "AI aligning…",
+            align: "Precise AI alignment",
+            menu: |title| format!("Menu of the recording ‘{title}’"),
+            manual_markers: "Marked by you",
+            markers_elsewhere: "There are markers you set on another device (or browser). Marking here replaces them.",
+            markers: "Your markers:",
+            markers_realigning: "Your markers (realigning…):",
+            remove_marker_at: |time| format!("Remove the marker at {time}"),
+            view_mode: "Transcript view",
+            current_slide: |slide| format!("Current slide (p.{slide})"),
+            all: "All",
+            sentences: |n| plural(n, "sentence", "sentences"),
+            transcript_failed: |error| format!("Couldn't load the transcript: {error}"),
+            pause: "Pause",
+            play: "Play",
+            position: "Playback position",
+            follow_title: "While playing, the slide view moves to the slide being explained",
+            follow: "Follow slides",
+            replay_title: "While playing, the slides show only the annotations (highlights, memos, …) made up to that moment",
+            replay: "Replay annotations",
+            latest_title: "Reload up to the part being recorded now",
+            latest: "Latest",
+            preparing: "Preparing the file for playback…",
+        },
+        ai_align: RecordingAiAlign {
+            started: "Precise AI alignment started. When it's done, the transcript's slide split will change.",
+            failed: |reason| format!("Couldn't start precise AI alignment: {reason}"),
+            intro: (
+                "An LLM compares the transcript directly with the slides (with the digest, if there is one) and works out again which \
+                 sentence explains which slide. Your markers (",
+                ") are kept. It takes a few minutes and uses your LLM quota.",
+            ),
+            no_llm: "No LLM is available.",
+            llm_label: "LLM for the alignment",
+            starting: "Starting…",
+            start: "Start alignment",
+            model: |model| format!("Model: {model}"),
+        },
+        rate: RecordingRate {
+            title: "Playback speed",
+            button: |rate| format!("Playback speed {rate}×"),
+            reset: "Reset to 1×",
+            reset_title: "Back to normal speed (1×)",
+            value_text: |rate| format!("{rate}×"),
+            slider_title: "Snaps to the marks as you drag · ←→ by 0.05 · Double-click for 1×",
+            not_a_number: "Enter the playback speed as a number (e.g. 1.25).",
+            clamped: |min, max, rate| format!("Playback speed goes from {min}× to {max}×, so it's set to {rate}×."),
+            box_title: "Type a playback speed (0.5–3, Enter to apply · Esc to cancel)",
+            box_label: "Playback speed (×)",
+        },
+        actions: RecordingActions {
+            unavailable_title: "Can't record over this connection",
+            finish_elsewhere: RecordingFinishElsewhere {
+                title_blocking: "Another recording is still marked as in progress",
+                title: |title| format!("Stop the recording ‘{title}’ from here?"),
+                message: |title, uploaded| {
+                    format!(
+                        "The recording ‘{title}’ is marked as in progress on another device (or browser) — the server has it up to \
+                         {uploaded}. If that device is still recording, stop it there. If you can't use that device anymore, you \
+                         can stop it here: the recording ends with what the server has, and the transcript and slide alignment are \
+                         finished. Anything that device hasn't uploaded yet is lost."
+                    )
+                },
+                blocking_note: "After that, you can start a new recording.",
+                confirm_label: "Stop that recording",
+            },
+            finished_blocking: |title| format!("Stopped the recording ‘{title}’. Now start recording again."),
+            finished: |title| {
+                format!("Stopped the recording ‘{title}’. You can listen to it once the rest of the transcript and the slide alignment are done.")
+            },
+            finish_failed: |reason| format!("Couldn't stop the recording: {reason}"),
+            stop_failed: |reason| format!("Couldn't stop the recording: {reason}"),
+        },
+        uploads: RecordingUploads {
+            uploaded: |title, lecture| {
+                format!("Uploaded the recording ‘{title}’ to ‘{lecture}’. You'll find it in the Recordings tab once conversion and transcription are done.")
+            },
+            canceled: |name| format!("Canceled the upload of ‘{name}’."),
+            too_large: |name| format!("‘{name}’ is too large to upload."),
+            failed: |name, reason| format!("Couldn't upload ‘{name}’: {reason}"),
+        },
+        recorder: RecordingRecorder {
+            all_uploaded: |title| format!("The recording ‘{title}’ is fully uploaded. You'll find it in the Recordings tab once the transcript is done."),
+            gone: |title| format!("The recording ‘{title}’ was deleted on the server, so recording stopped."),
+            not_live: |title| format!("The recording ‘{title}’ had already ended (it may have been stopped in another window or on another device)."),
+            local_missing: |title| format!("This device's data for the recording ‘{title}’ is gone (the browser storage may have been cleared)."),
+            cannot_upload: |title, detail| format!("Can't upload more of the recording ‘{title}’: {detail}"),
+            still_saving: "Still uploading the recording you just stopped. You can start a new one after that.",
+            already_recording: "Already recording.",
+            busy: "Another recording is in progress. Only one can be recorded at a time.",
+            start_failed: |reason| format!("Couldn't start recording: {reason}"),
+            cannot_store: |reason| format!("Can't save the recording on this device: {reason}"),
+            cannot_continue: "Can't continue the recording: there's no recording data left on this device.",
+            storing_again: "Saving the recording on this device again.",
+            storage_full: "Not enough storage space",
+            store_failed_quota: "Not enough storage space to save the recording on this device. Free up some space — it's kept in memory for now.",
+            store_failed: |reason| format!("Can't save the recording on this device: {reason} — it's kept in memory for now."),
+            paused_store_failed: |reason| {
+                format!(
+                    "Paused because the recording can't be saved on this device ({reason}). Free up space and press ‘Resume’; if \
+                     that doesn't work, reload the page and press ‘Continue recording’."
+                )
+            },
+            backlog: |unsent| {
+                format!("{unsent} of recording hasn't reached the server yet. It's kept safely on this device and will be sent once connected.")
+            },
+            resume_store_failed: "The recording still can't be saved on this device. Free up storage space, or reload the page and press ‘Continue recording’.",
+            last_part_lost: |lost| format!("The last {lost} couldn't be saved on this device and is missing from the recording."),
+            read_failed: |reason| format!("Couldn't read the recording saved on this device: {reason}"),
+            saved: |title| {
+                format!("Saved the recording ‘{title}’. You can listen to it in the Recordings tab once the rest of the transcript and the slide alignment are done.")
+            },
+            saved_transcribing: |title| format!("Saved the recording ‘{title}’. Transcription starts now — you can follow it in the Recordings tab."),
+        },
+        uploader: RecordingUploader {
+            timeout: "No answer from the server (timed out)",
+            local_missing: "No recording data is saved on this device",
+            gone: "The recording was deleted on the server",
+            data_lost_at: |bytes| format!("This device no longer has the recording after byte {bytes}"),
+            out_of_sync: "The recording's state on the server doesn't match. Trying again shortly",
+            not_live: "This recording has already ended (it may have been stopped elsewhere)",
+            server_ahead: |bytes| format!("The recording on the server ({bytes} bytes) is longer than what this device recorded"),
+            data_lost: "The server lost part of the recording it received, and this device no longer has it either",
         },
     },
     format: Format {
