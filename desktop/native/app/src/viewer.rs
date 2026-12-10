@@ -5,10 +5,13 @@
 //! lecture (the library reopens it there). j / ↓ / PageDown and k / ↑ / PageUp go to the next / previous slide. Only
 //! the slides in view are laid out (uniform_list), and only the most recently drawn images stay decoded. After a new
 //! version replaced the deck (versions.rs), a banner says what changed — ‹ › through the changed and new slides, 되돌리기
-//! while the swap can be undone, × — and the slides carry 수정 / 새로 until it is dismissed.
+//! while the swap can be undone, × — and the slides carry 수정 / 새로 until it is dismissed. Over every slide its 필기
+//! (annotate.rs, layer.rs), with the tools in a bar above the slides.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use es_api::{Client, DeckChange, DocMeta, slide_path};
@@ -19,6 +22,12 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+
+use crate::annotate::{Drag, Editing, Selection};
+use crate::annotations::Annotations;
+use crate::layer::InkCache;
+use crate::state::Pens;
+use es_core::annotations::Tool;
 
 /// Space around and between the slides.
 const GAP: f32 = 16.;
@@ -31,7 +40,7 @@ const COMMIT_ZOOM: std::time::Duration = std::time::Duration::from_millis(300);
 /// Above the scroller: the top bar and the toolbar (until the scroller has been laid out once).
 const ABOVE: f32 = 88.;
 
-actions!(viewer, [NextSlide, PrevSlide, ZoomIn, ZoomOut, ZoomFit]);
+actions!(viewer, [NextSlide, PrevSlide, ZoomIn, ZoomOut, ZoomFit, UndoAnnotation, RedoAnnotation, DeleteSelected, Cancel]);
 
 pub fn bind_keys(cx: &mut App) {
     let ctx = Some("Viewer");
@@ -42,18 +51,26 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("k", PrevSlide, ctx),
         KeyBinding::new("up", PrevSlide, ctx),
         KeyBinding::new("pageup", PrevSlide, ctx),
+        KeyBinding::new("escape", Cancel, ctx),
+        KeyBinding::new("delete", DeleteSelected, ctx),
+        KeyBinding::new("backspace", DeleteSelected, ctx),
     ]);
     #[cfg(target_os = "macos")]
     cx.bind_keys([
         KeyBinding::new("cmd-=", ZoomIn, ctx),
         KeyBinding::new("cmd--", ZoomOut, ctx),
         KeyBinding::new("cmd-0", ZoomFit, ctx),
+        KeyBinding::new("cmd-z", UndoAnnotation, ctx),
+        KeyBinding::new("cmd-shift-z", RedoAnnotation, ctx),
     ]);
     #[cfg(not(target_os = "macos"))]
     cx.bind_keys([
         KeyBinding::new("ctrl-=", ZoomIn, ctx),
         KeyBinding::new("ctrl--", ZoomOut, ctx),
         KeyBinding::new("ctrl-0", ZoomFit, ctx),
+        KeyBinding::new("ctrl-z", UndoAnnotation, ctx),
+        KeyBinding::new("ctrl-y", RedoAnnotation, ctx),
+        KeyBinding::new("ctrl-shift-z", RedoAnnotation, ctx),
     ]);
 }
 
@@ -66,6 +83,8 @@ pub enum ViewerEvent {
     DismissBanner { doc_id: String, rev: u32 },
     /// 되돌리기 of the banner: the deck `from_rev` is the one shown.
     Undo { doc_id: String, from_rev: u32 },
+    /// The 필기 colors, the pen or 필기 보기/숨기기 were changed (kept per device).
+    PensChanged(Pens),
 }
 
 pub struct Viewer {
@@ -74,7 +93,7 @@ pub struct Viewer {
     zoom: f32,
     scroll: UniformListScrollHandle,
     images: Entity<LruImages>,
-    focus: FocusHandle,
+    pub(crate) focus: FocusHandle,
     /// 1-based.
     pub focused: u32,
     /// The slide to bring to the centre once the list has been laid out.
@@ -93,16 +112,29 @@ pub struct Viewer {
     /// The deck's last swap, while its banner shows, and its slides' 수정 / 새로.
     pub banner: Option<DeckChange>,
     badges: BTreeMap<u32, Badge>,
+    /// The lecture's 필기, as the server has it.
+    pub annotations: Entity<Annotations>,
+    /// Where each slide drawn in the last frame was (window coordinates).
+    pub bounds: Rc<RefCell<HashMap<u32, Bounds<Pixels>>>>,
+    pub ink: Rc<RefCell<InkCache>>,
+    pub tool: Tool,
+    pub pens: Pens,
+    pub selection: Option<Selection>,
+    pub drag: Option<Drag>,
+    pub editing: Option<Editing>,
 }
 
 impl EventEmitter<ViewerEvent> for Viewer {}
 
 impl Viewer {
     /// `banner`: show the banner of the deck's last swap (not dismissed yet).
-    pub fn new(doc: DocMeta, client: Arc<Client>, start: u32, zoom: f32, banner: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(doc: DocMeta, client: Arc<Client>, start: u32, zoom: f32, banner: bool, pens: Pens, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let start = start.clamp(1, doc.page_count.max(1));
+        let annotations = cx.new(|cx| Annotations::new(&doc, client.clone(), start, cx));
+        cx.observe(&annotations, |_, _, cx| cx.notify()).detach();
         let banner = doc.last_change.clone().filter(|_| banner);
         let badges = banner.as_ref().map(change_badges).unwrap_or_default();
         Viewer {
@@ -122,6 +154,14 @@ impl Viewer {
             scrolled: (0., 0.),
             centre: None,
             gesture: 0,
+            annotations,
+            bounds: Rc::default(),
+            ink: Rc::default(),
+            tool: Tool::Select,
+            pens,
+            selection: None,
+            drag: None,
+            editing: None,
         }
     }
 
@@ -237,6 +277,8 @@ impl Viewer {
     fn set_focused(&mut self, slide: u32, cx: &mut Context<Self>) {
         if slide != self.focused {
             self.focused = slide;
+            let zoom = self.zoom;
+            self.annotations.update(cx, |a, cx| a.set_window(slide, zoom, cx));
             cx.emit(ViewerEvent::SlideChanged { doc_id: self.doc.id.clone(), slide, deck_rev: self.doc.deck_rev.unwrap_or(0) });
         }
     }
@@ -248,6 +290,8 @@ impl Viewer {
         }
         self.zoom = zoom;
         self.carry = None;
+        let focused = self.focused;
+        self.annotations.update(cx, |a, cx| a.set_window(focused, zoom, cx));
         cx.emit(ViewerEvent::ZoomChanged(zoom));
         cx.notify();
     }
@@ -272,6 +316,8 @@ impl Viewer {
     /// The zoom a wheel or pinch ended on is kept.
     fn commit_zoom(&mut self, cx: &mut Context<Self>) {
         if self.carry.take().is_some() {
+            let (focused, zoom) = (self.focused, self.zoom);
+            self.annotations.update(cx, |a, cx| a.set_window(focused, zoom, cx));
             cx.emit(ViewerEvent::ZoomChanged(self.zoom));
         }
     }
@@ -309,11 +355,37 @@ impl Viewer {
         }
     }
 
-    fn slide(&self, index: usize, width: Pixels, focused: bool, cx: &App) -> AnyElement {
-        let theme = cx.theme();
+    /// While a 필기 gesture goes on, the pointer's moves and its release anywhere in the window are its.
+    fn drag_listeners(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let viewer = cx.entity().downgrade();
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let moved = viewer.clone();
+                window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Bubble {
+                        let _ = moved.update(cx, |v, cx| v.annot_move(e, cx));
+                    }
+                });
+                let released = viewer.clone();
+                window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Bubble && e.button == MouseButton::Left {
+                        let _ = released.update(cx, |v, cx| v.annot_release(window, cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+
+    fn slide(&self, index: usize, width: Pixels, focused: bool, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
         let height = slide_height(width, self.doc.aspect_ratio);
         let slide = index as u32 + 1;
         let url = self.client.url(&slide_path::view(&self.doc.id, self.doc.deck_rev.unwrap_or(0), slide, f32::from(width) * 2.));
+        let layer = self.render_layer(slide, width, height, cx);
+        let draws = !self.pens.hidden && !matches!(self.tool, Tool::Select);
         div()
             .flex()
             .justify_center()
@@ -327,7 +399,10 @@ impl Viewer {
                     .shadow_sm()
                     .border_2()
                     .border_color(if focused { theme.ring } else { transparent_black() })
+                    .when(draws, |d| d.cursor(CursorStyle::Crosshair))
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, window, cx| this.annot_press(slide, e, window, cx)))
                     .child(img(url).size_full().object_fit(ObjectFit::Contain))
+                    .children(layer)
                     .child(
                         h_flex()
                             .absolute()
@@ -449,6 +524,10 @@ impl Render for Viewer {
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.set_zoom(step_zoom(this.zoom, 1), cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.set_zoom(step_zoom(this.zoom, -1), cx)))
             .on_action(cx.listener(|this, _: &ZoomFit, _, cx| this.set_zoom(1., cx)))
+            .on_action(cx.listener(|this, _: &UndoAnnotation, window, cx| this.undo(window, cx)))
+            .on_action(cx.listener(|this, _: &RedoAnnotation, window, cx| this.redo(window, cx)))
+            .on_action(cx.listener(|this, _: &DeleteSelected, window, cx| this.delete_selection(window, cx)))
+            .on_action(cx.listener(|this, _: &Cancel, window, cx| this.escape(window, cx)))
             .on_scroll(cx.listener(Self::on_wheel))
             .on_pinch(cx.listener(|this, event: &PinchEvent, _, cx| this.on_pinch(event, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| window.focus(&this.focus, cx)))
@@ -457,7 +536,9 @@ impl Render for Viewer {
             .flex_col()
             .bg(theme.muted)
             .child(toolbar)
+            .child(self.render_tools(cx))
             .when_some(self.banner.clone(), |c, change| c.child(self.render_banner(&change, cx)))
+            .when(self.drag.is_some(), |c| c.child(self.drag_listeners(cx)))
             .child(div().flex_1().min_h_0().child(image_cache(self.images.clone()).size_full().child(list)))
     }
 }

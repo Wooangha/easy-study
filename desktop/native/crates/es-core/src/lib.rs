@@ -2,13 +2,22 @@
 //! the web client had for it, ported function by function and checked against the TypeScript's own answers
 //! (tests/golden, written by scripts/native-golden.ts).
 
+pub mod annotation_store;
+pub mod annotation_text;
+pub mod annotations;
 pub mod digest;
+pub mod gesture;
+pub mod history;
+pub mod ink;
 pub mod layout;
 pub mod markdown;
+pub mod memo_list;
+pub mod menu;
 pub mod organizer;
 pub mod picker;
 pub mod providers;
 pub mod revision;
+pub mod text_select;
 pub mod types;
 pub mod units;
 pub mod versions;

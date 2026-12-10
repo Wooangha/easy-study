@@ -1,0 +1,38 @@
+{
+  "type": "slide",
+  "slide": 2,
+  "rev": 2,
+  "updatedAt": "<updatedAt>",
+  "ops": [
+    {
+      "op": "update",
+      "id": "an-000000000005",
+      "patch": {
+        "updatedAt": "<updatedAt>",
+        "size": 0.0444,
+        "bold": null
+      }
+    },
+    {
+      "op": "update",
+      "id": "an-000000000006",
+      "patch": {
+        "updatedAt": "<updatedAt>",
+        "text": "고친 메모",
+        "collapsed": true
+      }
+    },
+    {
+      "op": "remove",
+      "id": "an-000000000008"
+    },
+    {
+      "op": "unhideMarker",
+      "key": {
+        "sessionId": "20260929-100000-abcd",
+        "messageId": "m2",
+        "attachmentId": "att-0000000000000002"
+      }
+    }
+  ]
+}

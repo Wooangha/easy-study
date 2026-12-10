@@ -104,6 +104,7 @@ fn main() {
     lecture_picker(&mut cx, window, &ws, &seeded, out.as_ref());
     zoom(&mut cx, window, &ws, out.as_ref());
     digest(&mut cx, window, &ws, &seeded, &home, out.as_ref());
+    annotations(&mut cx, window, &ws, &check, out.as_ref());
 
     // Back to the library: the lecture's course is chosen, and the next launch reopens it there.
     cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.back_to_library(window, cx))).unwrap();
@@ -654,6 +655,119 @@ fn new_version(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity
     settle(cx, window, |_| true);
     let open = cx.update_window(window, |_, window, cx| window.has_active_dialog(cx)).unwrap();
     assert!(!open);
+}
+
+/// 필기 (DESIGN §25, §29) on the open lecture's first slide, with the mouse: a rectangle, a 펜 stroke, a 형광펜 band, a
+/// text box typed in; ⌘Z twice and ⇧⌘Z twice; the rectangle selected by its edge and deleted; what the server holds
+/// after each; another device's memo coming in on the stream; the pen's ink kept per device.
+fn annotations(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Workspace>, check: &Client, out: Option<&PathBuf>) {
+    use easy_study::viewer::Viewer;
+    use es_api::{AnnotationColor, AnnotationOp, ItemKind, PatchSlideAnnotationsRequest};
+    use es_core::annotations::Tool;
+
+    let viewer = cx.update(|cx| viewer_of_app(ws, cx)).expect("a lecture is open");
+    let id = cx.update(|cx| viewer.read(cx).doc.id.clone());
+    let deck_rev = cx.update(|cx| viewer.read(cx).doc.deck_rev.unwrap_or(0));
+    cx.update(|cx| viewer.update(cx, |v, cx| v.go_to(1, cx)));
+    settle(cx, window, |cx| {
+        let v = viewer.read(cx);
+        v.bounds.borrow().contains_key(&1) && v.annotations.read(cx).slide(1).is_some()
+    });
+    let bounds = cx.update(|cx| viewer.read(cx).bounds.borrow()[&1]);
+    let at = |x: f32, y: f32| point(bounds.origin.x + bounds.size.width * x, bounds.origin.y + bounds.size.height * y);
+    let none = Modifiers::default();
+    let drag = |cx: &mut HeadlessAppContext, path: &[(f32, f32)]| {
+        let from = at(path[0].0, path[0].1);
+        pointer(cx, window, PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: from, modifiers: none, click_count: 1, first_mouse: false }));
+        for &(x, y) in &path[1..] {
+            pointer(cx, window, PlatformInput::MouseMove(MouseMoveEvent { position: at(x, y), pressed_button: Some(MouseButton::Left), modifiers: none }));
+        }
+        let (x, y) = path[path.len() - 1];
+        pointer(cx, window, PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: at(x, y), modifiers: none, click_count: 1 }));
+        draw(cx, window);
+    };
+    let tool = |cx: &mut HeadlessAppContext, tool: Tool| {
+        cx.update_window(window, |_, window, cx| viewer.update(cx, |v, cx| v.set_tool(tool, window, cx))).unwrap();
+    };
+    let kinds = |items: &[es_api::AnnotationItem]| -> Vec<&'static str> { items.iter().map(|it| it.kind.name()).collect() };
+    let shown = |cx: &mut HeadlessAppContext| cx.update(|cx| viewer.read(cx).annotations.read(cx).slide(1).map(|d| d.items.clone()).unwrap_or_default());
+    // Written: nothing in flight or waiting, and the server holds the same items.
+    let saved = |cx: &mut HeadlessAppContext| {
+        settle(cx, window, |cx| !viewer.read(cx).annotations.read(cx).core.saving());
+        let held = shown(cx);
+        let server = check.slide_annotations(&id, 1).unwrap();
+        assert_eq!(kinds(&server.items), kinds(&held), "the server holds what the slide shows");
+        held
+    };
+
+    // A rectangle dragged out, a 펜 stroke, a 형광펜 band across the first line of text.
+    tool(cx, Tool::Rect);
+    drag(cx, &[(0.08, 0.1), (0.2, 0.18), (0.3, 0.26)]);
+    tool(cx, Tool::Pen);
+    drag(cx, &[(0.4, 0.5), (0.45, 0.56), (0.5, 0.52), (0.55, 0.6), (0.6, 0.55)]);
+    tool(cx, Tool::Highlight);
+    drag(cx, &[(0.06, 0.65), (0.3, 0.65), (0.5, 0.65)]);
+    assert_eq!(kinds(&saved(cx)), ["rect", "ink", "highlight"]);
+
+    // 텍스트 with a click: a box as wide as its text, typed in at once.
+    tool(cx, Tool::Text);
+    drag(cx, &[(0.62, 0.8)]);
+    settle(cx, window, |cx| viewer.read(cx).editing.is_some());
+    for key in ["h", "i"] {
+        press(cx, window, key);
+    }
+    let typed = |items: &[es_api::AnnotationItem]| {
+        items.iter().find_map(|it| match &it.kind {
+            ItemKind::Text { text, auto_width, .. } => Some((text.clone(), *auto_width)),
+            _ => None,
+        })
+    };
+    assert_eq!(typed(&shown(cx)), Some(("hi".to_string(), Some(true))));
+    cx.update_window(window, |_, window, cx| viewer.update(cx, |v, cx| v.deselect(window, cx))).unwrap();
+    assert_eq!(typed(&saved(cx)), Some(("hi".to_string(), Some(true))));
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "annotations");
+
+    // ⌘Z: the typing, then the box; ⇧⌘Z brings both back.
+    let (undo, redo) = if cfg!(target_os = "macos") { ("cmd-z", "cmd-shift-z") } else { ("ctrl-z", "ctrl-shift-z") };
+    press(cx, window, undo);
+    assert_eq!(typed(&shown(cx)), Some((String::new(), Some(true))));
+    press(cx, window, undo);
+    assert_eq!(kinds(&saved(cx)), ["rect", "ink", "highlight"]);
+    press(cx, window, redo);
+    press(cx, window, redo);
+    assert_eq!(typed(&saved(cx)), Some(("hi".to_string(), Some(true))));
+
+    // 선택: a press inside the rectangle goes through it (only its edge holds it); on its edge it is selected, and
+    // Delete removes it.
+    tool(cx, Tool::Select);
+    drag(cx, &[(0.19, 0.18)]);
+    cx.update(|cx| assert!(viewer.read(cx).selection.is_none(), "the inside of an outline is empty slide"));
+    drag(cx, &[(0.08, 0.18)]);
+    cx.update(|cx| assert_eq!(viewer.read(cx).selection.as_ref().map(|s| s.ids.len()), Some(1)));
+    snapshot(cx, window, out, "annotation-selected");
+    press(cx, window, "backspace");
+    assert_eq!(kinds(&saved(cx)), ["ink", "highlight", "text"]);
+
+    // Another device adds a memo: it comes in on the stream.
+    let rev = check.slide_annotations(&id, 1).unwrap().rev;
+    let seed = es_core::annotations::ItemSeed {
+        id: es_core::annotations::new_annotation_id([1, 2, 3, 4, 5, 6]),
+        color: AnnotationColor::Pink,
+        created_at: "2026-12-10T00:00:00.000Z".into(),
+        recorded_at: None,
+    };
+    let memo_id = seed.id.clone();
+    let memo = es_core::annotations::new_memo(seed, es_api::ImagePoint { x: 0.7, y: 0.08 });
+    let request = PatchSlideAnnotationsRequest { base_rev: rev, ops: vec![AnnotationOp::Add { item: memo }] };
+    check.patch_slide_annotations(&id, 1, deck_rev, "another-device", &request).unwrap();
+    settle(cx, window, |cx| viewer.read(cx).annotations.read(cx).slide(1).is_some_and(|d| d.items.iter().any(|it| it.id == memo_id)));
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "annotations-remote");
+
+    // The pen's ink is kept per device.
+    cx.update(|cx| viewer.update(cx, |v: &mut Viewer, cx| v.set_pens(easy_study::state::Pens { ink_color: AnnotationColor::Red, ..v.pens }, cx)));
+    settle(cx, window, |cx| ws.read(cx).ui.layout().pens.ink_color == AnnotationColor::Red);
 }
 
 fn viewer_of_app(ws: &Entity<Workspace>, cx: &App) -> Option<Entity<easy_study::viewer::Viewer>> {

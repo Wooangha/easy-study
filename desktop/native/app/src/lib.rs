@@ -4,10 +4,13 @@
 //! (tests/ui.rs) build the same views; src/main.rs only calls `run`.
 
 pub mod app;
+pub mod annotate;
+pub mod annotations;
 pub mod assets;
 pub mod chooser;
 pub mod dnd;
 pub mod images;
+pub mod layer;
 pub mod digest;
 pub mod library;
 pub mod markdown;

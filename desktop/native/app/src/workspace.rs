@@ -10,7 +10,8 @@ use es_core::organizer::Organizer;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
-use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex, v_flex};
+use gpui_kit::component::notification::Notification;
+use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -303,7 +304,16 @@ impl Workspace {
         let choice = es_core::providers::effective_choice(&providers, self.ui.get().choice.as_ref());
         let llm = crate::digest::Llm { providers, choice };
         let digest = cx.new(|cx| crate::digest::DigestPanel::new(doc.clone(), client.clone(), llm, start, all, window, cx));
-        let viewer = cx.new(|cx| Viewer::new(doc, client, start, zoom, banner, window, cx));
+        let pens = self.ui.layout().pens;
+        let viewer = cx.new(|cx| Viewer::new(doc, client, start, zoom, banner, pens, window, cx));
+        cx.subscribe_in(&viewer.read(cx).annotations.clone(), window, |this, _, event: &crate::annotations::AnnotationsEvent, window, cx| match event {
+            crate::annotations::AnnotationsEvent::Notice(text, error) => {
+                let note = if *error { Notification::error(text.clone()) } else { Notification::info(text.clone()) };
+                window.push_notification(note, cx);
+            }
+            crate::annotations::AnnotationsEvent::DeckChanged { old_to_new, .. } => this.deck_changed(old_to_new.clone(), window, cx),
+        })
+        .detach();
         cx.subscribe(&digest, {
             let viewer = viewer.downgrade();
             move |this, _, event: &crate::digest::DigestEvent, cx| match event {
@@ -335,10 +345,31 @@ impl Workspace {
                 this.ui.save();
             }
             crate::viewer::ViewerEvent::Undo { doc_id, from_rev } => this.undo_version(doc_id.clone(), *from_rev, window, cx),
+            crate::viewer::ViewerEvent::PensChanged(pens) => {
+                this.ui.layout_mut().pens = *pens;
+                this.ui.save();
+            }
         })
         .detach();
         self.screen = Screen::Lecture(viewer);
         cx.notify();
+    }
+
+    /// The open lecture's deck was swapped elsewhere (its 필기 store saw it): the lecture is fetched again and reopened
+    /// on the new deck, the remembered slide moved with it.
+    fn deck_changed(&mut self, old_to_new: Option<Vec<Option<u32>>>, window: &mut Window, cx: &mut Context<Self>) {
+        let Screen::Lecture(viewer) = &self.screen else { return };
+        let doc_id = viewer.read(cx).doc.id.clone();
+        let client = self.client.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let meta = cx.background_executor().spawn(async move { client.doc(&doc_id) }).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Ok(meta) = meta {
+                    this.version_applied(meta, old_to_new.as_deref(), window, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     pub fn back_to_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {

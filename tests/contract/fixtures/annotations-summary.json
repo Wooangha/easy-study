@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "slides": [
+    {
+      "slide": 1,
+      "rev": 1,
+      "items": 1,
+      "memos": 1,
+      "tags": [
+        "시험"
+      ]
+    },
+    {
+      "slide": 2,
+      "rev": 2,
+      "items": 7,
+      "memos": 1,
+      "tags": [
+        "시험",
+        "중요"
+      ]
+    }
+  ],
+  "memos": [
+    {
+      "id": "an-000000000009",
+      "slide": 1,
+      "color": "pink",
+      "text": "첫 줄\n둘째 줄…",
+      "tags": [
+        "시험"
+      ],
+      "tutor": false,
+      "createdAt": "2026-09-29T10:05:00.000Z",
+      "updatedAt": "<updatedAt>",
+      "links": []
+    },
+    {
+      "id": "an-000000000006",
+      "slide": 2,
+      "color": "yellow",
+      "text": "고친 메모",
+      "tags": [
+        "시험",
+        "중요"
+      ],
+      "tutor": true,
+      "createdAt": "2026-09-29T10:00:00.000Z",
+      "updatedAt": "<updatedAt>",
+      "links": [
+        {
+          "kind": "slide",
+          "slide": 3
+        },
+        {
+          "kind": "doc",
+          "docId": "other-deck-ccc333",
+          "slide": 2
+        },
+        {
+          "kind": "doc",
+          "docId": "other-deck-ccc333"
+        },
+        {
+          "kind": "recording",
+          "rid": "20260929-100000-abcd",
+          "t": 12.5
+        }
+      ],
+      "recordedAt": {
+        "rid": "20260929-100000-abcd",
+        "t": 12.5
+      }
+    }
+  ],
+  "tags": [
+    {
+      "tag": "시험",
+      "count": 2
+    },
+    {
+      "tag": "중요",
+      "count": 1
+    }
+  ]
+}

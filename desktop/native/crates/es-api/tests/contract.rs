@@ -34,6 +34,13 @@ fn every_fixture_reads_and_writes_back_unchanged() {
             "math" => round_trip::<MathResponse>(&name, &json),
             "error" => round_trip::<ErrorBody>(&name, &json),
             "docs-empty" => round_trip::<Vec<DocMeta>>(&name, &json),
+            "annotations-slide" | "annotations-patch" => round_trip::<SlideAnnotations>(&name, &json),
+            "annotations-conflict" => round_trip::<SlideAnnotationsConflict>(&name, &json),
+            "annotations-summary" => round_trip::<AnnotationSummary>(&name, &json),
+            "annotations-tags" => round_trip::<AnnotationTagsResponse>(&name, &json),
+            "annotation-event-slide" => round_trip::<AnnotationEvent>(&name, &json),
+            "text-layout" => round_trip::<SlideTextLayout>(&name, &json),
+            "text-layout-missing" => round_trip::<TextLayoutMissingResponse>(&name, &json),
             other => panic!("fixture {other}.json has no type here: map it in crates/es-api/tests/contract.rs"),
         }
     }

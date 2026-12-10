@@ -221,6 +221,8 @@ pub struct Texts {
     pub digest: Digest,
     /// The LLM a session or digest runs on.
     pub llm: Llm,
+    /// 필기 on the slides (DESIGN §25, §29): the tools, the selection, the store's notices.
+    pub annot: Annot,
     /// Dates.
     pub format: Format,
 }
@@ -508,6 +510,58 @@ pub struct OrganizeGone {
 pub struct Viewer {
     /// The zoom button at "fit width".
     pub fit: &'static str,
+}
+
+pub struct Annot {
+    /// The tools, in es_core::annotations::Tool::ALL order (select, marquee, pen, eraser, highlight, textHighlight,
+    /// rect, ellipse, text, memo).
+    pub tools: [&'static str; 10],
+    /// Their tooltips, same order.
+    pub tool_titles: [&'static str; 10],
+    /// The toolbar's group: 필기 도구.
+    pub group: &'static str,
+    /// The colors: yellow, green, pink, blue, black, red (shared/types.ts AnnotationColor).
+    pub colors: [&'static str; 6],
+    pub color_title: fn(&str) -> String,
+    pub ink_color_title: fn(&str) -> String,
+    /// shared/types.ts INK_WIDTHS, in that order.
+    pub ink_widths: [&'static str; 3],
+    pub ink_width_title: fn(&str) -> String,
+    pub undo_title: &'static str,
+    pub redo_title: &'static str,
+    pub undone: &'static str,
+    pub redone: &'static str,
+    /// 필기 보기 / 숨기기.
+    pub show_layer: &'static str,
+    pub hide_layer: &'static str,
+    /// A slide whose writes failed.
+    pub unsaved: &'static str,
+    pub unsaved_title: &'static str,
+    pub conflict_reloaded: &'static str,
+    pub too_many_items: fn(usize) -> String,
+    pub too_many_hidden: &'static str,
+    pub too_much_on_slide: &'static str,
+    pub save_failed: fn(&str) -> String,
+    /// 텍스트 형광 / 형광펜 snapping: the slide's word boxes are not ready, or there are none.
+    pub layout_pending: &'static str,
+    pub no_text: &'static str,
+    /// The selection's menu.
+    pub delete_title: &'static str,
+    pub delete_many_title: fn(usize) -> String,
+    pub deselect_title: &'static str,
+    pub color_all_title: fn(&str) -> String,
+    /// A text box without text, and its field.
+    pub text_placeholder: &'static str,
+    /// A memo without text (its header, its pill).
+    pub memo_fallback: &'static str,
+    pub memo_placeholder: &'static str,
+    pub collapse_title: &'static str,
+    pub expand_title: &'static str,
+    /// Deleting several items, `memos` of them memos with text.
+    pub confirm_delete_title: fn(usize) -> String,
+    pub confirm_delete_message: fn(usize) -> String,
+    pub confirm_delete_memo: &'static str,
+    pub delete: &'static str,
 }
 
 pub struct Format {

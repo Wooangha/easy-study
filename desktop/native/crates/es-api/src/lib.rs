@@ -47,6 +47,22 @@ pub enum Auth {
     Session(String),
 }
 
+/// A refused annotation write: the slide changed meanwhile (the document as stored now), or anything else.
+#[derive(Clone, Debug, PartialEq)]
+pub enum WriteError {
+    Conflict(Box<SlideAnnotations>),
+    Api(ApiError),
+}
+
+impl From<ApiError> for WriteError {
+    fn from(e: ApiError) -> WriteError {
+        WriteError::Api(e)
+    }
+}
+
+/// The request header naming the deck a write's slide number belongs to (DESIGN §28).
+pub const DECK_REV_HEADER: &str = "X-Easy-Study-Deck-Rev";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ApiError {
     /// The server answered with an error status: its `{ error }` message (or the status).
@@ -138,6 +154,15 @@ impl Client {
         let bytes = body.with_config().limit(MAX_BODY).read_to_vec().map_err(|e| transport(&self.origin, e))?;
         check_status(parts.status.as_u16(), &bytes)?;
         Ok((parts, bytes))
+    }
+
+    /// Sends a request and reads the whole answer whatever its status (the caller reads an error's body).
+    fn call_any(&self, request: http::Request<Vec<u8>>) -> Result<(u16, Vec<u8>)> {
+        let request = self.agent.configure_request(request).timeout_global(Some(REQUEST_TIMEOUT)).build();
+        let response = self.agent.run(request).map_err(|e| transport(&self.origin, e))?;
+        let (parts, mut body) = response.into_parts();
+        let bytes = body.with_config().limit(MAX_BODY).read_to_vec().map_err(|e| transport(&self.origin, e))?;
+        Ok((parts.status.as_u16(), bytes))
     }
 
     /// The answer's bytes (a slide image, a file): any content type.
@@ -278,6 +303,62 @@ impl Client {
 
     pub fn abort_digest(&self, doc_id: &str) -> Result<()> {
         self.send_empty(Method::POST, &format!("/api/docs/{}/digest/abort", segment(doc_id)))
+    }
+
+    // 필기 (DESIGN §25): per-slide documents, written with ops against a rev; a 409 carries the stored document.
+
+    /// GET …/annotations: the per-lecture summary (counts, memos, tags).
+    pub fn annotation_summary(&self, doc_id: &str) -> Result<AnnotationSummary> {
+        self.get_json(&format!("/api/docs/{}/annotations", segment(doc_id)))
+    }
+
+    pub fn slide_annotations(&self, doc_id: &str, slide: u32) -> Result<SlideAnnotations> {
+        self.get_json(&format!("/api/docs/{}/annotations/{slide}", segment(doc_id)))
+    }
+
+    /// PATCH …/annotations/:slide: `ops` on top of `base_rev`, for the deck `deck_rev` (the slide numbers' deck), as
+    /// `client` (its own SSE stream is not sent the event).
+    pub fn patch_slide_annotations(&self, doc_id: &str, slide: u32, deck_rev: u32, client: &str, request: &PatchSlideAnnotationsRequest) -> std::result::Result<SlideAnnotations, WriteError> {
+        let body = serde_json::to_vec(request).map_err(|e| WriteError::Api(ApiError::Decode(e.to_string())))?;
+        let mut http = self.request(Method::PATCH, &format!("/api/docs/{}/annotations/{slide}", segment(doc_id)), body, Some("application/json"))?;
+        let headers = http.headers_mut();
+        headers.insert(DECK_REV_HEADER, http::HeaderValue::from(deck_rev));
+        if let Ok(value) = http::HeaderValue::from_str(client) {
+            headers.insert(ANNOTATION_CLIENT_HEADER, value);
+        }
+        let (status, answer) = self.call_any(http)?;
+        if status == 409
+            && let Ok(conflict) = serde_json::from_slice::<SlideAnnotationsConflict>(&answer)
+        {
+            return Err(WriteError::Conflict(Box::new(conflict.current)));
+        }
+        check_status(status, &answer)?;
+        Ok(decode(&answer)?)
+    }
+
+    /// GET …/text-layout/:slide: the page's word boxes; None when there is none (yet: `pending`).
+    pub fn text_layout(&self, doc_id: &str, slide: u32) -> Result<std::result::Result<SlideTextLayout, bool>> {
+        let http = self.request(Method::GET, &format!("/api/docs/{}/text-layout/{slide}", segment(doc_id)), Vec::new(), None)?;
+        let (status, answer) = self.call_any(http)?;
+        if status == 404
+            && let Ok(missing) = serde_json::from_slice::<TextLayoutMissingResponse>(&answer)
+        {
+            return Ok(Err(missing.pending));
+        }
+        check_status(status, &answer)?;
+        Ok(Ok(decode(&answer)?))
+    }
+
+    /// GET /api/annotations/tags: every tag of the library with its memo count.
+    pub fn annotation_tags(&self) -> Result<AnnotationTagsResponse> {
+        self.get_json("/api/annotations/tags")
+    }
+
+    /// GET …/annotations/events: the lecture's annotation events until `on_event` returns false or the stream ends
+    /// (pings included, so a caller can stop within the ping interval). `client`: this app's own writes are not sent.
+    pub fn annotation_events(&self, doc_id: &str, client: &str, mut on_event: impl FnMut(Option<AnnotationEvent>) -> bool) -> Result<()> {
+        let path = format!("/api/docs/{}/annotations/events?client={}", segment(doc_id), segment(client));
+        self.stream::<()>(Method::GET, &path, None, |event| on_event(serde_json::from_str(&event.data).ok()))
     }
 
     // 새 버전 올리기 (DESIGN §28).

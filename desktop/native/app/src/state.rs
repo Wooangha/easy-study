@@ -74,6 +74,25 @@ pub struct Layout {
     /// 정리본 shows every slide (otherwise the current one).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub digest_all: bool,
+    /// The 필기 tools' colors and pen width, and whether 필기 is shown (per device, as the web client kept them).
+    #[serde(default)]
+    pub pens: Pens,
+}
+
+/// The color of new 필기, the 펜's ink and width, and 필기 보기/숨기기 (shared/types.ts AnnotationDeviceSettings).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Pens {
+    pub color: es_api::AnnotationColor,
+    pub ink_color: es_api::AnnotationColor,
+    pub ink_width: f64,
+    pub hidden: bool,
+}
+
+impl Default for Pens {
+    fn default() -> Self {
+        Pens { color: es_api::AnnotationColor::Yellow, ink_color: es_api::AnnotationColor::Black, ink_width: es_api::INK_WIDTHS[1], hidden: false }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

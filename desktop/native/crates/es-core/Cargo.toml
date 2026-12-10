@@ -8,7 +8,9 @@ publish.workspace = true
 
 [dependencies]
 serde.workspace = true
+serde_json.workspace = true
 unicode-normalization.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
+# The golden answers' numbers are read back exactly.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
