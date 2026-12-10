@@ -76,6 +76,8 @@ pub struct Workspace {
     pub naming: Option<Naming>,
     /// The names of the PDFs being uploaded.
     pub uploading: Vec<String>,
+    /// Where the drag in progress would land (dnd.rs).
+    pub drop_spot: Option<crate::dnd::Spot>,
     /// The library request the answers belong to.
     generation: u64,
     polling: bool,
@@ -105,6 +107,7 @@ impl Workspace {
             organizer: Organizer::default(),
             naming: None,
             uploading: Vec::new(),
+            drop_spot: None,
             generation: 0,
             polling: false,
         };
@@ -352,7 +355,18 @@ impl Render for Workspace {
             Screen::Library => self.render_library(window, cx).into_any_element(),
             Screen::Lecture(viewer) => viewer.clone().into_any_element(),
         };
-        v_flex_full().child(self.render_top_bar(cx)).child(div().flex_1().min_h_0().child(body))
+        v_flex_full()
+            // A drag that ends anywhere else leaves no mark behind.
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.drop_spot.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            )
+            .child(self.render_top_bar(cx))
+            .child(div().flex_1().min_h_0().child(body))
     }
 }
 

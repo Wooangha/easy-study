@@ -17,6 +17,7 @@ use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::dnd::{Dragged, Row, droppable, preview};
 use crate::organize::{Act, MenuOf, NameTarget, menu};
 use crate::workspace::{Load, Shelf, Workspace};
 
@@ -115,8 +116,9 @@ impl Workspace {
         let in_courses: HashSet<&str> = courses.iter().flat_map(|c| c.doc_ids.iter().map(String::as_str)).collect();
         let loose = self.docs().iter().filter(|d| !in_courses.contains(d.id.as_str())).count();
         let selected = self.shelf == Shelf::Uncategorized;
+        let uncategorized = droppable(tree_row("shelf-uncategorized", 0, selected, cx), Row::Uncategorized, self, cx);
         list.child(div().h_2()).child(
-            tree_row("shelf-uncategorized", 0, selected, cx)
+            uncategorized
                 .child(Icon::new(IconName::Inbox).small().text_color(theme.muted_foreground))
                 .child(div().flex_1().truncate().child(m.org.uncategorized))
                 .child(div().text_xs().text_color(theme.muted_foreground).child(loose.to_string()))
@@ -139,11 +141,14 @@ impl Workspace {
                     let field = if selected { None } else { self.name_field(&NameTarget::Course(id.clone()), cx) };
                     let row_id = SharedString::from(format!("tree-course-{id}"));
                     let mut row = tree_row(row_id.clone(), depth, selected, cx).group(row_id.clone()).child(div().w(px(14.)));
+                    row = droppable(row, Row::TreeCourse(id.clone()), self, cx);
                     row = match field {
                         Some(field) => row.child(field),
                         None => {
                             let open = id.clone();
-                            row.child(div().flex_1().truncate().child(course.title.clone()))
+                            let dragged = Dragged::Course { course_id: id.clone(), title: course.title.clone() };
+                            row.on_drag(dragged, preview)
+                                .child(div().flex_1().truncate().child(course.title.clone()))
                                 .child(div().text_xs().text_color(theme.muted_foreground).child(self.lecture_count(course).to_string()))
                                 .child(menu_button(row_id.clone(), &ws, MenuOf::Course(id.clone())))
                                 .on_click(cx.listener(move |this, _, _, cx| this.choose_shelf(Shelf::Course(open.clone()), cx)))
@@ -167,11 +172,14 @@ impl Workspace {
                     let row_id = SharedString::from(format!("tree-group-{}", group.id));
                     let chevron = Icon::new(if collapsed { IconName::ChevronRight } else { IconName::ChevronDown }).small().text_color(theme.muted_foreground);
                     let mut row = tree_row(row_id.clone(), depth, false, cx).group(row_id.clone()).child(chevron);
+                    row = droppable(row, Row::TreeGroup(group.id.clone()), self, cx);
                     row = match self.name_field(&NameTarget::Group(group.id.clone()), cx) {
                         Some(field) => row.child(field),
                         None => {
                             let toggle = key.clone();
-                            row.child(div().flex_1().truncate().font_weight(FontWeight::MEDIUM).child(group.title.clone()))
+                            let dragged = Dragged::Group { group_id: group.id.clone(), title: group.title.clone() };
+                            row.on_drag(dragged, preview)
+                                .child(div().flex_1().truncate().font_weight(FontWeight::MEDIUM).child(group.title.clone()))
                                 .when(collapsed, |row| row.child(div().text_xs().text_color(theme.muted_foreground).child(contents)))
                                 .child(menu_button(row_id.clone(), &ws, MenuOf::Group(group.id.clone())))
                                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_collapsed(toggle.clone(), cx)))
@@ -312,10 +320,12 @@ impl Workspace {
         let header_id = SharedString::from(format!("unit-{}-{}", course.id, unit.id));
         let chevron = Icon::new(if collapsed { IconName::ChevronRight } else { IconName::ChevronDown }).small().text_color(theme.muted_foreground);
         let field = self.name_field(&NameTarget::Unit { course_id: course.id.clone(), unit_id: unit.id.clone() }, cx);
-        let mut header = h_flex().id(header_id.clone()).group(header_id.clone()).gap_2().py_1().child(chevron);
+        let header = h_flex().id(header_id.clone()).group(header_id.clone()).gap_2().py_1().px_1().rounded_md().child(chevron);
+        let mut header = droppable(header, Row::Unit(course.id.clone(), unit.id.clone()), self, cx);
         header = match field {
             Some(field) => header.child(field),
             None => header
+                .on_drag(Dragged::Unit { course_id: course.id.clone(), unit_id: unit.id.clone(), title: unit.title.clone() }, preview)
                 .cursor_pointer()
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(unit.title.clone()))
                 .child(div().text_xs().text_color(theme.muted_foreground).child((m.org.lecture_count)(count)))
@@ -380,9 +390,9 @@ impl Workspace {
         };
         let row_id = SharedString::from(format!("lecture-{}", doc.id));
         let id = doc.id.clone();
-        h_flex()
-            .id(row_id.clone())
-            .group(row_id.clone())
+        let row = h_flex().id(row_id.clone()).group(row_id.clone());
+        droppable(row, Row::Lecture(doc.id.clone()), self, cx)
+            .when(!renaming, |row| row.on_drag(Dragged::Lecture { doc_id: doc.id.clone(), title: doc.title.clone() }, preview))
             .gap_3()
             .px_3()
             .py_2()

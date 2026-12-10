@@ -12,9 +12,11 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use easy_study::images::ServerImages;
+use easy_study::dnd::{Dragged, Row};
 use easy_study::organize::Act;
 use easy_study::workspace::{Screen, Shelf, Workspace};
 use es_core::organizer::Op;
+use es_core::types::LayoutItem;
 use es_api::{Auth, Client, CourseUnit, CreateCourseRequest, CreateGroupRequest, UpdateCourseRequest};
 use es_shell::server::{Event, LocalServer, StartOptions};
 use gpui_kit::*;
@@ -103,6 +105,7 @@ fn main() {
     cx.update(|cx| assert_eq!(ws.read(cx).shelf, Shelf::Course(seeded.os.clone())));
 
     organise(&mut cx, window, &ws, &check, &seeded, &home, out.as_ref());
+    drag_and_drop(&mut cx, window, &ws, &check, &seeded, out.as_ref());
 
     drop(cx);
     let how = server.stop().expect("it was running");
@@ -234,6 +237,73 @@ fn organise(
     assert!(notes.unwrap() >= 2, "not a PDF, and the refused rename");
     wait_for_images(cx, window);
     snapshot(cx, window, out, "refused");
+}
+
+/// Drags: one with the mouse (a lecture onto a course of the tree), then the drop rules — before a lecture in another
+/// section, a section before another, a course into a group, a group out of its parent, never a group into itself.
+fn drag_and_drop(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Workspace>, check: &Client, seeded: &Seeded, out: Option<&PathBuf>) {
+    let idle = |cx: &App| ws.read(cx).organizer.is_idle();
+    let course = |title: &str| check.courses().unwrap().into_iter().find(|c| c.title == title).unwrap();
+    cx.update(|cx| assert_eq!(ws.read(cx).shelf, Shelf::Course(seeded.os.clone())));
+    wait_for_images(cx, window);
+
+    // The mouse: 운영체제 1강 (the shelf's first row) onto 컴파일러 (the tree's fourth row).
+    let (from, to) = (point(px(538.), px(206.)), point(px(86.), px(184.)));
+    let none = Modifiers::default();
+    pointer(cx, window, PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: from, modifiers: none, click_count: 1, first_mouse: false }));
+    for step in [point(px(545.), px(210.)), point(px(300.), px(195.)), to] {
+        pointer(cx, window, PlatformInput::MouseMove(MouseMoveEvent { position: step, pressed_button: Some(MouseButton::Left), modifiers: none }));
+    }
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "dragging");
+    cx.update(|cx| {
+        let spot = ws.read(cx).drop_spot.clone();
+        assert_eq!(spot.map(|s| s.row), Some(Row::TreeCourse(course("컴파일러").id)), "the drop would land on 컴파일러");
+    });
+    pointer(cx, window, PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: to, modifiers: none, click_count: 1 }));
+    settle(cx, window, |cx| idle(cx));
+    assert!(course("컴파일러").doc_ids.contains(&seeded.lectures[0]), "moved by the drag");
+    cx.update(|cx| assert_eq!(ws.read(cx).shelf, Shelf::Course(course("컴파일러").id), "the course it was dropped on is shown"));
+
+    let drop = |cx: &mut HeadlessAppContext, dragged: Dragged, row: Row, rel: f32| -> bool {
+        let done = cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.drop_at(&dragged, &row, rel, window, cx))).unwrap();
+        settle(cx, window, |cx| idle(cx));
+        done
+    };
+    let lecture = |i: usize| Dragged::Lecture { doc_id: seeded.lectures[i].clone(), title: String::new() };
+
+    // 4강 (기말고사) before 2강 (중간고사): it joins 중간고사.
+    assert!(drop(cx, lecture(3), Row::Lecture(seeded.lectures[1].clone()), 0.2));
+    let os = course("운영체제");
+    assert_eq!(os.units[0].doc_ids, [seeded.lectures[3].clone(), seeded.lectures[1].clone(), seeded.lectures[2].clone()]);
+    assert!(os.units[1].doc_ids.is_empty());
+    // After 3강 (the lower half): the end of 중간고사.
+    assert!(drop(cx, lecture(3), Row::Lecture(seeded.lectures[2].clone()), 0.8));
+    assert_eq!(course("운영체제").units[0].doc_ids.last(), Some(&seeded.lectures[3]));
+    // 기말고사 before 중간고사.
+    let (mid, end) = (os.units[0].id.clone(), os.units[1].id.clone());
+    assert!(drop(cx, Dragged::Unit { course_id: os.id.clone(), unit_id: end.clone(), title: String::new() }, Row::Unit(os.id.clone(), mid.clone()), 0.1));
+    assert_eq!(course("운영체제").units.iter().map(|u| u.id.clone()).collect::<Vec<_>>(), [end, mid]);
+    // A lecture onto 미분류.
+    assert!(drop(cx, lecture(4), Row::Uncategorized, 0.5));
+    assert!(check.courses().unwrap().iter().all(|c| !c.doc_ids.contains(&seeded.lectures[4])));
+
+    // 선형대수 into 전공 (the middle of its row); 전공 out, before 2026-2학기; 2026-2학기 never into 전공 once it is
+    // inside it again.
+    let layout = check.layout().unwrap();
+    let group = |title: &str| layout.groups.iter().find(|g| g.title == title).unwrap().id.clone();
+    let (semester, major) = (group("2026-2학기"), group("전공"));
+    let la = course("선형대수").id;
+    assert!(drop(cx, Dragged::Course { course_id: la.clone(), title: String::new() }, Row::TreeGroup(major.clone()), 0.5));
+    let items = |id: &str| check.layout().unwrap().groups.into_iter().find(|g| g.id == id).unwrap().items;
+    assert_eq!(items(&major).last(), Some(&LayoutItem::Course(la)));
+    assert!(drop(cx, Dragged::Group { group_id: major.clone(), title: String::new() }, Row::TreeGroup(semester.clone()), 0.1));
+    assert_eq!(check.layout().unwrap().order.first(), Some(&LayoutItem::Group(major.clone())));
+    assert!(drop(cx, Dragged::Group { group_id: major.clone(), title: String::new() }, Row::TreeGroup(semester.clone()), 0.5));
+    assert!(items(&semester).contains(&LayoutItem::Group(major.clone())));
+    assert!(!drop(cx, Dragged::Group { group_id: semester.clone(), title: String::new() }, Row::TreeGroup(major), 0.5), "not into itself");
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "after-drags");
 }
 
 fn start_server(resources: PathBuf, home: &std::path::Path) -> (LocalServer, String) {

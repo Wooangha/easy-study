@@ -3018,7 +3018,10 @@ The server adds:
   (app/src/organize.rs); `crates/es-core/tests/organizer.rs` replays the web tests' cases against an in-memory server
   with the same request lines. Every row of the library has a menu (its ⋯, or a right click); names are typed in place
   (Enter saves once a Korean syllable is composed, Esc cancels); deletions ask first; PDFs are uploaded with a picker or
-  dropped on a course, on 미분류 or on the shelf.
+  dropped on a course, on 미분류 or on the shelf. Drag and drop (app/src/dnd.rs): a lecture before or after another
+  (in that one's section), onto a section's heading, a course of the tree or 미분류; courses and groups before or after
+  a row of the tree or into a group (the middle of its row); sections within their course. The row under the pointer
+  shows where the drop lands (a line, or an outline), and the drop is the same organizer move a menu makes.
 - Slide images go through GPUI's own image loading (`img(url)`): the app's HTTP client (app/src/images.rs) fetches only
   URLs of the server it is connected to, with its credentials, and refuses any other. The viewer keeps the last 12
   decoded slides (the P1 spike's bounded cache); the library's thumbnails stay cached.

@@ -5,6 +5,7 @@
 
 pub mod app;
 pub mod chooser;
+pub mod dnd;
 pub mod images;
 pub mod library;
 pub mod organize;
