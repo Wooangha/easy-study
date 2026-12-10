@@ -1,0 +1,17 @@
+# The native GPUI app (DESIGN: GPUI plan). For now only the spikes that decide whether the move goes ahead (P1).
+[workspace]
+resolver = "3"
+members = ["spikes"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+# gpui comes only through gpui-kit (one pinned gpui snapshot); exact pins, upgraded in their own sessions.
+gpui-kit = "=0.13.0"
+
+[profile.dev]
+# GPUI is slow unoptimized; the spikes measure frame times, so optimize dependencies even in dev builds.
+package."*" = { opt-level = 2 }

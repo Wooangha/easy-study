@@ -1,0 +1,4 @@
+# The native app's own Rust (gpui follows the latest stable); desktop/src-tauri keeps CI's RUST_TOOLCHAIN pin.
+[toolchain]
+channel = "1.100.0"
+profile = "minimal"

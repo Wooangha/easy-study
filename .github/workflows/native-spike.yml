@@ -1,0 +1,113 @@
+# GPUI spike (desktop/native/spikes, P1 of the GPUI plan): builds the spikes on every target the app ships for, and on
+# the runners that can draw (Linux: Xvfb + Mesa's software Vulkan; Windows and macOS: whatever the runner offers) runs
+# the streaming-markdown and slide-viewer spikes and prints their frame times. Runs only on pushes to spike/gpui.
+name: native-spike
+
+on:
+  push:
+    branches: [spike/gpui]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-spike-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  spike:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x64, os: ubuntu-24.04 }
+          - { name: linux-arm64, os: ubuntu-24.04-arm }
+          - { name: windows-x64, os: windows-latest }
+          - { name: macos, os: macos-15 }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 26
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config clang cmake libasound2-dev libfontconfig-dev libwayland-dev \
+            libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev libssl-dev libzstd-dev libvulkan-dev libvulkan1 \
+            mesa-vulkan-drivers libpipewire-0.3-dev libdbus-1-dev libgbm-dev libegl-dev xvfb poppler-utils webp
+      - name: macOS packages
+        if: runner.os == 'macOS'
+        run: brew install poppler webp
+      - name: Rust toolchain (desktop/native/rust-toolchain.toml)
+        working-directory: desktop/native
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal
+          if [ "$RUNNER_OS" = macOS ]; then rustup target add x86_64-apple-darwin --toolchain 1.100.0; fi
+          cargo --version
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: desktop/native
+      - name: Build the spikes
+        working-directory: desktop/native
+        run: cargo build --release -p es-spikes
+      - name: Build the spikes for Intel Macs
+        if: runner.os == 'macOS'
+        working-directory: desktop/native
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '13.5'
+        run: cargo build --release -p es-spikes --target x86_64-apple-darwin
+      - name: MathJax for the math spike
+        run: |
+          mkdir -p "$RUNNER_TEMP/mj"
+          cp desktop/native/spikes/tex2svg.mjs "$RUNNER_TEMP/mj/"
+          cd "$RUNNER_TEMP/mj" && npm init -y > /dev/null && npm install --no-audit --no-fund mathjax-full@3
+      - name: Slides for the viewer spike
+        if: runner.os != 'Windows'
+        run: desktop/native/spikes/make-slides.sh "$RUNNER_TEMP/slides"
+      - name: Streaming markdown + math (G2)
+        continue-on-error: true
+        timeout-minutes: 5
+        working-directory: desktop/native
+        env:
+          ES_TEX2SVG: ${{ runner.temp }}/mj/tex2svg.mjs
+          SPIKE_EXIT: '1'
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a -s "-screen 0 1920x1080x24" ./target/release/stream
+          else
+            ./target/release/stream
+          fi
+      - name: Slide viewer + ink (G3)
+        if: runner.os != 'Windows'
+        continue-on-error: true
+        timeout-minutes: 8
+        working-directory: desktop/native
+        env:
+          SLIDES_DIR: ${{ runner.temp }}/slides
+          SPIKE_EXIT: '1'
+        run: |
+          for mode in none paths; do
+            echo "== INK=$mode"
+            if [ "$RUNNER_OS" = Linux ]; then
+              INK=$mode LRU=20 xvfb-run -a -s "-screen 0 1920x1080x24" ./target/release/viewer
+            else
+              INK=$mode LRU=20 ./target/release/viewer
+            fi
+          done
+      - name: Keep the IME spike for a hands-on test
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ime-${{ matrix.name }}
+          path: |
+            desktop/native/target/release/ime
+            desktop/native/target/release/ime.exe
+          if-no-files-found: error
+          retention-days: 14
