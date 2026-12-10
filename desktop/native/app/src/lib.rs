@@ -4,10 +4,13 @@
 //! (tests/ui.rs) build the same views; src/main.rs only calls `run`.
 
 pub mod app;
+pub mod assets;
 pub mod chooser;
 pub mod dnd;
 pub mod images;
+pub mod digest;
 pub mod library;
+pub mod markdown;
 pub mod organize;
 pub mod picker;
 pub mod versions;
@@ -37,7 +40,7 @@ pub fn run() {
     es_shell::pathenv::use_cache(dirs.config_dir().join("path-cache.txt"));
     es_shell::config::log(&dirs, &format!("easy-study {VERSION} (native) {IDENTIFIER}; language {}", es_i18n::describe()));
 
-    gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
+    gpui_kit::application().with_assets(assets::AppAssets).run(move |cx| {
         gpui_kit::init(cx);
         let images = images::ServerImages::new();
         cx.set_http_client(images.clone());

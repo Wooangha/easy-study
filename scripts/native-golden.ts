@@ -38,8 +38,10 @@ import {
   type LectureMove,
   type UnitChange,
 } from '../web/src/lib/libraryLayout.ts';
+import { normalizeMathDelimiters } from '../web/src/lib/mathDelimiters.ts';
 
 export const GOLDEN_FILE = fileURLToPath(new URL('../desktop/native/crates/es-core/tests/golden/library.json', import.meta.url));
+export const MARKDOWN_FILE = fileURLToPath(new URL('../desktop/native/crates/es-core/tests/golden/markdown.json', import.meta.url));
 
 // --- compact text forms, written the same way by the Rust test ---------------------------------------------------
 
@@ -270,11 +272,64 @@ export function goldenCases() {
 
 export const goldenText = () => `${JSON.stringify(goldenCases())}\n`;
 
+// --- LLM Markdown before rendering (web/src/lib/mathDelimiters.ts) -------------------------------------------------
+
+/** Pieces of LLM Markdown: delimiters, code, tables, lists, prose with stray `$`, half-written answers. */
+const MARKDOWN_PIECES = [
+  '\\( \\mathrm{FOLLOW}(E) = \\{ ), \\$ \\} \\)',
+  '집합은\n\\[\n\\mathrm{FOLLOW}(S) = \\{ \\$ \\}\n\\]\n입니다.',
+  '따라서 \\[ \\mathrm{FOLLOW}(S) = \\{ \\$ \\} \\] 이다.',
+  '  \\[ a\n  + b \\] tail',
+  '$$\\mathrm{FOLLOW}(A) = \\{ b, \\$ \\}$$',
+  '   $$ x $$  ',
+  '$$a$$ $$b$$',
+  '$$$x$$$',
+  '$$\n\\{ \\$ \\}\n$$',
+  '| 비단말 | $\\texttt{id}$ | $+$ | $\\$$ |\n|---|---|---|---|\n| $ \\$ $ | $\\{ ), \\$ \\}$ | $\\texttt{\\$}$ | EOF |',
+  'a | b\n--- | :---:\nc $\\$$ | d',
+  '### FOLLOW = $\\{ \\$ \\}$',
+  '- $\\mathrm{FOLLOW}(A) = \\{ b, \\$ \\}$',
+  '> 주의: $\\{ \\$ \\}$ 는 입력의 끝',
+  '1. 시작 기호 $S$에 대해 $\\$ \\in \\mathrm{FOLLOW}(S)$',
+  '긴 식 $\\mathrm{FOLLOW}(S) =\n\\{ \\$ \\}$ 이어서',
+  '가격은 \\$5 이고 $x$ 는 변수',
+  '인라인 `$\\{ \\$ \\}$` 코드',
+  '```\n$\\{ \\$ \\}$ \\( x \\)\n```',
+  '~~~~\n\\[ y \\]\n~~~\n~~~~',
+  'The end marker $ is appended to the input; FIRST($\\alpha$) is computed first.',
+  '입력 끝에 $를 붙이고, $\\alpha$의 FIRST를 구해요.',
+  '가격은 $5이고 할인하면 $3이에요. 변수 $x$ 도 있어요.',
+  '$x$ 와 $ x + y $ 그리고 $a_1 b$',
+  '$\\text{시작 기호}$ 와 $x \\in \\{ 가, 나 \\}$',
+  'FOLLOW = $\\{ \\$ ',
+  'a $x$ and \\( y',
+  'price: $',
+  'a \\\\[4pt] b \\\\(x\\\\)',
+  '\\(\\) empty \\[ \\]',
+  '``a `$x$` b`` and `$y$',
+  '####### not a heading $a\\$b$',
+  '1234567890. $c\\$$',
+  '+ $d$\n\n  $$\n  e\n  $$',
+  '$5 and $10 $\\{x\\}$',
+  '수식 😀 \\(z\\) 그리고 $\\$$',
+  'x\r\n$$y$$\r\n',
+];
+
+/** Each piece, then two pieces after each other in one paragraph, on two lines and in two paragraphs. */
+function markdownCases() {
+  const inputs = [...MARKDOWN_PIECES];
+  for (const a of MARKDOWN_PIECES) for (const b of MARKDOWN_PIECES) for (const sep of [' ', '\n', '\n\n']) inputs.push(`${a}${sep}${b}`);
+  return inputs.map((input) => [input, normalizeMathDelimiters(input)]);
+}
+
+export const markdownText = () => `${JSON.stringify(markdownCases())}\n`;
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (!process.argv.includes('--write')) {
     console.error('usage: node scripts/native-golden.ts --write');
     process.exit(2);
   }
   writeFileSync(GOLDEN_FILE, goldenText());
-  console.log(`wrote ${GOLDEN_FILE}`);
+  writeFileSync(MARKDOWN_FILE, markdownText());
+  console.log(`wrote ${GOLDEN_FILE} and ${MARKDOWN_FILE}`);
 }

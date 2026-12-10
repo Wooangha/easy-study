@@ -3044,6 +3044,24 @@ The server adds:
   (after a question) and ×, and the slides carry 수정 / 새로 until it is dismissed; the dismissed swap is kept per
   lecture in ui-state.json (`deck_seen`). The upload has no progress yet (ureq sends the body whole). The UI test writes
   two decks byte by byte (tests/pdfFixtures.ts) and checks the plan, the apply, the banner, the undo and the drops.
+- 정리본 (§11; app/src/digest.rs, its state `crates/es-core/src/digest.rs` with the web tests' cases in tests/digest.rs):
+  the side panel beside the slides (a fixed width the user drags, 320–900 px, kept with 접기 and 현재 슬라이드 / 전체 in
+  ui-state.json's `layout`, for every server). It shows the status, the LLM and the tokens, 중지 / 이어서 만들기 (or what
+  is missing: the failed slides, the summary) / 다시 만들기 (after a question), the progress, the server's note, the path
+  of DIGEST.md (a click copies it), and the entries: the focused slide's with ‹ › and the folded lecture summary, or the
+  summary and every slide with the focused one scrolled to; a p.N chip moves the viewer. It asks every 2 s while the
+  digest runs and says once how it ended. The LLM is the one stored per server (`choice`), else the first available
+  (`crates/es-core/src/providers.rs`, providerChoice.ts). The viewer now sizes slides by its own laid-out width, and a
+  jump waits for the first layout. The UI test never starts a digest (no LLM is asked): it writes digest.json where the
+  server keeps it.
+- Markdown (app/src/markdown.rs): gpui-component's TextView with three plugins — inline and display math drawn from the
+  server's MathJax SVG (POST /api/math, asked for once per app in batches of 200 by a global store; a formula not there
+  yet, or refused, shows its TeX; every view lays out again when answers arrive), and remote images shown as a link
+  that opens in the browser, never loaded. The delimiters LLMs write go through `crates/es-core/src/markdown.rs`, a port
+  of mathDelimiters.ts checked against 4144 golden cases the TS writes (scripts/native-golden.ts). An inline formula's
+  box is whole pixels and its baseline clamped to it: the text view refuses a baseline past the measured height (then
+  the TeX shows). Links open only http(s) and mailto. Icons beyond gpui-kit's component set come from its catalog
+  through `icon_assets!` (app/src/assets.rs), only those used.
 - Slide images go through GPUI's own image loading (`img(url)`): the app's HTTP client (app/src/images.rs) fetches only
   URLs of the server it is connected to, with its credentials, and refuses any other. The viewer keeps the last 12
   decoded slides (the P1 spike's bounded cache); the library's thumbnails stay cached.

@@ -39,6 +39,9 @@ pub struct ServerState {
     /// Order the slides were written in, oldest first (for forgetting).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub slide_order: Vec<String>,
+    /// The LLM new digests (later sessions) run on (es_core::providers; absent: the first available).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice: Option<es_core::providers::ProviderChoice>,
 }
 
 impl ServerState {
@@ -58,10 +61,27 @@ impl ServerState {
     }
 }
 
+/// What holds for every server: how the lecture screen is laid out.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Layout {
+    /// The side panel is folded away.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub side_hidden: bool,
+    /// Its width (absent: SIDE_WIDTH).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side_width: Option<f32>,
+    /// 정리본 shows every slide (otherwise the current one).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub digest_all: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct File {
     #[serde(default)]
     servers: BTreeMap<String, ServerState>,
+    #[serde(default)]
+    layout: Layout,
 }
 
 /// The file, and the server whose state the app uses now.
@@ -79,6 +99,14 @@ impl UiState {
 
     pub fn get(&self) -> ServerState {
         self.file.servers.get(&self.key).cloned().unwrap_or_default()
+    }
+
+    pub fn layout(&self) -> &Layout {
+        &self.file.layout
+    }
+
+    pub fn layout_mut(&mut self) -> &mut Layout {
+        &mut self.file.layout
     }
 
     pub fn server(&mut self) -> &mut ServerState {

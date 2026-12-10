@@ -217,6 +217,10 @@ pub struct Texts {
     pub viewer: Viewer,
     /// 새 버전 올리기 (DESIGN §28): the lecture menu entry, the 새 버전 확인 dialog, the viewer's banner and badges.
     pub versions: Versions,
+    /// The 정리본 (digest) panel (DESIGN §11).
+    pub digest: Digest,
+    /// The LLM a session or digest runs on.
+    pub llm: Llm,
     /// Dates.
     pub format: Format,
 }
@@ -326,6 +330,8 @@ pub struct Main {
     pub no_lectures: &'static str,
     pub loading: &'static str,
     pub load_failed: fn(&str) -> String,
+    pub show_side: &'static str,
+    pub hide_side: &'static str,
 }
 
 pub struct Org {
@@ -507,6 +513,84 @@ pub struct Viewer {
 pub struct Format {
     /// "2026.9.21" (year, month 1-12, day).
     pub date: fn(i16, i8, i8) -> String,
+    /// A time of today: "15:42" (hour 0-23, minute).
+    pub time: fn(i8, i8) -> String,
+    /// A time of another day: "9/21 15:42" (month, day, hour, minute).
+    pub day_time: fn(i8, i8, i8, i8) -> String,
+    /// A compact token count: "820", "9,876", "4.7만" ("47.2K").
+    pub tokens: fn(u64) -> String,
+}
+
+pub struct Llm {
+    /// The app's names of the effort levels it knows ("높음").
+    pub effort_name: fn(&str) -> Option<&'static str>,
+    /// "추론 높음" after the model.
+    pub reasoning: fn(&str) -> String,
+    pub no_llm: &'static str,
+}
+
+pub struct Digest {
+    pub tab: &'static str,
+    /// The tab's badge while slides are missing.
+    pub partial: &'static str,
+    pub redo_confirm_title: &'static str,
+    pub redo_confirm_message: &'static str,
+    pub start_title: fn(&str) -> String,
+    pub made_with: fn(&str) -> String,
+    pub outdated: &'static str,
+    pub load_failed: fn(&str) -> String,
+    pub intro_title: &'static str,
+    /// The intro, around the bold slide count.
+    pub intro: (&'static str, &'static str),
+    pub slides: fn(u32) -> String,
+    pub tip_faster: &'static str,
+    pub tip_formulas: &'static str,
+    pub tip_course: &'static str,
+    pub tip_auto: &'static str,
+    pub make: &'static str,
+    pub still_running: fn(u32, u32) -> String,
+    pub not_yet: &'static str,
+    pub whole_summary: fn(bool) -> String,
+    pub summary: &'static str,
+    pub no_summary: &'static str,
+    pub mode_current: &'static str,
+    pub mode_all: &'static str,
+    pub tokens: fn(&str) -> String,
+    pub redo: &'static str,
+    pub stop: &'static str,
+    pub refresh: &'static str,
+    pub hint: &'static str,
+    pub refresh_failed: fn(&str) -> String,
+    pub untitled: &'static str,
+    pub slide_failed: &'static str,
+    pub waiting: &'static str,
+    pub not_digested: &'static str,
+    pub go_to_slide: &'static str,
+    pub copy_path: &'static str,
+    pub path_copied: &'static str,
+    pub continue_: &'static str,
+    pub retry_failed: &'static str,
+    pub redo_summary: &'static str,
+    pub make_summary: &'static str,
+    pub status_running: &'static str,
+    pub status_failed: fn(u32) -> String,
+    pub status_partial: &'static str,
+    pub status_summary_outdated: fn(u32) -> String,
+    pub status_no_summary: fn(u32) -> String,
+    pub status_complete: fn(u32) -> String,
+    pub status_aborted: &'static str,
+    pub status_error: &'static str,
+    pub status_none: &'static str,
+    pub hint_outdated: &'static str,
+    pub hint_missing: &'static str,
+    pub done: &'static str,
+    pub done_with_failures: fn(u32) -> String,
+    pub failed: fn(&str) -> String,
+    pub already_running: &'static str,
+    pub start_failed: fn(&str) -> String,
+    pub abort_failed: fn(&str) -> String,
+    /// A remote image's name when it has none (it is never loaded).
+    pub external_image: &'static str,
 }
 
 /// `word` and the Korean particle that fits its last sound (web/src/lib/korean.ts withParticle): with_particle("강의",
@@ -530,6 +614,71 @@ pub fn with_particle(word: &str, after_consonant: &str, after_vowel: &str) -> St
     }
 }
 
+/// The local time of an ISO 8601 timestamp: "15:42" today, "9/21 15:42" another day; "" when it is not one.
+pub fn format_time(iso: &str) -> String {
+    let Ok(ts) = iso.parse::<jiff::Timestamp>() else { return String::new() };
+    let tz = jiff::tz::TimeZone::system();
+    let at = ts.to_zoned_datetime(tz.clone());
+    let today = jiff::Timestamp::now().to_zoned_datetime(tz).date();
+    if at.date() == today {
+        (msg().format.time)(at.hour(), at.minute())
+    } else {
+        (msg().format.day_time)(at.month(), at.day(), at.hour(), at.minute())
+    }
+}
+
+/// A count with thousands separators: "47,213".
+pub fn group_digits(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// One decimal without a trailing ".0", as JavaScript's `toFixed(1)` writes it: the double's exact value rounded, an
+/// exact tie upwards.
+pub fn one_decimal(x: f64) -> String {
+    let twenty = x * 20.;
+    let tie = twenty.fract() == 0. && (twenty as i64) % 2 == 1 && twenty / 20. == x;
+    let s = if tie { format!("{:.1}", x + 0.01) } else { format!("{x:.1}") };
+    s.strip_suffix(".0").map(str::to_string).unwrap_or(s)
+}
+
+/// "820", "9,876", "4.7만", "123만", "1.2억" (web/src/i18n/ko/format.ts).
+pub fn tokens_ko(n: u64) -> String {
+    if n < 10_000 {
+        group_digits(n)
+    } else if n < 100_000_000 {
+        if n >= 999_500 { format!("{}만", group_digits((n + 5_000) / 10_000)) } else { format!("{}만", one_decimal(n as f64 / 10_000.)) }
+    } else {
+        format!("{}억", one_decimal(n as f64 / 100_000_000.))
+    }
+}
+
+/// "820", "9,876", "47.2K", "1.2M" (Intl's compact notation with one decimal at most, halves away from zero).
+pub fn tokens_en(n: u64) -> String {
+    if n < 10_000 {
+        return group_digits(n);
+    }
+    let units: [(u128, &str); 4] = [(1_000, "K"), (1_000_000, "M"), (1_000_000_000, "B"), (1_000_000_000_000, "T")];
+    let mut at = units.iter().rposition(|(u, _)| n as u128 >= *u).unwrap_or(0);
+    loop {
+        let (unit, name) = units[at];
+        let tenths = (n as u128 * 10 + unit / 2) / unit;
+        if tenths >= 10_000 && at + 1 < units.len() {
+            at += 1;
+            continue;
+        }
+        let whole = group_digits((tenths / 10) as u64);
+        return if tenths.is_multiple_of(10) { format!("{whole}{name}") } else { format!("{whole}.{}{name}", tenths % 10) };
+    }
+}
+
 /// The local date of an ISO 8601 timestamp ("2026-09-21T03:00:00.000Z"), "" when it is not one.
 pub fn format_date(iso: &str) -> String {
     let Ok(ts) = iso.parse::<jiff::Timestamp>() else { return String::new() };
@@ -548,6 +697,35 @@ mod tests {
         assert_eq!(with_particle("‘Lecture 7’", "을", "를"), "‘Lecture 7’을");
         assert_eq!(with_particle("‘OS’", "을", "를"), "‘OS’을(를)");
         assert_eq!(with_particle("‘운영체제’", "을", "를"), "‘운영체제’를");
+    }
+
+    #[test]
+    fn token_counts() {
+        let ko = texts(Lang::Ko).format.tokens;
+        let en = texts(Lang::En).format.tokens;
+        for (n, k, e) in [
+            (0, "0", "0"),
+            (820, "820", "820"),
+            (9_876, "9,876", "9,876"),
+            (47_213, "4.7만", "47.2K"),
+            (123_456, "12.3만", "123.5K"),
+            (999_499, "99.9만", "999.5K"),
+            (999_600, "100만", "999.6K"),
+            (1_234_567, "123만", "1.2M"),
+            (123_456_789, "1.2억", "123.5M"),
+            (1_234_567_890, "12.3억", "1.2B"),
+            (10_000, "1만", "10K"),
+            (999_950, "100만", "1M"),
+            (99_950_000, "9,995만", "100M"),
+            (99_999_999, "10,000만", "100M"),
+            (1_000_000_000_000, "10000억", "1T"),
+            (15_050, "1.5만", "15.1K"),
+            (15_150, "1.5만", "15.2K"),
+            (12_500, "1.3만", "12.5K"),
+            (1_050_000, "105만", "1.1M"),
+        ] {
+            assert_eq!((ko(n), en(n)), (k.to_string(), e.to_string()), "{n}");
+        }
     }
 
     #[test]

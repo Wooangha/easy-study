@@ -265,6 +265,21 @@ impl Client {
         self.send_empty(Method::DELETE, &format!("/api/docs/{}", segment(doc_id)))
     }
 
+    // 정리본 (DESIGN §11).
+
+    pub fn digest(&self, doc_id: &str) -> Result<DigestInfo> {
+        self.get_json(&format!("/api/docs/{}/digest", segment(doc_id)))
+    }
+
+    /// Starts the digest (202): the missing and failed slides, or every one with `force`. 409 while it runs.
+    pub fn start_digest(&self, doc_id: &str, request: &StartDigestRequest) -> Result<DigestInfo> {
+        self.send_json(Method::POST, &format!("/api/docs/{}/digest", segment(doc_id)), request)
+    }
+
+    pub fn abort_digest(&self, doc_id: &str) -> Result<()> {
+        self.send_empty(Method::POST, &format!("/api/docs/{}/digest/abort", segment(doc_id)))
+    }
+
     // 새 버전 올리기 (DESIGN §28).
 
     /// A new version of a lecture's PDF: stored and converted (poll next_version). 400 not a PDF, 409 the lecture is

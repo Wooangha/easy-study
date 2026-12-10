@@ -7,8 +7,10 @@ use std::time::Duration;
 use es_api::{Client, Course, DocMeta, HealthResponse, LibraryLayout};
 use es_core::layout::layout_entries;
 use es_core::organizer::Organizer;
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{ActiveTheme, Sizable, h_flex};
+use gpui_kit::component::resizable::{h_resizable, resizable_panel};
+use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -20,6 +22,10 @@ use crate::{ChangeConnection, VERSION};
 
 /// How often the lectures that are being converted are asked for again (web/src/hooks/useDocs.ts POLL_MS).
 const POLL: Duration = Duration::from_millis(800);
+/// The side panel's width, and how far it can be dragged.
+const SIDE_WIDTH: f32 = 440.;
+const SIDE_MIN: f32 = 320.;
+const SIDE_MAX: f32 = 900.;
 
 pub enum Load<T> {
     Loading,
@@ -82,6 +88,8 @@ pub struct Workspace {
     pub picker: Option<crate::picker::PickerPanel>,
     /// The workspace's own focus (the library has no other): ⌘K and the window's keys start from it.
     pub focus: FocusHandle,
+    /// The open lecture's 정리본 panel, beside the slides (digest.rs).
+    pub digest: Option<Entity<crate::digest::DigestPanel>>,
     /// The library request the answers belong to.
     generation: u64,
     polling: bool,
@@ -99,6 +107,7 @@ impl Workspace {
     ) -> Self {
         let client = Arc::new(client);
         images.set_client(Some(client.clone()));
+        crate::markdown::set_math_client(Some(client.clone()), cx);
         let ui = UiState::load(ui_file, remote.as_deref().unwrap_or(state::LOCAL));
         let mut this = Workspace {
             client,
@@ -114,6 +123,7 @@ impl Workspace {
             drop_spot: None,
             picker: None,
             focus: cx.focus_handle(),
+            digest: None,
             generation: 0,
             polling: false,
         };
@@ -289,12 +299,32 @@ impl Workspace {
         let client = self.client.clone();
         let zoom = self.ui.get().zoom.unwrap_or(1.);
         let banner = es_core::versions::banner_shown(doc.last_change.as_ref(), self.ui.get().deck_seen.get(&doc.id).copied());
+        let (providers, all) = (self.health.providers.clone(), self.ui.layout().digest_all);
+        let choice = es_core::providers::effective_choice(&providers, self.ui.get().choice.as_ref());
+        let llm = crate::digest::Llm { providers, choice };
+        let digest = cx.new(|cx| crate::digest::DigestPanel::new(doc.clone(), client.clone(), llm, start, all, window, cx));
         let viewer = cx.new(|cx| Viewer::new(doc, client, start, zoom, banner, window, cx));
+        cx.subscribe(&digest, {
+            let viewer = viewer.downgrade();
+            move |this, _, event: &crate::digest::DigestEvent, cx| match event {
+                crate::digest::DigestEvent::GoTo(slide) => {
+                    let _ = viewer.update(cx, |v, cx| v.go_to(*slide, cx));
+                }
+                crate::digest::DigestEvent::ModeChanged(all) => {
+                    this.ui.layout_mut().digest_all = *all;
+                    this.ui.save();
+                }
+            }
+        })
+        .detach();
+        self.digest = Some(digest);
         cx.subscribe_in(&viewer, window, |this, _, event: &crate::viewer::ViewerEvent, window, cx| match event {
             crate::viewer::ViewerEvent::SlideChanged { doc_id, slide, deck_rev } => {
                 this.ui.server().remember_slide(doc_id, *slide, *deck_rev);
                 this.ui.save();
-                let _ = cx;
+                if let Some(digest) = &this.digest {
+                    digest.update(cx, |d, cx| d.set_focused(*slide, cx));
+                }
             }
             crate::viewer::ViewerEvent::ZoomChanged(zoom) => {
                 this.ui.server().zoom = (*zoom != 1.).then_some(*zoom);
@@ -319,11 +349,73 @@ impl Workspace {
             self.choose_shelf(course.map(Shelf::Course).unwrap_or(Shelf::Uncategorized), cx);
         }
         self.screen = Screen::Library;
+        self.digest = None;
         window.focus(&self.focus, cx);
         self.ui.server().last_doc = None;
         self.ui.save();
         self.reload(false, window, cx);
         cx.notify();
+    }
+
+    /// Shows or folds away the side panel.
+    pub fn toggle_side(&mut self, cx: &mut Context<Self>) {
+        let layout = self.ui.layout_mut();
+        layout.side_hidden = !layout.side_hidden;
+        self.ui.save();
+        cx.notify();
+    }
+
+    /// The slides, and the side panel beside them (its width is the user's, kept when the window changes size).
+    fn render_lecture(&self, viewer: Entity<Viewer>, cx: &mut Context<Self>) -> AnyElement {
+        let Some(digest) = self.digest.clone().filter(|_| !self.ui.layout().side_hidden) else {
+            return viewer.into_any_element();
+        };
+        let m = es_i18n::msg();
+        let theme = cx.theme().clone();
+        let badge = digest.read(cx).view().zip(digest.read(cx).info.as_ref().map(|i| i.status.clone()));
+        let badge = badge.and_then(|(v, status)| match status.as_str() {
+            "running" => Some(
+                h_flex()
+                    .gap_0p5()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(Icon::new(IconName::Hourglass).xsmall())
+                    .child(format!("{}/{}", v.done, v.total))
+                    .into_any_element(),
+            ),
+            "ready" if v.done < v.total => Some(div().text_xs().text_color(theme.warning).child(m.digest.partial).into_any_element()),
+            "ready" => Some(Icon::new(IconName::Check).xsmall().text_color(theme.success).into_any_element()),
+            _ => None,
+        });
+        let side = v_flex()
+            .size_full()
+            .border_l_1()
+            .border_color(theme.border)
+            .child(
+                h_flex()
+                    .flex_none()
+                    .px_3()
+                    .pt_2()
+                    .gap_1p5()
+                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(m.digest.tab))
+                    .children(badge),
+            )
+            .child(div().flex_1().min_h_0().child(digest));
+        let width = self.ui.layout().side_width.unwrap_or(SIDE_WIDTH);
+        h_resizable("lecture-split")
+            .child(resizable_panel().child(viewer))
+            .child(resizable_panel().size(px(width)).size_range(px(SIDE_MIN)..px(SIDE_MAX)).fixed().child(side))
+            .on_resize({
+                let ws = cx.entity().downgrade();
+                move |state, _, cx| {
+                    let Some(&width) = state.read(cx).sizes().get(1) else { return };
+                    let _ = ws.update(cx, |this, _| {
+                        this.ui.layout_mut().side_width = Some(f32::from(width).round());
+                        this.ui.save();
+                    });
+                }
+            })
+            .into_any_element()
     }
 
     fn render_top_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -358,6 +450,18 @@ impl Workspace {
             })
             .child(picker)
             .child(div().flex_1())
+            .when(in_lecture, |bar| {
+                let hidden = self.ui.layout().side_hidden;
+                bar.child(
+                    Button::new("toggle-side")
+                        .small()
+                        .ghost()
+                        .icon(IconName::PanelRight)
+                        .selected(!hidden)
+                        .tooltip(if hidden { m.main.show_side } else { m.main.hide_side })
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_side(cx))),
+                )
+            })
             .when(!server_version.is_empty() && matches!(self.screen, Screen::Library), |bar| {
                 bar.child(div().text_xs().text_color(theme.muted_foreground).child(format!("server {server_version} · app {VERSION}")))
             })
@@ -371,7 +475,7 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = match &self.screen {
             Screen::Library => self.render_library(window, cx).into_any_element(),
-            Screen::Lecture(viewer) => viewer.clone().into_any_element(),
+            Screen::Lecture(viewer) => self.render_lecture(viewer.clone(), cx),
         };
         v_flex_full()
             .key_context("Workspace")

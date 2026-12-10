@@ -191,6 +191,89 @@ pub struct NextVersionInfo {
     pub plan: Option<VersionPlan>,
 }
 
+/// Tokens a provider reported (DESIGN §23).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TokenUsage {
+    /// Every input token, the cached ones included.
+    pub input: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_input: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write: Option<u64>,
+    /// Every output token, reasoning included.
+    pub output: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<u64>,
+}
+
+impl TokenUsage {
+    pub fn total(&self) -> u64 {
+        self.input + self.output
+    }
+}
+
+/// A slide of the 정리본 (DESIGN §11).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DigestSlide {
+    pub slide: u32,
+    /// The slide's title as read from the image ('' when none).
+    pub title: String,
+    /// Markdown: the transcription (LaTeX math, tables, code), figure descriptions, then a "핵심:" takeaway.
+    pub markdown: String,
+    /// The model's answer for this slide could not be used (`markdown` holds a placeholder).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
+}
+
+/// GET /api/docs/:docId/digest.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DigestInfo {
+    pub doc_id: String,
+    /// 'none' | 'running' | 'ready' | 'error' | 'aborted'.
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// Slides digested so far (well or not).
+    pub done: u32,
+    pub total: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+    /// Ascending by slide; partial while running.
+    pub slides: Vec<DigestSlide>,
+    /// The whole lecture's summary (written after every slide).
+    pub summary: Option<String>,
+    /// Absolute path of DIGEST.md (on the server's computer).
+    pub markdown_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<TokenUsage>,
+}
+
+/// POST /api/docs/:docId/digest.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartDigestRequest {
+    pub provider: String,
+    /// None or '' = the provider's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// Every slide again (otherwise only the missing and failed ones).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub force: Option<bool>,
+}
+
 /// POST /api/math (DESIGN §30).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MathRequest {

@@ -38,7 +38,7 @@ fn main() {
     let health = client.health().unwrap();
 
     let platform = gpui_kit::platform::current_platform(true);
-    let mut cx = HeadlessAppContext::with_platform(platform.text_system(), Arc::new(gpui_kit::assets::Assets), || {
+    let mut cx = HeadlessAppContext::with_platform(platform.text_system(), Arc::new(easy_study::assets::AppAssets), || {
         gpui_kit::platform::current_headless_renderer()
     });
     cx.allow_parking();
@@ -103,6 +103,7 @@ fn main() {
     cx.update(|cx| assert_eq!(viewer.read(cx).doc.id, lecture));
     lecture_picker(&mut cx, window, &ws, &seeded, out.as_ref());
     zoom(&mut cx, window, &ws, out.as_ref());
+    digest(&mut cx, window, &ws, &seeded, &home, out.as_ref());
 
     // Back to the library: the lecture's course is chosen, and the next launch reopens it there.
     cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.back_to_library(window, cx))).unwrap();
@@ -254,6 +255,99 @@ fn zoom(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Worksp
     press(cx, window, if cfg!(target_os = "macos") { "cmd-0" } else { "ctrl-0" });
     settle(cx, window, |cx| viewer.read(cx).zoom() == 1.);
     cx.update(|cx| assert_eq!(ws.read(cx).ui.get().zoom, None, "맞춤 is not kept"));
+}
+
+/// The 정리본 panel beside the slides. No LLM is ever asked (the test never starts a digest): first the intro of a
+/// lecture without one, then a digest written where the server keeps it — slides with math, a table, code and a remote
+/// image, one slide failed, one missing, the summary — in 현재 슬라이드 and 전체, following the viewer and moving it,
+/// and the panel folded away and back.
+fn digest(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Workspace>, seeded: &Seeded, home: &std::path::Path, out: Option<&PathBuf>) {
+    use easy_study::digest::DigestEvent;
+    let lecture = seeded.lectures[0].clone();
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.open_lecture(&lecture, window, cx))).unwrap();
+    let panel = |cx: &mut HeadlessAppContext| cx.update(|cx| ws.read(cx).digest.clone().unwrap());
+    settle(cx, window, |cx| ws.read(cx).digest.as_ref().is_some_and(|d| d.read(cx).info.is_some()));
+    let digest = panel(cx);
+    let pages = cx.update(|cx| {
+        let d = digest.read(cx);
+        assert_eq!(d.info.as_ref().unwrap().status, "none");
+        assert!(!d.all, "현재 슬라이드 first");
+        d.doc.page_count
+    });
+    assert!(pages >= 3, "{pages}");
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "digest-intro");
+
+    // A digest, as the server writes it: every slide but the last, the second one failed.
+    let entry = |slide: u32| {
+        let (title, markdown) = match slide {
+            1 => (
+                "프로세스와 주소 공간",
+                concat!(
+                    "프로세스는 실행 중인 프로그램이고, 주소 공간의 크기는 \\(2^{32}\\) 바이트예요.\n\n",
+                    "$$\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}$$\n\n",
+                    "| 영역 | 내용 |\n|---|---|\n| text | 코드 |\n| heap | 동적 할당 ($O(1)$) |\n\n",
+                    "```c\nint main(void) { return fork(); }\n```\n\n",
+                    "![다이어그램](https://example.com/diagram.png)\n\n",
+                    "**핵심:** 프로세스마다 주소 공간이 따로 있어요."
+                ),
+            ),
+            2 => ("", "(이 슬라이드는 정리하지 못했습니다)"),
+            _ => ("문맥 교환", "레지스터를 저장하고 복원해요: $t = t_{save} + t_{load}$."),
+        };
+        serde_json::json!({ "slide": slide, "title": title, "markdown": markdown, "failed": slide == 2 })
+    };
+    let record = serde_json::json!({
+        "version": 1,
+        "status": "ready",
+        "provider": "claude-code",
+        "model": "sonnet",
+        "startedAt": "2026-09-21T03:00:00.000Z",
+        "updatedAt": "2026-09-21T03:04:00.000Z",
+        "error": "슬라이드 2의 정리본을 만들지 못했습니다 (이어서 만들기로 다시 시도할 수 있습니다)",
+        "slides": (1..pages).map(entry).collect::<Vec<_>>(),
+        "summary": "운영체제의 **프로세스** 개념: 주소 공간 $2^{32}$, 문맥 교환 비용.",
+        "usage": { "input": 47213, "output": 1830 },
+        "lang": "ko"
+    });
+    let dir = home.join("library").join(&lecture).join("digest");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("digest.json"), serde_json::to_vec_pretty(&record).unwrap()).unwrap();
+    cx.update_window(window, |_, window, cx| digest.update(cx, |d, cx| d.refresh(window, cx))).unwrap();
+    settle(cx, window, |cx| digest.read(cx).info.as_ref().is_some_and(|i| !i.slides.is_empty()));
+    let view = cx.update(|cx| digest.read(cx).view().unwrap());
+    assert_eq!((view.total, view.done, view.failed, view.complete, view.has_any), (pages, pages - 1, 1, false, true));
+    settle(cx, window, |cx| {
+        easy_study::markdown::math_idle(cx) && easy_study::markdown::math_rendered("2^{32}", false, cx).is_some()
+    });
+    cx.update(|cx| {
+        use easy_study::markdown::math_rendered;
+        assert_eq!(math_rendered("2^{32}", false, cx), Some(true), "\\( \\) made inline math");
+        assert_eq!(math_rendered("\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}", true, cx), Some(true), "display math");
+        assert_eq!(math_rendered("O(1)", false, cx), Some(true), "math in a table cell");
+    });
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "digest-current");
+
+    // 전체: kept for the next lectures; the viewer's slide is followed, a chip moves the viewer.
+    cx.update(|cx| digest.update(cx, |d, cx| d.set_all(true, cx)));
+    settle(cx, window, |_| true);
+    cx.update(|cx| assert!(ws.read(cx).ui.layout().digest_all));
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "digest-all");
+    press(cx, window, "j");
+    settle(cx, window, |cx| digest.read(cx).focused == 2);
+    cx.update(|cx| digest.update(cx, |_, cx| cx.emit(DigestEvent::GoTo(3))));
+    settle(cx, window, |cx| viewer_of_app(ws, cx).is_some_and(|v| v.read(cx).focused == 3) && digest.read(cx).focused == 3);
+
+    // Folded away (kept), and back.
+    cx.update(|cx| ws.update(cx, |w, cx| w.toggle_side(cx)));
+    settle(cx, window, |_| true);
+    cx.update(|cx| assert!(ws.read(cx).ui.layout().side_hidden));
+    snapshot(cx, window, out, "digest-hidden");
+    cx.update(|cx| ws.update(cx, |w, cx| w.toggle_side(cx)));
+    cx.update(|cx| digest.update(cx, |d, cx| d.set_all(false, cx)));
+    settle(cx, window, |cx| !ws.read(cx).ui.layout().side_hidden && !ws.read(cx).ui.layout().digest_all);
 }
 
 /// The library's own changes, as its menus make them: a new course (its name field), a lecture moved into it, a PDF

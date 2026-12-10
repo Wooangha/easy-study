@@ -143,7 +143,7 @@ impl Viewer {
         Some((anchor, (pitch, column.slide_h + column.gap), [(f32::from(max.x.abs()), model_x), (f32::from(max.y.abs()), model_y)]))
     }
 
-    fn go_to(&mut self, slide: u32, cx: &mut Context<Self>) {
+    pub fn go_to(&mut self, slide: u32, cx: &mut Context<Self>) {
         let slide = slide.clamp(1, self.doc.page_count.max(1));
         self.scroll.scroll_to_item_strict((slide - 1) as usize, ScrollStrategy::Center);
         self.set_focused(slide, cx);
@@ -353,14 +353,15 @@ impl Render for Viewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let viewport = window.viewport_size();
-        // The scroller: as wide as the window, below the bars (as laid out last, once it has been).
+        // The scroller, below the bars and beside the side panel, as laid out last (before that: the window's width).
         let laid = self.scroll.0.borrow().base_handle.bounds();
         let above = if laid.size.height > px(0.) { laid.origin.y } else { px(ABOVE) };
-        let fit = (viewport.width - px(2. * GAP)).min(px(FIT_MAX)).max(px(120.));
+        let view_w = if laid.size.width > px(0.) { laid.size.width } else { viewport.width };
+        let fit = (view_w - px(2. * GAP)).min(px(FIT_MAX)).max(px(120.));
         // Whole pixels, as the layout rounds them: the model then is the layout.
         let width = (fit * self.zoom).round();
         let column = Column {
-            view_w: f32::from(viewport.width),
+            view_w: f32::from(view_w),
             view_h: f32::from(viewport.height - above),
             slide_w: f32::from(width),
             slide_h: f32::from(slide_height(width, self.doc.aspect_ratio)),
@@ -369,9 +370,14 @@ impl Render for Viewer {
         };
         let scroll_to = |this: &Self, (x, y): (f32, f32)| this.scroll.0.borrow().base_handle.set_offset(point(px(-x), px(-y)));
         let centre = (column.view_w / 2., column.view_h / 2.);
-        if let Some(slide) = self.pending.take() {
+        if let Some(slide) = self.pending.filter(|_| laid.size.width > px(0.)) {
+            self.pending = None;
             self.scroll.scroll_to_item_strict((slide - 1) as usize, ScrollStrategy::Center);
             self.centre = None;
+        } else if self.pending.is_some() {
+            // Not laid out yet: the jump waits a frame for the scroller's own width (the side panel takes some of the
+            // window's), or it would centre a slide of another size.
+            cx.on_next_frame(window, |_, _, cx| cx.notify());
         } else {
             if let Some((anchor, at)) = self.zoom_anchor.take() {
                 scroll_to(self, column.scroll_for(anchor, at));
