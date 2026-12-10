@@ -148,6 +148,13 @@ impl NotesPanel {
                 })
             };
             let mut col = v_flex().gap_1p5().pl_5().pt_1().when(multi_line(&q.text), |c| c.child(div().text_sm().text_color(theme.muted_foreground).child(q.text.clone())));
+            if !q.attachments.is_empty() {
+                let notes = cx.entity().downgrade();
+                let go = std::rc::Rc::new(move |slide: u32, cx: &mut App| {
+                    let _ = notes.update(cx, |_, cx| cx.emit(NotesEvent::GoTo(slide)));
+                });
+                col = col.child(crate::chat_panel::attachment_thumbs(&self.client, &self.doc_id, &q.attachments, false, go, cx));
+            }
             match note_answer(answer) {
                 NoteAnswer::Missing => col = col.child(div().text_xs().text_color(theme.muted_foreground).child(m.notes_no_answer)),
                 NoteAnswer::Complete => col = col.children(markdown(self, cx)),
@@ -183,7 +190,7 @@ impl NotesPanel {
                             .child(Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).xsmall().text_color(theme.muted_foreground))
                             .child(div().flex_1().min_w_0().child(format!("Q. {}", first_line(&q.text, QUESTION_LINE_MAX))))
                             .when(attachments > 0, |row| {
-                                row.child(h_flex().gap_0p5().text_xs().text_color(theme.muted_foreground).child(Icon::new(IconName::Link).xsmall()).child(attachments.to_string()))
+                                row.child(h_flex().gap_0p5().text_xs().text_color(theme.muted_foreground).child(Icon::new(IconName::Paperclip).xsmall()).child(attachments.to_string()))
                             }),
                     )
                     .child(div().pl_5().text_xs().text_color(theme.muted_foreground).child(meta))

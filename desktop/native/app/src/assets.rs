@@ -6,7 +6,7 @@ use gpui_kit::{AssetSource, Result, SharedString};
 
 gpui_kit::assets::icon_assets!(
     ExtraIcons,
-    [Baseline, Circle, Eraser, GraduationCap, Highlighter, Hourglass, Image, Link, MessageCircle, MousePointer2, NotebookPen, PenLine, Pin, Send, SquareDashed, StickyNote, Type, Zap]
+    [Baseline, Circle, Eraser, GraduationCap, Highlighter, Hourglass, Image, Link, MessageCircle, MousePointer2, NotebookPen, Paperclip, PenLine, Pin, Send, SquareDashed, StickyNote, Type, Zap]
 );
 
 pub struct AppAssets;

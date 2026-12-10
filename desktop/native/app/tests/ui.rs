@@ -115,6 +115,7 @@ fn main() {
     zoom(&mut cx, window, &ws, out.as_ref());
     digest(&mut cx, window, &ws, &seeded, &home, out.as_ref());
     chat(&mut cx, window, &ws, out.as_ref());
+    attachments(&mut cx, window, &ws, out.as_ref());
     annotations(&mut cx, window, &ws, &check, out.as_ref());
     settings(&mut cx, window, &ws, out.as_ref());
 
@@ -970,6 +971,88 @@ fn chat(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Worksp
     snapshot(cx, window, out, "notes");
 }
 
+/// 선택·첨부: a drag on slide 3 selects a region, its menu attaches it (a chip, cropped by the server); an image goes
+/// along; the question carries both. Then a region asked about at once (이 부분 설명해줘).
+fn attachments(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Workspace>, out: Option<&PathBuf>) {
+    use es_core::types::{AttachmentKind, MessageKind, MessageRole};
+    let viewer = cx.update(|cx| viewer_of_app(ws, cx)).expect("a lecture is open");
+    let panel = cx.update(|cx| ws.read(cx).chat.clone().expect("a lecture is open"));
+    let chat = cx.update(|cx| panel.read(cx).chat.clone());
+    cx.update(|cx| viewer.update(cx, |v, cx| v.go_to(3, cx)));
+    settle(cx, window, |cx| viewer.read(cx).bounds.borrow().contains_key(&3));
+    let bounds = cx.update(|cx| viewer.read(cx).bounds.borrow()[&3]);
+    let at = |x: f32, y: f32| point(bounds.origin.x + bounds.size.width * x, bounds.origin.y + bounds.size.height * y);
+    let none = Modifiers::default();
+    let select = |cx: &mut HeadlessAppContext, from: (f32, f32), to: (f32, f32)| {
+        pointer(cx, window, PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: at(from.0, from.1), modifiers: none, click_count: 1, first_mouse: false }));
+        pointer(cx, window, PlatformInput::MouseMove(MouseMoveEvent { position: at(to.0, to.1), pressed_button: Some(MouseButton::Left), modifiers: none }));
+        pointer(cx, window, PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: at(to.0, to.1), modifiers: none, click_count: 1 }));
+        draw(cx, window);
+        cx.update(|cx| viewer.read(cx).region).expect("a region is selected")
+    };
+    let questions = |cx: &App| {
+        chat.read(cx).session.as_ref().map_or(0, |s| s.messages.iter().filter(|m| m.role == MessageRole::Assistant && m.kind == MessageKind::Question && m.text.starts_with("안녕 세계")).count())
+    };
+    let before = cx.update(|cx| questions(cx));
+
+    let (slide, rect) = select(cx, (0.15, 0.2), (0.6, 0.55));
+    assert_eq!(slide, 3);
+    assert!((rect.x - 0.15).abs() < 0.01 && (rect.w - 0.45).abs() < 0.01, "{rect:?}");
+    snapshot(cx, window, out, "region-menu");
+    cx.update(|cx| viewer.update(cx, |v, cx| v.use_region(slide, rect, false, cx)));
+    settle(cx, window, |cx| panel.read(cx).chips.items.first().is_some_and(|c| c.ready()));
+    cx.update(|cx| {
+        assert!(viewer.read(cx).region.is_none(), "the menu closed");
+        let chip = &panel.read(cx).chips.items[0];
+        let a = chip.attachment.as_ref().unwrap();
+        assert_eq!((a.kind, a.slide), (AttachmentKind::Region, Some(3)));
+    });
+
+    // An image (a picked file, as a drop or a paste gives it): uploaded, its chip ready.
+    let mut png = Vec::new();
+    image::RgbImage::from_pixel(40, 30, image::Rgb([200, 60, 60])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    cx.update_window(window, |_, window, cx| panel.update(cx, |p, cx| p.attach_images(vec![("red.png".into(), png)], false, window, cx))).unwrap();
+    settle(cx, window, |cx| panel.read(cx).chips.items.len() == 2 && panel.read(cx).chips.items.iter().all(|c| c.ready()));
+    snapshot(cx, window, out, "chat-chips");
+
+    // Sent with the question; the chips go.
+    cx.update_window(window, |_, window, cx| {
+        panel.update(cx, |p, cx| {
+            p.input.update(cx, |s, cx| s.set_value("둘 다 설명해줘", window, cx));
+            p.send(None, window, cx);
+        })
+    })
+    .unwrap();
+    settle(cx, window, |cx| !chat.read(cx).any_running() && questions(cx) == before + 1);
+    cx.update(|cx| {
+        assert!(panel.read(cx).chips.items.is_empty());
+        let s = chat.read(cx).session.as_ref().unwrap();
+        let asked = s.messages.iter().rev().find(|m| m.role == MessageRole::User).unwrap();
+        assert_eq!(asked.text, "둘 다 설명해줘");
+        let kinds: Vec<AttachmentKind> = asked.attachments.iter().map(|a| a.kind).collect();
+        assert_eq!(kinds, vec![AttachmentKind::Region, AttachmentKind::Image]);
+    });
+    snapshot(cx, window, out, "chat-attached");
+
+    // 이 부분 설명해줘: attached and asked at once.
+    let (slide, rect) = select(cx, (0.5, 0.5), (0.9, 0.8));
+    cx.update(|cx| viewer.update(cx, |v, cx| v.use_region(slide, rect, true, cx)));
+    settle(cx, window, |cx| !chat.read(cx).any_running() && questions(cx) == before + 2);
+    cx.update(|cx| {
+        let s = chat.read(cx).session.as_ref().unwrap();
+        let asked = s.messages.iter().rev().find(|m| m.role == MessageRole::User).unwrap();
+        assert_eq!(asked.text, es_i18n::msg().attach.explain_region);
+        assert_eq!(asked.attachments.len(), 1);
+        assert!(panel.read(cx).chips.items.is_empty());
+    });
+
+    // A click (no drag) selects nothing.
+    pointer(cx, window, PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: at(0.3, 0.3), modifiers: none, click_count: 1, first_mouse: false }));
+    pointer(cx, window, PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: at(0.3, 0.3), modifiers: none, click_count: 1 }));
+    draw(cx, window);
+    cx.update(|cx| assert!(viewer.read(cx).region.is_none()));
+}
+
 fn viewer_of_app(ws: &Entity<Workspace>, cx: &App) -> Option<Entity<easy_study::viewer::Viewer>> {
     match &ws.read(cx).screen {
         Screen::Lecture(v) => Some(v.clone()),
@@ -1198,6 +1281,27 @@ fn settings(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Wo
         cx.update(|cx| ws.update(cx, |w, cx| w.set_choice(choice.clone(), cx)));
         assert_eq!(cx.update(|cx| ws.read(cx).llm_choice()).map(|c| c.model), Some(model));
     }
+    // 앞뒤 슬라이드 and 메모를 튜터에게: kept, and the open chat follows.
+    cx.update(|cx| {
+        ws.update(cx, |w, cx| {
+            w.set_neighbors(2, cx);
+            w.set_memos_to_tutor(false, cx);
+        })
+    });
+    cx.update(|cx| {
+        let w = ws.read(cx);
+        assert_eq!((w.ui.layout().neighbors, w.ui.layout().memos_to_tutor), (Some(2), Some(false)));
+        let p = w.chat.as_ref().unwrap().read(cx);
+        assert_eq!((p.neighbors, p.memos_to_tutor), (2, false));
+    });
+    draw(cx, window);
+    snapshot(cx, window, out, "settings-study-set");
+    cx.update(|cx| {
+        ws.update(cx, |w, cx| {
+            w.set_neighbors(1, cx);
+            w.set_memos_to_tutor(true, cx);
+        })
+    });
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.section = Section::About;

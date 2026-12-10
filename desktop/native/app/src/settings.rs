@@ -172,7 +172,31 @@ impl SettingsView {
                 crate::llm::provider_picker("settings-llm", Some(&providers), choice.as_ref(), on_change, cx)
             }
         };
-        v_flex().gap_4().child(field(m.llm, Some(m.llm_hint), picker, cx)).into_any_element()
+        let mut body = v_flex().gap_4().child(field(m.llm, Some(m.llm_hint), picker, cx));
+        if let Some(ws) = &ws {
+            let (neighbors, memos) = {
+                let layout = ws.read(cx).ui.layout();
+                (layout.neighbors.unwrap_or(crate::chat::DEFAULT_NEIGHBORS), layout.memos_to_tutor.unwrap_or(true))
+            };
+            let options = (0..=3u32).map(|n| {
+                let target = ws.downgrade();
+                Radio::new(("settings-neighbors", n as usize))
+                    .label(if n == 0 { m.neighbors_none.to_string() } else { (m.neighbors_count)(n) })
+                    .checked(neighbors == n)
+                    .on_click(move |_, _, cx| {
+                        let _ = target.update(cx, |w, cx| w.set_neighbors(n, cx));
+                    })
+            });
+            let target = ws.downgrade();
+            let memos = Checkbox::new("settings-memos-to-tutor").label(m.memos_to_tutor).checked(memos).on_click(move |on: &bool, _, cx| {
+                let on = *on;
+                let _ = target.update(cx, |w, cx| w.set_memos_to_tutor(on, cx));
+            });
+            body = body
+                .child(field(m.neighbors, Some(m.neighbors_hint), h_flex().gap_4().flex_wrap().children(options), cx))
+                .child(field(m.annotations, Some(m.memos_to_tutor_hint), memos, cx));
+        }
+        body.into_any_element()
     }
 
     fn desktop(&self, cx: &mut Context<Self>) -> AnyElement {

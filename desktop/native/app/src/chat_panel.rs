@@ -12,7 +12,12 @@ use es_core::chat::{
     AnswerBody, AnswerNote, CHAT_WINDOW, ChatRow, ChatWindow, ContextChip, LiveLine, PrimeIcon, PrimeTitle, PrimeTone, Waiting, answer_view, chat_rows,
     describe_context, offers_prime_retry, prime_card, prime_card_details,
 };
-use es_core::types::{LlmSwitch, Recovery};
+use es_api::Client;
+use es_core::attachments::{
+    AttachmentLabel, AttachmentTitle, Chip, ChipAction, ChipHint, ChipState, DefaultQuestion, MAX_ATTACHMENT_MB, RegionWhat, SUPPORTED_IMAGE_FORMATS,
+    chip_hint, chip_label, default_question, free_slots, is_uploading, ready_attachments, region_request,
+};
+use es_core::types::{Attachment, AttachmentKind, LlmSwitch, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, Recovery, RegionRect};
 use es_core::usage::{
     LimitItemKind, LimitLevel, LimitsNote, UsageHeading, UsageTitleLine, WindowLength, WindowName, limits_title, session_usage_summary, unrecorded_answers,
     usage_bar, usage_bar_redraw_at, usage_line, usage_title,
@@ -20,7 +25,7 @@ use es_core::usage::{
 use es_core::providers::ProviderChoice;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants};
-use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::input::{InputEvent, Paste, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::text::{MarkdownExtensions, TextViewState};
@@ -68,6 +73,9 @@ pub struct ChatPanel {
     /// The notice after the chat's LLM changed: the chat it belongs to and the new LLM.
     switched: Option<(String, String)>,
     was_running: bool,
+    /// The attachments waiting for the next question.
+    pub chips: ChipState,
+    chip_seq: u64,
     /// The usage bar draws itself again then (a limit window resets, …).
     redraw: Option<(u64, Task<()>)>,
     /// The rendered window of the shown chat: its id and how many of the last messages (ChatWindow).
@@ -80,6 +88,7 @@ pub struct ChatPanel {
 impl ChatPanel {
     pub fn new(chat: Entity<Chat>, focused: u32, neighbors: u32, providers: Vec<ProviderInfo>, choice: Option<ProviderChoice>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let m = &es_i18n::msg().chat;
+        let chat_doc = chat.read(cx).doc_id.clone();
         let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 10).submit_on_enter(true).placeholder((m.placeholder)(focused)));
         let subs = vec![
             cx.observe_in(&chat, window, |this, chat, window, cx| {
@@ -127,6 +136,8 @@ impl ChatPanel {
             was_running: false,
             window: (None, CHAT_WINDOW),
             redraw: None,
+            chips: ChipState { doc_id: Some(chat_doc), items: Vec::new() },
+            chip_seq: 0,
             placeholder: (m.placeholder)(focused),
             _subs: subs,
         }
@@ -155,8 +166,25 @@ impl ChatPanel {
     /// Sends the composer's question (or `quick`, a quick question).
     pub fn send(&mut self, quick: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.input.read(cx).value().to_string();
-        let text = quick.map(str::to_string).unwrap_or_else(|| typed.trim().to_string());
-        if text.is_empty() || self.chat.read(cx).running() {
+        let mut text = quick.map(str::to_string).unwrap_or_else(|| typed.trim().to_string());
+        if self.chat.read(cx).running() {
+            return;
+        }
+        if is_uploading(&self.chips.items) {
+            window.push_notification(Notification::warning(es_i18n::msg().attach.still_uploading), cx);
+            return;
+        }
+        let attachments: Vec<Attachment> = ready_attachments(&self.chips.items).into_iter().cloned().collect();
+        if text.is_empty() && !attachments.is_empty() {
+            // Only attachments: the default question about them.
+            let kinds: Vec<AttachmentKind> = attachments.iter().map(|a| a.kind).collect();
+            let a = &es_i18n::msg().attach;
+            text = match default_question(&kinds) {
+                DefaultQuestion::ExplainRegion => a.explain_region.into(),
+                DefaultQuestion::ExplainImage => a.explain_image.into(),
+            };
+        }
+        if text.is_empty() {
             return;
         }
         if self.chat.read(cx).session_id.is_none() && self.choice.is_none() {
@@ -166,29 +194,215 @@ impl ChatPanel {
         if quick.is_none() {
             self.input.update(cx, |s, cx| s.set_value("", window, cx));
         }
-        let ask = Ask { text, slide: self.target(), attachments: Vec::new(), neighbors: self.neighbors, memos: self.memos_to_tutor };
+        // The chips go with the question (back in front of new ones if it is not taken).
+        let chips = std::mem::take(&mut self.chips.items);
+        let doc = self.chips.doc_id.clone();
+        let ask = Ask { text, slide: self.target(), attachments, neighbors: self.neighbors, memos: self.memos_to_tutor };
         let (choice, input, restore) = (self.choice.clone(), self.input.downgrade(), quick.is_none().then_some(typed));
+        let panel = cx.entity().downgrade();
         let window_handle = window.window_handle();
         self.chat.update(cx, |c, cx| {
             c.ask(
                 ask,
                 choice,
                 move |accepted, cx| {
-                    // Not taken: the question comes back (unless something else was typed meanwhile).
-                    if let (false, Some(typed)) = (accepted, restore) {
-                        let _ = window_handle.update(cx, |_, window, cx| {
+                    if accepted {
+                        return;
+                    }
+                    // Not taken: the question comes back (unless something else was typed meanwhile), and its chips.
+                    let _ = window_handle.update(cx, |_, window, cx| {
+                        if let Some(typed) = restore {
                             let _ = input.update(cx, |s, cx| {
                                 if s.value().is_empty() {
                                     s.set_value(typed, window, cx);
                                 }
                             });
+                        }
+                        let _ = panel.update(cx, |p, cx| {
+                            p.chips.apply(ChipAction::Restore { doc_id: doc, items: chips });
+                            cx.notify();
                         });
-                    }
+                    });
                 },
                 cx,
             )
         });
         self.update_placeholder(window, cx);
+        cx.notify();
+    }
+
+    fn add_chip(&mut self, chip: Chip, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if free_slots(&self.chips.items) == 0 {
+            window.push_notification(Notification::warning((es_i18n::msg().attach.limit)(MAX_ATTACHMENTS, 1)), cx);
+            return false;
+        }
+        let added = self.chips.apply(ChipAction::Add(chip));
+        cx.notify();
+        added
+    }
+
+    /// Images (name, bytes) for the next question: each checked, then uploaded (its chip shows meanwhile).
+    pub fn attach_images(&mut self, files: Vec<(String, Vec<u8>)>, pasted: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let a = &es_i18n::msg().attach;
+        let mut refused = Vec::new();
+        for (name, bytes) in files {
+            if bytes.len() > MAX_ATTACHMENT_BYTES {
+                let size = format!("{:.1} MB", bytes.len() as f64 / 1024. / 1024.);
+                window.push_notification(Notification::error((a.too_large_file)(MAX_ATTACHMENT_MB, &name, &size)), cx);
+                continue;
+            }
+            if es_api::image_content_type(&bytes).is_none() {
+                refused.push(name);
+                continue;
+            }
+            self.chip_seq += 1;
+            let chip = Chip::image(self.chip_seq, &name, pasted);
+            let key = chip.key.clone();
+            if !self.add_chip(chip, window, cx) {
+                break;
+            }
+            let (client, doc) = (self.chat.read(cx).client().clone(), self.chat.read(cx).doc_id.clone());
+            let label = name.clone();
+            cx.spawn_in(window, async move |this, cx| {
+                let file_name = (!label.is_empty()).then_some(label.clone());
+                let result = cx.background_executor().spawn(async move { client.upload_attachment(&doc, bytes, file_name.as_deref()) }).await;
+                let _ = this.update_in(cx, |p, window, cx| {
+                    match result {
+                        Ok(attachment) => {
+                            p.chips.apply(ChipAction::Ready { key, attachment });
+                        }
+                        Err(e) => {
+                            p.chips.apply(ChipAction::Remove { keys: vec![key] });
+                            let shown = if label.is_empty() { es_i18n::msg().attach.image.to_string() } else { label };
+                            window.push_notification(Notification::error((es_i18n::msg().attach.attach_failed)(&shown, &e.to_string())), cx);
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        if !refused.is_empty() {
+            window.push_notification(Notification::error((a.only_images)(SUPPORTED_IMAGE_FORMATS, &refused.join(", "))), cx);
+        }
+    }
+
+    /// 이미지 첨부: the file picker.
+    fn pick_images(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else { return };
+            let files = cx.background_executor().spawn(async move { read_files(&paths) }).await;
+            let _ = this.update_in(cx, |p, window, cx| p.attach_images(files, false, window, cx));
+        })
+        .detach();
+    }
+
+    /// ⌘V with an image on the clipboard: it is attached (text is pasted as text).
+    fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(item) = cx.read_from_clipboard() else { return false };
+        let mut files = Vec::new();
+        for entry in item.entries() {
+            match entry {
+                ClipboardEntry::Image(image) => files.push((String::new(), image.bytes().to_vec())),
+                ClipboardEntry::ExternalPaths(paths) => files.extend(read_files(paths.paths()).into_iter().filter(|(_, b)| es_api::image_content_type(b).is_some())),
+                ClipboardEntry::String(_) => {}
+            }
+        }
+        if files.is_empty() {
+            return false;
+        }
+        self.attach_images(files, true, window, cx);
+        true
+    }
+
+    /// A region of slide `slide` for the next question (its chip shows while the server crops it); `ask`: then asked
+    /// about at once (the region menu's 이 부분 설명해줘).
+    pub fn attach_region(&mut self, slide: u32, rect: RegionRect, ask: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.chip_seq += 1;
+        let chip = Chip::region(self.chip_seq, slide, rect, None, Vec::new());
+        let key = chip.key.clone();
+        if !self.add_chip(chip, window, cx) {
+            return;
+        }
+        let chat = self.chat.read(cx);
+        let (client, doc, rev) = (chat.client().clone(), chat.doc_id.clone(), chat.deck_rev);
+        let request = region_request(slide, rect, None, true);
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx.background_executor().spawn(async move { client.create_region(&doc, rev, &request) }).await;
+            let _ = this.update_in(cx, |p, window, cx| {
+                match result {
+                    Ok(attachment) => {
+                        p.chips.apply(ChipAction::Ready { key, attachment });
+                        if ask && !p.chat.read(cx).running() {
+                            p.send(Some(es_i18n::msg().attach.explain_region), window, cx);
+                        }
+                    }
+                    Err(e) => {
+                        p.chips.apply(ChipAction::Remove { keys: vec![key] });
+                        window.push_notification(Notification::error((es_i18n::msg().attach.region_failed)(&e.to_string())), cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn remove_chip(&mut self, key: String, cx: &mut Context<Self>) {
+        self.chips.apply(ChipAction::Remove { keys: vec![key] });
+        cx.notify();
+    }
+
+    /// The chips above the composer.
+    fn chips_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.chips.items.is_empty() {
+            return None;
+        }
+        let theme = cx.theme().clone();
+        let a = &es_i18n::msg().attach;
+        let client = self.chat.read(cx).client().clone();
+        let doc = self.chat.read(cx).doc_id.clone();
+        Some(
+            h_flex()
+                .flex_wrap()
+                .gap_1p5()
+                .children(self.chips.items.iter().map(|chip| {
+                    let label = label_text(chip_label(chip));
+                    let hint = match chip_hint(chip) {
+                        ChipHint::OpenRegion(t) => (a.open_region_title)(&title_text(t)),
+                        ChipHint::OpenImage(t) => (a.open_image_title)(&title_text(t)),
+                        ChipHint::Cropping => a.cropping.to_string(),
+                        ChipHint::Uploading { percent } => (a.uploading)(percent),
+                    };
+                    let key = chip.key.clone();
+                    let slide = chip.slide.filter(|_| chip.kind == AttachmentKind::Region);
+                    let thumb = chip.attachment.as_ref().map(|x| client.url(&Client::attachment_path(&doc, &x.id)));
+                    h_flex()
+                        .id(SharedString::from(format!("chip-{key}")))
+                        .gap_1()
+                        .pl_1()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.secondary)
+                        .text_xs()
+                        .max_w(px(220.))
+                        .child(match (chip.ready(), thumb) {
+                            (false, _) => Icon::new(IconName::LoaderCircle).xsmall().into_any_element(),
+                            (true, Some(url)) => div().size(px(18.)).rounded_sm().overflow_hidden().child(img(url).size_full().object_fit(ObjectFit::Cover)).into_any_element(),
+                            (true, None) => Icon::new(if chip.kind == AttachmentKind::Region { IconName::SquareDashed } else { IconName::Image }).xsmall().into_any_element(),
+                        })
+                        .child(div().truncate().child(label))
+                        .child(Button::new(SharedString::from(format!("chip-remove-{key}"))).xsmall().ghost().icon(IconName::Close).tooltip(a.remove_title).on_click(cx.listener({
+                            let key = key.clone();
+                            move |this, _, _, cx| this.remove_chip(key.clone(), cx)
+                        })))
+                        .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+                        .when_some(slide, |c, slide| c.cursor(CursorStyle::PointingHand).on_click(cx.listener(move |_, _, _, cx| cx.emit(ChatPanelEvent::GoTo(slide)))))
+                }))
+                .into_any_element(),
+        )
     }
 
     fn new_session(&mut self, cx: &mut Context<Self>) {
@@ -428,9 +642,21 @@ impl ChatPanel {
                     )
                     .child(when),
             )
+            .when(!message.attachments.is_empty(), |col| col.child(self.thumbs(&message.attachments, cx)))
             .child(div().max_w(relative(0.85)).px_3().py_2().rounded_lg().bg(theme.secondary).text_sm().child(message.text.clone()))
             .children(self.context_line(&message.id, describe_context(message.context.as_ref()), cx))
             .into_any_element()
+    }
+
+    /// A question's attachments: the images and regions, each with its label (a region goes to its slide).
+    fn thumbs(&self, attachments: &[Attachment], cx: &mut Context<Self>) -> AnyElement {
+        let chat = self.chat.read(cx);
+        let (client, doc) = (chat.client().clone(), chat.doc_id.clone());
+        let panel = cx.entity().downgrade();
+        let go = Rc::new(move |slide: u32, cx: &mut App| {
+            let _ = panel.update(cx, |_, cx| cx.emit(ChatPanelEvent::GoTo(slide)));
+        });
+        attachment_thumbs(&client, &doc, attachments, true, go, cx)
     }
 
     /// What the LLM was given with a question, one chip each.
@@ -832,7 +1058,9 @@ impl ChatPanel {
         let span = (self.neighbors > 0).then(|| ((target.saturating_sub(self.neighbors)).max(1), (target + self.neighbors).min(page_count)));
         let target_title = format!("{}{}", if pinned { m.target_pinned } else { m.target_focused }, span.map(|(a, b)| (m.with_neighbors)(a, b)).unwrap_or_default());
         let empty = self.input.read(cx).value().trim().is_empty();
+        let ready_chips = ready_attachments(&self.chips.items).len();
         let usage = self.usage_bar(cx);
+        let chips = self.chips_row(cx);
         let quick = (!running && empty).then(|| {
             h_flex().gap_1().flex_wrap().children(m.quick_prompts.iter().enumerate().map(|(i, q)| {
                 Button::new(("chat-quick", i)).xsmall().outline().label(*q).on_click(cx.listener(move |this, _, window, cx| this.send(Some(q), window, cx)))
@@ -844,7 +1072,14 @@ impl ChatPanel {
                 this.update_placeholder(window, cx);
             }))
         } else {
-            Button::new("chat-send").small().primary().icon(IconName::Send).label(m.send).tooltip(m.send_title).disabled(empty).on_click(cx.listener(|this, _, window, cx| this.send(None, window, cx)))
+            Button::new("chat-send")
+                .small()
+                .primary()
+                .icon(IconName::Send)
+                .label(m.send)
+                .tooltip(if ready_chips > 0 { SharedString::from((es_i18n::msg().attach.send_with_attachments)(ready_chips)) } else { m.send_title.into() })
+                .disabled(empty && ready_chips == 0)
+                .on_click(cx.listener(|this, _, window, cx| this.send(None, window, cx)))
         };
         v_flex()
             .flex_none()
@@ -854,7 +1089,23 @@ impl ChatPanel {
             .border_t_1()
             .border_color(theme.border)
             .children(quick)
-            .child(div().px_2().py_1p5().rounded_md().border_1().border_color(theme.input).bg(theme.background).child(Textarea::new(&self.input).appearance(false)))
+            .children(chips)
+            .child(
+                div()
+                    .px_2()
+                    .py_1p5()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(theme.input)
+                    .bg(theme.background)
+                    // ⌘V of an image attaches it (before the text box pastes text).
+                    .capture_action(cx.listener(|this, _: &Paste, window, cx| {
+                        if this.paste(window, cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .child(Textarea::new(&self.input).appearance(false)),
+            )
             .child(
                 h_flex()
                     .gap_2()
@@ -869,6 +1120,15 @@ impl ChatPanel {
                             .when(pinned, |d| d.cursor(CursorStyle::PointingHand).on_click(cx.listener(move |_, _, _, cx| cx.emit(ChatPanelEvent::GoTo(target)))))
                             .child(format!("p.{target}"))
                             .tooltip(move |window, cx| Tooltip::new(target_title.clone()).build(window, cx)),
+                    )
+                    .child(
+                        Button::new("chat-attach")
+                            .xsmall()
+                            .ghost()
+                            .icon(IconName::Image)
+                            .tooltip(es_i18n::msg().attach.attach_title)
+                            .disabled(free_slots(&self.chips.items) == 0)
+                            .on_click(cx.listener(|this, _, window, cx| this.pick_images(window, cx))),
                     )
                     .child(div().flex_1())
                     .child(action),
@@ -915,7 +1175,20 @@ impl Render for ChatPanel {
         } else {
             self.empty(cx)
         };
-        v_flex().size_full().child(self.header(cx)).children(notice).child(body).child(self.composer(cx))
+        let composer = self.composer(cx).into_any_element();
+        let header = self.header(cx).into_any_element();
+        v_flex()
+            .id("chat-panel")
+            .size_full()
+            .drag_over::<ExternalPaths>(|style, _, _, cx| style.bg(cx.theme().accent))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                let files = read_files(paths.paths());
+                this.attach_images(files, false, window, cx);
+            }))
+            .child(header)
+            .children(notice)
+            .child(body)
+            .child(composer)
     }
 }
 
@@ -1013,4 +1286,77 @@ fn window_text(name: &WindowName) -> String {
         Some(label) => (m.usage_window_of)(&length, label),
         None => length,
     }
+}
+
+/// Files read for attaching (name, bytes); unreadable ones are left out.
+fn read_files(paths: &[std::path::PathBuf]) -> Vec<(String, Vec<u8>)> {
+    paths
+        .iter()
+        .filter_map(|p| {
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            std::fs::read(p).ok().map(|bytes| (name, bytes))
+        })
+        .collect()
+}
+
+fn what_text(what: RegionWhat) -> String {
+    let a = &es_i18n::msg().attach;
+    match what {
+        RegionWhat::Region => a.region.to_string(),
+        RegionWhat::Annotation(kind) => (a.kind)(kind).unwrap_or(a.region).to_string(),
+    }
+}
+
+/// What an attachment is called on its chip and thumbnail.
+pub fn label_text(label: AttachmentLabel) -> String {
+    let a = &es_i18n::msg().attach;
+    match label {
+        AttachmentLabel::OnRemovedPage { slide, what, removed } => (a.on_removed_page)(slide, &what_text(what), removed),
+        AttachmentLabel::OnPage { slide, what } => (a.on_page)(slide, &what_text(what)),
+        AttachmentLabel::Annotation(kind) => (a.kind)(kind).unwrap_or(a.region).to_string(),
+        AttachmentLabel::SelectedRegion => a.selected_region.to_string(),
+        AttachmentLabel::Name(name) => name.to_string(),
+        AttachmentLabel::PastedImage => a.pasted_image.to_string(),
+        AttachmentLabel::Image => a.image.to_string(),
+    }
+}
+
+/// The longer description of an attachment.
+pub fn title_text(title: AttachmentTitle) -> String {
+    let a = &es_i18n::msg().attach;
+    match title {
+        AttachmentTitle::Region { slide, annotation } => {
+            let place = slide.map_or_else(|| a.some_slide.to_string(), a.on_slide);
+            annotation.and_then(|k| (a.kind_title)(k, &place)).unwrap_or_else(|| (a.region_title)(&place))
+        }
+        AttachmentTitle::ImageNamed(name) => (a.image_title_named)(name),
+        AttachmentTitle::Image => a.image_title.to_string(),
+    }
+}
+
+/// What a click on a region's thumbnail does with its slide.
+pub type GoToSlide = Rc<dyn Fn(u32, &mut App)>;
+
+/// A question's attachments as thumbnails with their labels; a click on a region goes to its slide.
+pub fn attachment_thumbs(client: &Client, doc: &str, attachments: &[Attachment], end: bool, go: GoToSlide, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    h_flex()
+        .flex_wrap()
+        .when(end, |r| r.justify_end())
+        .gap_1p5()
+        .children(attachments.iter().map(|x| {
+            let url = client.url(&Client::attachment_path(doc, &x.id));
+            let title = title_text(es_core::attachments::attachment_title(x));
+            let slide = es_core::attachments::region_on_slide(x).map(|(s, _)| s);
+            let go = go.clone();
+            v_flex()
+                .id(SharedString::from(format!("att-{}", x.id)))
+                .w(px(96.))
+                .gap_0p5()
+                .child(div().w_full().h(px(64.)).rounded_md().overflow_hidden().border_1().border_color(theme.border).bg(theme.muted).child(img(url).size_full().object_fit(ObjectFit::Contain)))
+                .child(div().text_xs().text_color(theme.muted_foreground).truncate().child(label_text(es_core::attachments::attachment_label(x))))
+                .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
+                .when_some(slide, move |c, slide| c.cursor(CursorStyle::PointingHand).on_click(move |_, _, cx| go(slide, cx)))
+        }))
+        .into_any_element()
 }

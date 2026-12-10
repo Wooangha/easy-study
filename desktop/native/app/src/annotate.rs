@@ -22,6 +22,7 @@ use es_core::gesture::{
     toggle_id, union_ids,
 };
 use es_core::ink::{InkPoint, NO_PRESSURE, ink_pieces};
+use es_core::attachments::{MIN_REGION_PX, REGION_MENU_HEIGHT_PX, drag_moved, region_from_points};
 use es_core::menu::{MenuPlaceInput, PxRect, PxSize, menu_max_width, place_item_menu, union_px};
 use es_core::text_select::text_highlight_from_drag;
 use gpui_kit::assets::IconName;
@@ -57,6 +58,8 @@ pub enum Drag {
     Move { slide: u32, from: ImagePoint, to: ImagePoint },
     Resize { slide: u32, id: String, handle: Handle, from: ImagePoint, to: ImagePoint },
     Marquee { slide: u32, from: ImagePoint, to: ImagePoint, keep: Vec<String> },
+    /// 선택·첨부 on an empty part of a slide: a region for a question.
+    Region { slide: u32, from: ImagePoint, to: ImagePoint },
 }
 
 impl Drag {
@@ -67,7 +70,8 @@ impl Drag {
             | Drag::Draw { slide, .. }
             | Drag::Move { slide, .. }
             | Drag::Resize { slide, .. }
-            | Drag::Marquee { slide, .. } => *slide,
+            | Drag::Marquee { slide, .. }
+            | Drag::Region { slide, .. } => *slide,
         }
     }
 }
@@ -218,10 +222,19 @@ impl Viewer {
     /// A press on a slide (text boxes and memos take their own: press_item).
     pub(crate) fn annot_press(&mut self, slide: u32, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
+        self.region = None;
+        let Some(bounds) = self.slide_bounds(slide) else { return };
         if self.pens.hidden {
+            // 필기 hidden: 선택·첨부 still selects regions.
+            if self.tool == Tool::Select {
+                let raw = image_point(to_slide(bounds, event.position));
+                let at = ImagePoint { x: raw.x.clamp(0., 1.), y: raw.y.clamp(0., 1.) };
+                self.drag = Some(Drag::Region { slide, from: at, to: at });
+                cx.stop_propagation();
+                cx.notify();
+            }
             return;
         }
-        let Some(bounds) = self.slide_bounds(slide) else { return };
         self.end_editing(window, cx);
         let raw = image_point(to_slide(bounds, event.position));
         let p = round_point(raw);
@@ -281,8 +294,11 @@ impl Viewer {
             PressPlan::Marquee { add, .. } => {
                 self.drag = Some(Drag::Marquee { slide, from: p, to: p, keep: if add { selected } else { Vec::new() } });
             }
-            // 영역 첨부 comes with the chat (P5): for now an empty press clears the selection.
-            PressPlan::Region => self.selection = None,
+            PressPlan::Region => {
+                self.selection = None;
+                let at = ImagePoint { x: raw.x.clamp(0., 1.), y: raw.y.clamp(0., 1.) };
+                self.drag = Some(Drag::Region { slide, from: at, to: at });
+            }
             PressPlan::Ink => {
                 self.selection = None;
                 self.drag = Some(Drag::Ink { slide, points: vec![InkPoint { x: raw.x.clamp(0., 1.), y: raw.y.clamp(0., 1.), p: NO_PRESSURE }] });
@@ -343,6 +359,7 @@ impl Viewer {
                 *moved |= (from.x - p.x).abs() > min || (from.y - p.y).abs() > min;
             }
             Some(Drag::Move { to, .. }) | Some(Drag::Resize { to, .. }) | Some(Drag::Marquee { to, .. }) => *to = p,
+            Some(Drag::Region { to, .. }) => *to = ImagePoint { x: raw.x.clamp(0., 1.), y: raw.y.clamp(0., 1.) },
             None => {}
         }
         cx.notify();
@@ -401,6 +418,11 @@ impl Viewer {
                 let crossed = marquee_select(&doc.items, &area, MarqueeOptions::default());
                 let ids = union_ids(&keep, &crossed);
                 self.selection = (!ids.is_empty()).then_some(Selection { slide, ids });
+            }
+            Drag::Region { from, to, .. } => {
+                // A click (no drag) leaves nothing selected; a drag too small grows to MIN_REGION_PX.
+                let size = self.slide_bounds(slide).map(|b| PxSize { width: f32::from(b.size.width) as f64, height: f32::from(b.size.height) as f64 });
+                self.region = size.filter(|&size| drag_moved(from, to, size)).map(|size| (slide, region_from_points(from, to, size, MIN_REGION_PX)));
             }
         }
         cx.notify();
@@ -549,7 +571,9 @@ impl Viewer {
 
     /// Esc: typing stops, then the selection goes, then the tool.
     pub fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.editing.is_some() {
+        if self.region.is_some() {
+            self.region = None;
+        } else if self.editing.is_some() {
             self.end_editing(window, cx);
         } else if self.selection.is_some() {
             self.selection = None;
@@ -802,7 +826,9 @@ impl Viewer {
                     shown = Some(es_core::annotations::applied(doc, &[update(id, patch)]));
                 }
             }
-            Some(Drag::Marquee { slide: s, from, to, .. }) if *s == slide => overlay.marquee = Some(rect_from_points(*from, *to, 0.)),
+            Some(Drag::Marquee { slide: s, from, to, .. }) | Some(Drag::Region { slide: s, from, to }) if *s == slide => {
+                overlay.marquee = Some(rect_from_points(*from, *to, 0.))
+            }
             _ => {}
         }
         (overlay, shown)
@@ -814,7 +840,15 @@ impl Viewer {
         let bounds = self.bounds.clone();
         let hidden = self.pens.hidden;
         let held = self.annotations.read(cx).slide(slide);
-        let (overlay, shown) = if hidden { (Overlay::default(), None) } else { self.overlay(slide, held, cx) };
+        let (overlay, shown) = if hidden {
+            let marquee = match &self.drag {
+                Some(Drag::Region { slide: s, from, to }) if *s == slide => Some(rect_from_points(*from, *to, 0.)),
+                _ => None,
+            };
+            (Overlay { marquee, ..Default::default() }, None)
+        } else {
+            self.overlay(slide, held, cx)
+        };
         let doc = if hidden { None } else { shown.or_else(|| held.cloned()) };
         let accent = cx.theme().ring;
         let aspect = self.aspect();
@@ -848,6 +882,12 @@ impl Viewer {
             .size_full()
             .into_any_element(),
         ];
+        if let Some((s, rect)) = self.region
+            && s == slide
+            && self.drag.is_none()
+        {
+            out.push(self.region_menu(slide, rect, width, height, cx));
+        }
         let Some(doc) = doc else { return out };
         let selected = self.selected_on(slide);
         if !selected.is_empty() && self.drag.is_none() {
@@ -1229,6 +1269,80 @@ impl Viewer {
     /// below them when the visible viewer has room, else above, inside the slide sideways. The colors (the inks and
     /// widths for 펜 strokes; none for strokes mixed with other items), a text box's size, font and bold, a memo's
     /// size, 튜터에게 보이기 and 접기, 삭제, ×.
+    /// The selected region (dashed) and its menu: 첨부, 이 부분 설명해줘, 취소.
+    fn region_menu(&self, slide: u32, rect: RegionRect, width: Pixels, height: Pixels, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let a = &es_i18n::msg().attach;
+        let (w, h) = (f32::from(width) as f64, f32::from(height) as f64);
+        let (top, bottom) = (rect.y * h, (rect.y + rect.h) * h);
+        // Under it when the slide has room there, else over it, else inside its bottom edge.
+        let need = REGION_MENU_HEIGHT_PX + 8.;
+        let menu_top = if h - bottom >= need {
+            bottom + 6.
+        } else if top >= need {
+            top - REGION_MENU_HEIGHT_PX - 2.
+        } else {
+            bottom - REGION_MENU_HEIGHT_PX - 4.
+        };
+        let ask = a.explain_region;
+        div()
+            .absolute()
+            .left(px((rect.x * w) as f32))
+            .top(px(top as f32))
+            .w(px((rect.w * w) as f32))
+            .h(px((rect.h * h) as f32))
+            .border_2()
+            .border_dashed()
+            .border_color(theme.ring)
+            .bg(theme.ring.opacity(0.08))
+            .child(
+                h_flex()
+                    .id("region-menu")
+                    .absolute()
+                    .left_0()
+                    .top(px((menu_top - top) as f32))
+                    .gap_1()
+                    .p_1()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.popover)
+                    .shadow_md()
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        Button::new("region-attach")
+                            .xsmall()
+                            .ghost()
+                            .icon(IconName::Paperclip)
+                            .label(a.menu_attach)
+                            .tooltip(a.menu_attach_title)
+                            .on_click(cx.listener(move |this, _, _, cx| this.use_region(slide, rect, false, cx))),
+                    )
+                    .child(
+                        Button::new("region-ask")
+                            .xsmall()
+                            .primary()
+                            .icon(IconName::Send)
+                            .label(ask)
+                            .tooltip((a.menu_ask_title)(ask))
+                            .on_click(cx.listener(move |this, _, _, cx| this.use_region(slide, rect, true, cx))),
+                    )
+                    .child(Button::new("region-cancel").xsmall().ghost().icon(IconName::Close).tooltip(a.menu_cancel).on_click(cx.listener(|this, _, _, cx| {
+                        this.region = None;
+                        cx.notify();
+                    }))),
+            )
+            .into_any_element()
+    }
+
+    /// The region goes to the chat: attached, or asked about at once.
+    pub fn use_region(&mut self, slide: u32, rect: RegionRect, ask: bool, cx: &mut Context<Self>) {
+        self.region = None;
+        cx.emit(ViewerEvent::Region { slide, rect, ask });
+        cx.notify();
+    }
+
     fn render_item_menu(&self, slide: u32, doc: &SlideAnnotations, ids: &[String], width: Pixels, height: Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
         let items: Vec<&AnnotationItem> = doc.items.iter().filter(|it| ids.contains(&it.id)).collect();
         if items.is_empty() {

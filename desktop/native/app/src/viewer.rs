@@ -87,6 +87,8 @@ pub enum ViewerEvent {
     PensChanged(Pens),
     /// A memo's link to another lecture was followed.
     OpenLecture { doc_id: String, slide: Option<u32> },
+    /// A region selected on a slide goes to the chat (`ask`: asked about at once).
+    Region { slide: u32, rect: es_api::RegionRect, ask: bool },
 }
 
 pub struct Viewer {
@@ -123,6 +125,8 @@ pub struct Viewer {
     pub pens: Pens,
     pub selection: Option<Selection>,
     pub drag: Option<Drag>,
+    /// A region selected with 선택·첨부, its menu shown.
+    pub region: Option<(u32, es_api::RegionRect)>,
     pub editing: Option<Editing>,
     /// Where each text box and memo was drawn in the last frame, and the item menu's own size (to place it).
     pub item_boxes: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
@@ -174,6 +178,7 @@ impl Viewer {
             pens,
             selection: None,
             drag: None,
+            region: None,
             editing: None,
             item_boxes: Rc::default(),
             menu_size: Rc::new(std::cell::Cell::new(size(px(360.), px(36.)))),

@@ -335,6 +335,10 @@ impl Chat {
         self.live().and_then(|t| t.limits.clone()).or_else(|| self.limits.get(provider).cloned())
     }
 
+    pub fn client(&self) -> &Arc<Client> {
+        &self.client
+    }
+
     // --- Actions --------------------------------------------------------------------------------------------------
 
     /// ＋ 새 대화: made with `choice` and primed at once.

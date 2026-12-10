@@ -315,6 +315,32 @@ impl Workspace {
     }
 
     /// 설정 › 공부 (and the chat's 새 대화): kept for this server; the open 정리본 uses it from now on.
+    /// The slides sent with a question (±n), as the chat's 앞뒤 ±N.
+    pub fn set_neighbors(&mut self, n: u32, cx: &mut Context<Self>) {
+        self.ui.layout_mut().neighbors = Some(n);
+        self.ui.save();
+        if let Some(chat) = &self.chat {
+            chat.update(cx, |c, cx| {
+                c.neighbors = n;
+                cx.notify();
+            });
+        }
+        cx.notify();
+    }
+
+    /// 학생의 메모를 튜터에게 보이기.
+    pub fn set_memos_to_tutor(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.ui.layout_mut().memos_to_tutor = Some(on);
+        self.ui.save();
+        if let Some(chat) = &self.chat {
+            chat.update(cx, |c, cx| {
+                c.memos_to_tutor = on;
+                cx.notify();
+            });
+        }
+        cx.notify();
+    }
+
     pub fn set_choice(&mut self, choice: es_core::providers::ProviderChoice, cx: &mut Context<Self>) {
         self.ui.server().choice = Some(choice.clone());
         self.ui.save();
@@ -521,6 +547,13 @@ impl Workspace {
             crate::viewer::ViewerEvent::PensChanged(pens) => {
                 this.ui.layout_mut().pens = *pens;
                 this.ui.save();
+            }
+            crate::viewer::ViewerEvent::Region { slide, rect, ask } => {
+                let Some(chat) = this.chat.clone() else { return };
+                this.ui.layout_mut().side_tab = SideTab::Chat;
+                this.ui.save();
+                chat.update(cx, |c, cx| c.attach_region(*slide, *rect, *ask, window, cx));
+                cx.notify();
             }
         })
         .detach();

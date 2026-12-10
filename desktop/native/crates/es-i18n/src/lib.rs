@@ -224,6 +224,7 @@ pub struct Texts {
     /// The settings dialog (⌘,).
     /// The chat (채팅 tab, DESIGN §5).
     pub chat: Chat,
+    pub attach: Attach,
     pub settings: Settings,
     /// 필기 on the slides (DESIGN §25, §29): the tools, the selection, the store's notices.
     pub annot: Annot,
@@ -667,6 +668,61 @@ pub struct Llm {
     pub unavailable_list: fn(&str) -> String,
 }
 
+/// Attachments of a question (web chat.attachments and the composer's).
+pub struct Attach {
+    /// What a region made from a 필기 is called on its chip (by the item's type): "메모".
+    pub kind: fn(&str) -> Option<&'static str>,
+    /// …and in the longer description (type, where).
+    pub kind_title: fn(&str, &str) -> Option<String>,
+    pub on_slide: fn(u32) -> String,
+    pub some_slide: &'static str,
+    pub region_title: fn(&str) -> String,
+    /// "p.12 영역" (slide, what).
+    pub on_page: fn(u32, &str) -> String,
+    pub on_removed_page: fn(u32, &str, u32) -> String,
+    pub region: &'static str,
+    pub selected_region: &'static str,
+    pub image: &'static str,
+    pub pasted_image: &'static str,
+    pub image_title: &'static str,
+    pub image_title_named: fn(&str) -> String,
+    pub explain_region: &'static str,
+    pub explain_image: &'static str,
+    /// Max, refused.
+    pub limit: fn(usize, usize) -> String,
+    pub too_large: fn(usize) -> String,
+    /// Max MB, name, size.
+    pub too_large_file: fn(usize, &str, &str) -> String,
+    pub unsupported: fn(&str) -> String,
+    /// Formats, names.
+    pub only_images: fn(&str, &str) -> String,
+    pub doc_not_ready: &'static str,
+    pub doc_not_found: &'static str,
+    pub missing: fn(&str) -> String,
+    pub missing_count: fn(usize) -> String,
+    pub attach_failed: fn(&str, &str) -> String,
+    pub region_failed: fn(&str) -> String,
+    pub annotation_failed: fn(&str) -> String,
+    pub already_attached: &'static str,
+    pub open_region_title: fn(&str) -> String,
+    pub open_image_title: fn(&str) -> String,
+    pub cropping: &'static str,
+    pub uploading: fn(i64) -> String,
+    pub remove_title: &'static str,
+    pub show_on_slide: fn(u32) -> String,
+    // The composer.
+    pub still_uploading: &'static str,
+    pub send_with_attachments: fn(usize) -> String,
+    pub attach_title: &'static str,
+    pub drop_image: &'static str,
+    // The menu of a region selected on a slide (its ask button says explain_region).
+    pub menu_label: fn(u32) -> String,
+    pub menu_attach: &'static str,
+    pub menu_attach_title: &'static str,
+    pub menu_ask_title: fn(&str) -> String,
+    pub menu_cancel: &'static str,
+}
+
 pub struct Chat {
     // The side panel's tabs.
     pub tab: &'static str,
@@ -859,6 +915,14 @@ pub struct Settings {
     pub llm: &'static str,
     pub llm_hint: &'static str,
     pub llm_offline: &'static str,
+    pub neighbors: &'static str,
+    pub neighbors_none: &'static str,
+    /// An option of the picker: "앞뒤 2장".
+    pub neighbors_count: fn(u32) -> String,
+    pub neighbors_hint: &'static str,
+    pub annotations: &'static str,
+    pub memos_to_tutor: &'static str,
+    pub memos_to_tutor_hint: &'static str,
     pub connection: &'static str,
     pub connected_local: &'static str,
     pub connected_remote: fn(&str) -> String,
