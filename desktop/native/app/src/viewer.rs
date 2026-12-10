@@ -122,6 +122,9 @@ pub struct Viewer {
     pub selection: Option<Selection>,
     pub drag: Option<Drag>,
     pub editing: Option<Editing>,
+    /// Where each text box and memo was drawn in the last frame, and the item menu's own size (to place it).
+    pub item_boxes: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
+    pub(crate) menu_size: Rc<std::cell::Cell<Size<Pixels>>>,
 }
 
 impl EventEmitter<ViewerEvent> for Viewer {}
@@ -162,6 +165,8 @@ impl Viewer {
             selection: None,
             drag: None,
             editing: None,
+            item_boxes: Rc::default(),
+            menu_size: Rc::new(std::cell::Cell::new(size(px(360.), px(36.)))),
         }
     }
 
@@ -181,6 +186,11 @@ impl Viewer {
         let (model_x, model_y) = column.max_scroll();
         let anchor = column.anchor(self.scrolled, (f32::from(at.x - laid.origin.x), f32::from(at.y - laid.origin.y)));
         Some((anchor, (pitch, column.slide_h + column.gap), [(f32::from(max.x.abs()), model_x), (f32::from(max.y.abs()), model_y)]))
+    }
+
+    /// The slides' scroller as the last frame laid it out (window coordinates).
+    pub(crate) fn scroller_bounds(&self) -> Bounds<Pixels> {
+        self.scroll.0.borrow().base_handle.bounds()
     }
 
     pub fn go_to(&mut self, slide: u32, cx: &mut Context<Self>) {

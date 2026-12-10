@@ -9,7 +9,10 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use es_api::{AnnotationColor, AnnotationItem, AnnotationOp, ImagePoint, ItemKind, RegionRect, SlideAnnotations};
-use es_core::annotation_text::{FontFamily, MEMO_LINE_HEIGHT, MEMO_UI_FONT_PX, MemoShown, TEXT_LINE_HEIGHT, font_family_of, memo_font_px, text_font_px};
+use es_core::annotation_text::{
+    FontFamily, MEMO_LINE_HEIGHT, MEMO_UI_FONT_PX, MemoShown, TEXT_FONTS, TEXT_LINE_HEIGHT, clamp_pt, font_family_of, memo_font_px, memo_size_pt, pt_to_size, size_to_pt,
+    text_font_px, text_size_of,
+};
 use es_core::annotations::{
     Handle, ItemMove, ItemSeed, Tool, band_handles, cap_text, memo_at, memo_preview, move_items, new_annotation_id, new_item, new_memo, new_text_box,
     rect_from_points, resize_rect, round_point, snap_band, text_box_from_drag, text_box_is_click,
@@ -19,6 +22,7 @@ use es_core::gesture::{
     toggle_id, union_ids,
 };
 use es_core::ink::{InkPoint, NO_PRESSURE, ink_pieces};
+use es_core::menu::{MenuPlaceInput, PxRect, PxSize, menu_max_width, place_item_menu, union_px};
 use es_core::text_select::text_highlight_from_drag;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants};
@@ -136,6 +140,18 @@ fn resize_patch(item: &AnnotationItem, handle: Handle, dx: f64, dy: f64) -> Opti
         ItemKind::Text { auto_width: Some(true), .. } if to.w != rect.w => json!({ "rect": to, "autoWidth": null }),
         _ => json!({ "rect": to }),
     })
+}
+
+/// A color's name (Texts.annot.colors).
+fn color_name(c: AnnotationColor) -> &'static str {
+    es_i18n::msg().annot.colors[match c {
+        AnnotationColor::Yellow => 0,
+        AnnotationColor::Green => 1,
+        AnnotationColor::Pink => 2,
+        AnnotationColor::Blue => 3,
+        AnnotationColor::Black => 4,
+        AnnotationColor::Red => 5,
+    }]
 }
 
 /// The serif family a 명조 text box is set in: the first of the stack that is installed.
@@ -675,6 +691,9 @@ impl Viewer {
         ];
         let Some(doc) = doc else { return out };
         let selected = self.selected_on(slide);
+        if !selected.is_empty() && self.drag.is_none() {
+            out.extend(self.render_item_menu(slide, &doc, &selected, width, height, cx));
+        }
         for item in &doc.items {
             let is_selected = selected.contains(&item.id);
             let editing = self.editing.as_ref().filter(|e| e.slide == slide && e.id == item.id).map(|e| e.state.clone());
@@ -709,8 +728,10 @@ impl Viewer {
         };
         let auto = auto_width.unwrap_or(false);
         let id = item.id.clone();
+        let measured = self.measure_box(&item.id);
         div()
             .id(SharedString::from(format!("text-{}", item.id)))
+            .child(measured)
             .absolute()
             .left(width * rect.x as f32)
             .top(height * rect.y as f32)
@@ -765,6 +786,7 @@ impl Viewer {
             let preview = memo_preview(text, 24);
             return div()
                 .id(SharedString::from(format!("memo-{}", item.id)))
+                .child(self.measure_box(&item.id))
                 .absolute()
                 .left((width * at.x as f32).min(width - px(PILL_MAX_W)).max(px(0.)))
                 .top(top)
@@ -792,6 +814,7 @@ impl Viewer {
         });
         div()
             .id(SharedString::from(format!("memo-{}", item.id)))
+            .child(self.measure_box(&item.id))
             .absolute()
             .left((width * at.x as f32).min(width - card_w).max(px(0.)))
             .top(top)
@@ -837,6 +860,245 @@ impl Viewer {
             .into_any_element()
     }
 
+    /// An element over a text box or a memo that records where it was drawn (the item menu is placed by it).
+    fn measure_box(&self, id: &str) -> impl IntoElement {
+        let (boxes, id) = (self.item_boxes.clone(), id.to_string());
+        canvas(
+            move |b, window, _| {
+                if boxes.borrow_mut().insert(id.clone(), b) != Some(b) {
+                    window.refresh();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    }
+
+    /// The menu of the selected items (the web's ItemMenu), placed by es_core::menu from the items' boxes as drawn:
+    /// below them when the visible viewer has room, else above, inside the slide sideways. The colors (the inks and
+    /// widths for 펜 strokes; none for strokes mixed with other items), a text box's size, font and bold, a memo's
+    /// size, 튜터에게 보이기 and 접기, 삭제, ×.
+    fn render_item_menu(&self, slide: u32, doc: &SlideAnnotations, ids: &[String], width: Pixels, height: Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let items: Vec<&AnnotationItem> = doc.items.iter().filter(|it| ids.contains(&it.id)).collect();
+        if items.is_empty() {
+            return None;
+        }
+        let slide_bounds = self.slide_bounds(slide)?;
+        let (w, h) = (f32::from(width) as f64, f32::from(height) as f64);
+        let origin = slide_bounds.origin;
+        let rel = |b: Bounds<Pixels>| PxRect {
+            left: f32::from(b.origin.x - origin.x) as f64,
+            top: f32::from(b.origin.y - origin.y) as f64,
+            right: f32::from(b.origin.x + b.size.width - origin.x) as f64,
+            bottom: f32::from(b.origin.y + b.size.height - origin.y) as f64,
+        };
+        let boxes: Vec<PxRect> = items
+            .iter()
+            .map(|it| match (&it.kind, self.item_boxes.borrow().get(&it.id)) {
+                (ItemKind::Text { .. } | ItemKind::Memo { .. }, Some(b)) => rel(*b),
+                _ => {
+                    let r = es_core::annotations::item_bounds(it);
+                    PxRect { left: r.x * w, top: r.y * h, right: (r.x + r.w) * w, bottom: (r.y + r.h) * h }
+                }
+            })
+            .collect();
+        let item_box = union_px(&boxes)?;
+        let slide_box = PxRect { left: 0., top: 0., right: w, bottom: h };
+        let view = rel(self.scroller_bounds());
+        let max_w = menu_max_width(&slide_box, &view);
+        let measured = self.menu_size.get();
+        let place = place_item_menu(&MenuPlaceInput {
+            item: item_box,
+            slide: slide_box,
+            view,
+            menu: PxSize { width: (f32::from(measured.width) as f64).min(max_w), height: f32::from(measured.height) as f64 },
+            outside: items.iter().any(|it| matches!(it.kind, ItemKind::Memo { .. })),
+        });
+
+        let theme = cx.theme().clone();
+        let m = &es_i18n::msg().annot;
+        let single = (items.len() == 1).then(|| items[0]);
+        let many = items.len() > 1;
+        let strokes = items.iter().filter(|it| matches!(it.kind, ItemKind::Ink { .. })).count();
+        let all_ink = strokes == items.len();
+        let palette: &[AnnotationColor] = if all_ink { &es_api::INK_COLORS } else if strokes == 0 { &es_api::ANNOTATION_COLORS } else { &[] };
+        let common = items.iter().all(|it| it.color == items[0].color).then_some(items[0].color);
+        let mut row = h_flex().flex_nowrap().gap_1().items_center();
+        if many {
+            row = row.child(div().px_1().text_xs().text_color(theme.muted_foreground).child((m.count)(items.len())));
+        }
+        for &c in palette {
+            let fill = if all_ink { ink_color(c) } else { annot_color(c) };
+            let title = if many { (m.color_all_title)(color_name(c)) } else { color_name(c).to_string() };
+            row = row.child(
+                div()
+                    .id(SharedString::from(format!("menu-color-{c:?}")))
+                    .flex_none()
+                    .size_5()
+                    .rounded_full()
+                    .bg(fill)
+                    .border_2()
+                    .border_color(if common == Some(c) { theme.foreground } else { theme.border })
+                    .cursor(CursorStyle::PointingHand)
+                    .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(window, cx))
+                    .on_click(cx.listener(move |this, _, _, cx| this.recolor_selection(c, cx))),
+            );
+        }
+        if all_ink {
+            let widths: Vec<f64> = items.iter().filter_map(|it| if let ItemKind::Ink { width, .. } = it.kind { Some(width) } else { None }).collect();
+            let common_w = widths.iter().all(|x| *x == widths[0]).then_some(widths[0]);
+            for (i, &wd) in es_api::INK_WIDTHS.iter().enumerate() {
+                row = row.child(
+                    Button::new(SharedString::from(format!("menu-width-{i}")))
+                        .xsmall()
+                        .ghost()
+                        .label(m.ink_widths[i])
+                        .selected(common_w == Some(wd))
+                        .on_click(cx.listener(move |this, _, _, cx| this.patch_selection(json!({ "width": wd }), cx))),
+                );
+            }
+        }
+        if let Some(item) = single {
+            let id = item.id.clone();
+            match &item.kind {
+                ItemKind::Text { size, font, bold, .. } => {
+                    let pt = size_to_pt(text_size_of(*size));
+                    row = row.child(self.size_steps(slide, &id, pt, m.size_down, m.size_up, (m.size_title)(pt as u32), cx));
+                    for (i, f) in TEXT_FONTS.into_iter().enumerate() {
+                        let id = id.clone();
+                        let on = font.unwrap_or(es_api::TextFont::Sans) == f;
+                        row = row.child(
+                            Button::new(SharedString::from(format!("menu-font-{i}")))
+                                .xsmall()
+                                .ghost()
+                                .label(m.fonts[i])
+                                .selected(on)
+                                .tooltip((m.font_title)(m.fonts[i]))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let font = if f == es_api::TextFont::Sans { serde_json::Value::Null } else { json!(f) };
+                                    this.write(slide, vec![update(&id, json!({ "font": font }))], cx);
+                                })),
+                        );
+                    }
+                    let bold = bold.unwrap_or(false);
+                    row = row.child(
+                        Button::new("menu-bold")
+                            .xsmall()
+                            .ghost()
+                            .label("B")
+                            .selected(bold)
+                            .tooltip(m.bold)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let next = if bold { serde_json::Value::Null } else { json!(true) };
+                                this.write(slide, vec![update(&id, json!({ "bold": next }))], cx);
+                            })),
+                    );
+                }
+                ItemKind::Memo { size, tutor, collapsed, .. } => {
+                    let pt = memo_size_pt(*size, Some(MemoShown::Inline { slide_h: h }));
+                    row = row.child(self.size_steps(slide, &id, pt, m.memo_size_down, m.memo_size_up, (m.memo_size_title)(pt as u32), cx));
+                    let (tutor, collapsed) = (*tutor, *collapsed);
+                    let tid = id.clone();
+                    row = row
+                        .child(
+                            Button::new("menu-tutor")
+                                .xsmall()
+                                .ghost()
+                                .icon(if tutor { IconName::Eye } else { IconName::EyeOff })
+                                .tooltip(if tutor { m.tutor_shown_title } else { m.tutor_hidden_title })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.write(slide, vec![update(&tid, json!({ "tutor": !tutor }))], cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("menu-fold")
+                                .xsmall()
+                                .ghost()
+                                .label(if collapsed { m.expand } else { m.collapse })
+                                .tooltip(if collapsed { m.expand_title } else { m.collapse_title })
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.end_editing(window, cx);
+                                    this.write(slide, vec![update(&id, json!({ "collapsed": !collapsed }))], cx);
+                                })),
+                        );
+                }
+                _ => {}
+            }
+        }
+        row = row
+            .child(
+                Button::new("menu-delete")
+                    .xsmall()
+                    .ghost()
+                    .icon(IconName::Delete)
+                    .label(m.delete)
+                    .tooltip(if many { (m.delete_many_title)(items.len()) } else { m.delete_title.to_string() })
+                    .on_click(cx.listener(|this, _, window, cx| this.delete_selection(window, cx))),
+            )
+            .child(Button::new("menu-close").xsmall().ghost().icon(IconName::Close).tooltip(m.deselect_title).on_click(cx.listener(|this, _, window, cx| this.deselect(window, cx))));
+        let size_cell = self.menu_size.clone();
+        let menu = div()
+            .id("item-menu")
+            .absolute()
+            .left(px(place.left as f32))
+            .top(px(place.top as f32))
+            .max_w(px(max_w as f32))
+            .p_1()
+            .rounded_md()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.popover)
+            .text_color(theme.popover_foreground)
+            .shadow_md()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                canvas(
+                    move |b, window, _| {
+                        if size_cell.get() != b.size {
+                            size_cell.set(b.size);
+                            window.refresh();
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
+            .child(row);
+        Some(deferred(menu).with_priority(1).into_any_element())
+    }
+
+    /// − pt + of a text box's or a memo's size.
+    #[allow(clippy::too_many_arguments)]
+    fn size_steps(&self, slide: u32, id: &str, pt: f64, down: &'static str, up: &'static str, title: String, cx: &mut Context<Self>) -> impl IntoElement {
+        let step = |by: f64, id: String| {
+            cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
+                let next = clamp_pt(pt + by);
+                if next != pt {
+                    this.write(slide, vec![update(&id, json!({ "size": pt_to_size(next) }))], cx);
+                }
+            })
+        };
+        h_flex()
+            .id(SharedString::from(format!("menu-size-{id}")))
+            .flex_none()
+            .child(Button::new("menu-size-down").xsmall().ghost().label("−").disabled(pt <= es_api::MIN_TEXT_SIZE_PT).tooltip(down).on_click(step(-1., id.to_string())))
+            .child(div().min_w(px(22.)).text_xs().text_center().child(format!("{pt}")).id("menu-size-pt").tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(window, cx)))
+            .child(Button::new("menu-size-up").xsmall().ghost().label("+").disabled(pt >= es_api::MAX_TEXT_SIZE_PT).tooltip(up).on_click(step(1., id.to_string())))
+    }
+
+    /// One patch for every selected item (a stroke's width).
+    fn patch_selection(&mut self, patch: serde_json::Value, cx: &mut Context<Self>) {
+        let Some(sel) = self.selection.clone() else { return };
+        let ops = sel.ids.iter().map(|id| update(id, patch.clone())).collect();
+        self.write(sel.slide, ops, cx);
+    }
+
     // ---- the toolbar ----------------------------------------------------------------------------------------------
 
     /// The 필기 tools: the tools, the color of new items (the inks and widths under 펜), undo / redo, 필기 보기/숨기기;
@@ -857,16 +1119,6 @@ impl Viewer {
             IconName::StickyNote,
         ];
         let hidden = self.pens.hidden;
-        let color_name = |c: AnnotationColor| {
-            m.colors[match c {
-                AnnotationColor::Yellow => 0,
-                AnnotationColor::Green => 1,
-                AnnotationColor::Pink => 2,
-                AnnotationColor::Blue => 3,
-                AnnotationColor::Black => 4,
-                AnnotationColor::Red => 5,
-            }]
-        };
         let swatch = |id: String, fill: Hsla, on: bool, title: String| {
             div()
                 .id(SharedString::from(id))
@@ -895,28 +1147,6 @@ impl Viewer {
         row = row.child(div().flex_none().w_px().h_5().mx_1().bg(theme.border));
         if hidden {
             // Nothing to color while 필기 is hidden.
-        } else if let Some(sel) = &self.selection {
-            let n = sel.ids.len();
-            let inks = self.annotations.read(cx).slide(sel.slide).is_some_and(|d| d.items.iter().any(|it| sel.ids.contains(&it.id) && matches!(it.kind, ItemKind::Ink { .. })));
-            let palette: &[AnnotationColor] = if inks { &es_api::INK_COLORS } else { &es_api::ANNOTATION_COLORS };
-            for &c in palette {
-                let fill = if inks { ink_color(c) } else { annot_color(c) };
-                row = row.child(
-                    swatch(format!("sel-color-{c:?}"), fill, false, (m.color_all_title)(color_name(c))).on_click(cx.listener(move |this, _, _, cx| this.recolor_selection(c, cx))),
-                );
-            }
-            row = row
-                .child(
-                    Button::new("sel-delete")
-                        .small()
-                        .ghost()
-                        .icon(IconName::Delete)
-                        .tooltip(if n == 1 { m.delete_title.to_string() } else { (m.delete_many_title)(n) })
-                        .on_click(cx.listener(|this, _, window, cx| this.delete_selection(window, cx))),
-                )
-                .child(
-                    Button::new("sel-clear").small().ghost().icon(IconName::Close).tooltip(m.deselect_title).on_click(cx.listener(|this, _, window, cx| this.deselect(window, cx))),
-                );
         } else if self.tool == Tool::Pen {
             for &c in &es_api::INK_COLORS {
                 row = row.child(

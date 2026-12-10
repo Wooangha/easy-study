@@ -562,6 +562,23 @@ pub struct Annot {
     pub confirm_delete_message: fn(usize) -> String,
     pub confirm_delete_memo: &'static str,
     pub delete: &'static str,
+    // The menu of the selected items.
+    pub count: fn(usize) -> String,
+    pub collapse: &'static str,
+    pub expand: &'static str,
+    pub size_down: &'static str,
+    pub size_up: &'static str,
+    pub memo_size_down: &'static str,
+    pub memo_size_up: &'static str,
+    /// The size shown between − and +: its label and the points (4–72, at slide scale).
+    pub size_title: fn(u32) -> String,
+    pub memo_size_title: fn(u32) -> String,
+    /// es_core::annotation_text::TEXT_FONTS: sans, serif, mono.
+    pub fonts: [&'static str; 3],
+    pub font_title: fn(&str) -> String,
+    pub bold: &'static str,
+    pub tutor_shown_title: &'static str,
+    pub tutor_hidden_title: &'static str,
 }
 
 pub struct Format {

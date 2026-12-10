@@ -764,6 +764,14 @@ fn annotations(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity
     settle(cx, window, |cx| viewer.read(cx).annotations.read(cx).slide(1).is_some_and(|d| d.items.iter().any(|it| it.id == memo_id)));
     wait_for_images(cx, window);
     snapshot(cx, window, out, "annotations-remote");
+    // A press on the memo selects it: its menu has the size, 튜터에게 보이기 and 접기.
+    let card = cx.update(|cx| viewer.read(cx).item_boxes.borrow().get(&memo_id).copied()).expect("the memo card was drawn");
+    pointer(cx, window, PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: card.center(), modifiers: none, click_count: 1, first_mouse: false }));
+    pointer(cx, window, PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: card.center(), modifiers: none, click_count: 1 }));
+    settle(cx, window, |cx| viewer.read(cx).selection.as_ref().is_some_and(|s| s.ids == [memo_id.clone()]));
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "memo-menu");
+    cx.update_window(window, |_, window, cx| viewer.update(cx, |v, cx| v.deselect(window, cx))).unwrap();
 
     // The pen's ink is kept per device.
     cx.update(|cx| viewer.update(cx, |v: &mut Viewer, cx| v.set_pens(easy_study::state::Pens { ink_color: AnnotationColor::Red, ..v.pens }, cx)));
