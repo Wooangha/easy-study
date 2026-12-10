@@ -641,6 +641,9 @@ pub struct Format {
     pub day_time: fn(i8, i8, i8, i8) -> String,
     /// A compact token count: "820", "9,876", "4.7만" ("47.2K").
     pub tokens: fn(u64) -> String,
+    /// "3.0초" (toFixed(1)).
+    pub seconds: fn(&str) -> String,
+    pub minutes_seconds: fn(u64, u64) -> String,
 }
 
 pub struct Llm {
@@ -724,6 +727,62 @@ pub struct Chat {
     pub prime_sent: fn(u32) -> String,
     pub prime_failed_card: fn(u32) -> String,
     pub prime_aborted: fn(u32) -> String,
+    pub prime_unknown: fn(u32) -> String,
+    pub show_older: fn(usize) -> String,
+    pub show_all: fn(usize) -> String,
+    pub context_title: &'static str,
+    pub overview: &'static str,
+    pub retry_with_attachments: fn(usize) -> String,
+    pub go_to_slide: &'static str,
+    /// When, from, to.
+    pub switch_marker_title: fn(&str, &str, &str) -> String,
+    // The context line of a question (what the LLM was given with it).
+    pub ctx_resume_invalid: &'static str,
+    pub ctx_resume_invalid_title: &'static str,
+    pub ctx_context_overflow: &'static str,
+    pub ctx_context_overflow_title: &'static str,
+    pub ctx_switched: &'static str,
+    pub ctx_switched_title: &'static str,
+    pub ctx_rollover: &'static str,
+    pub ctx_deck_updated: &'static str,
+    pub ctx_deck_updated_title: &'static str,
+    pub ctx_primed: &'static str,
+    pub ctx_overview: fn(u32) -> String,
+    /// "p.12·13 첨부".
+    pub ctx_attached: fn(&str) -> String,
+    pub ctx_reused: fn(&str) -> String,
+    pub ctx_attachments: fn(u32) -> String,
+    pub ctx_attachments_title: &'static str,
+    pub ctx_memos: fn(u32) -> String,
+    pub ctx_memos_title: &'static str,
+    // Token usage (input, cached or None, output: es_i18n tokens).
+    pub usage_line: fn(&str, Option<&str>, &str) -> String,
+    pub usage_answer_heading: &'static str,
+    pub usage_input: fn(&str) -> String,
+    pub usage_cache_read: fn(&str) -> String,
+    pub usage_cache_write: fn(&str) -> String,
+    pub usage_output: fn(&str) -> String,
+    pub usage_reasoning: fn(&str) -> String,
+    pub usage_total: fn(&str) -> String,
+    pub usage_session_heading: &'static str,
+    pub usage_session_priming: fn(&str) -> String,
+    pub usage_unrecorded: fn(usize) -> String,
+    pub usage_session: fn(&str) -> String,
+    // The limit windows: "5시간", "주간", "주간(Opus)".
+    pub usage_weekly: &'static str,
+    pub usage_days: fn(u32) -> String,
+    pub usage_hours: fn(u32) -> String,
+    pub usage_minutes: fn(u32) -> String,
+    pub usage_window_of: fn(&str, &str) -> String,
+    pub usage_reached: &'static str,
+    pub usage_near: &'static str,
+    /// Name, the first item, percent, resets at.
+    pub usage_limit: fn(&str, bool, i64, Option<&str>) -> String,
+    pub usage_as_of: fn(&str) -> String,
+    pub usage_limits_heading: fn(&str, &str) -> String,
+    pub usage_window_line: fn(&str, i64, Option<&str>) -> String,
+    pub usage_reached_note: &'static str,
+    pub usage_near_note: &'static str,
     // Composer.
     pub quick_prompts: [&'static str; 4],
     pub placeholder: fn(u32) -> String,
@@ -922,6 +981,22 @@ pub fn group_digits(n: u64) -> String {
         out.push(c);
     }
     out
+}
+
+/// How long an answer took (web format.ts formatDuration): "3.0초", "2분 5초".
+pub fn format_duration(ms: f64) -> String {
+    if !ms.is_finite() {
+        return String::new();
+    }
+    let f = &msg().format;
+    let s = ms / 1000.;
+    if s < 60. {
+        let fixed = one_decimal(s);
+        return (f.seconds)(&if fixed.contains('.') { fixed } else { format!("{fixed}.0") });
+    }
+    let m = (s / 60.).floor();
+    // Math.round: halves up.
+    (f.minutes_seconds)(m as u64, (s - m * 60. + 0.5).floor() as u64)
 }
 
 /// One decimal without a trailing ".0", as JavaScript's `toFixed(1)` writes it: the double's exact value rounded, an

@@ -8,6 +8,15 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use es_api::{ChatMessage, MessageKind, MessageRole, MessageStatus, ProviderInfo};
+use es_core::chat::{
+    AnswerBody, AnswerNote, CHAT_WINDOW, ChatRow, ChatWindow, ContextChip, LiveLine, PrimeIcon, PrimeTitle, PrimeTone, Waiting, answer_view, chat_rows,
+    describe_context, offers_prime_retry, prime_card, prime_card_details,
+};
+use es_core::types::{LlmSwitch, Recovery};
+use es_core::usage::{
+    LimitItemKind, LimitLevel, LimitsNote, UsageHeading, UsageTitleLine, WindowLength, WindowName, limits_title, session_usage_summary, unrecorded_answers,
+    usage_bar, usage_bar_redraw_at, usage_line, usage_title,
+};
 use es_core::providers::ProviderChoice;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants};
@@ -20,7 +29,7 @@ use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, W
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::chat::{Ask, Chat, ChatEvent, NEIGHBOR_OPTIONS, PENDING_ASSISTANT_ID};
+use crate::chat::{Ask, Chat, ChatEvent, NEIGHBOR_OPTIONS, PENDING_USER_ID};
 use crate::digest::llm_label;
 use crate::markdown;
 
@@ -59,6 +68,10 @@ pub struct ChatPanel {
     /// The notice after the chat's LLM changed: the chat it belongs to and the new LLM.
     switched: Option<(String, String)>,
     was_running: bool,
+    /// The usage bar draws itself again then (a limit window resets, …).
+    redraw: Option<(u64, Task<()>)>,
+    /// The rendered window of the shown chat: its id and how many of the last messages (ChatWindow).
+    window: (Option<String>, usize),
     /// The composer's placeholder (as set).
     pub placeholder: String,
     _subs: Vec<Subscription>,
@@ -112,6 +125,8 @@ impl ChatPanel {
             extensions: markdown::extensions(),
             switched: None,
             was_running: false,
+            window: (None, CHAT_WINDOW),
+            redraw: None,
             placeholder: (m.placeholder)(focused),
             _subs: subs,
         }
@@ -388,142 +403,297 @@ impl ChatPanel {
         view
     }
 
-    fn message(&mut self, message: &ChatMessage, live: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn user_bubble(&self, message: &ChatMessage, cx: &mut Context<Self>) -> AnyElement {
         let m = &es_i18n::msg().chat;
         let theme = cx.theme().clone();
         let slide = message.slide;
-        if message.role == MessageRole::User {
-            return h_flex()
-                .w_full()
-                .justify_end()
-                .child(
-                    v_flex()
-                        .max_w(relative(0.85))
-                        .gap_1()
-                        .px_3()
-                        .py_2()
-                        .rounded_lg()
-                        .bg(theme.secondary)
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("q-slide-{}", message.id)))
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
-                                .cursor(CursorStyle::PointingHand)
-                                .child(format!("p.{slide}"))
-                                .on_click(cx.listener(move |_, _, _, cx| cx.emit(ChatPanelEvent::GoTo(slide)))),
-                        )
-                        .child(div().text_sm().child(message.text.clone())),
-                )
-                .into_any_element();
-        }
-        let chat = self.chat.read(cx);
-        let stopping = live && chat.live().is_some_and(|t| t.stopping);
-        let status = if live { chat.live().and_then(|t| t.status.clone()) } else { None };
-        let pending = message.id == PENDING_ASSISTANT_ID;
-        let has_text = !message.text.trim().is_empty();
-        let waiting = if stopping {
-            Some(m.stopping.to_string())
-        } else if live && !has_text {
-            Some(status.clone().unwrap_or_else(|| if pending { m.requesting.to_string() } else { m.thinking.to_string() }))
-        } else if live {
-            status.clone()
-        } else {
-            None
-        };
-        let body = has_text.then(|| {
-            let view = self.view(&message.id, &message.text, cx);
-            div().text_sm().child(markdown::render(&view, &self.extensions))
-        });
-        let note = match message.status {
-            MessageStatus::Error => Some((m.answer_failed)(message.error.as_deref().unwrap_or(""))),
-            MessageStatus::Aborted => Some(m.answer_aborted.to_string()),
-            MessageStatus::Streaming if !live => Some(m.unfinished_elsewhere.to_string()),
-            _ => None,
-        };
-        let copy = (has_text && !live).then(|| {
-            let text = message.text.clone();
-            Button::new(SharedString::from(format!("copy-{}", message.id))).xsmall().ghost().icon(IconName::Copy).tooltip(m.copy_title).on_click(move |_, window, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                window.push_notification(Notification::success(es_i18n::msg().chat.copied), cx);
-            })
-        });
+        let pending = message.id == PENDING_USER_ID;
+        let when = if pending { m.sending.to_string() } else { es_i18n::format_time(&message.created_at) };
         v_flex()
             .w_full()
+            .items_end()
             .gap_1()
             .child(
                 h_flex()
                     .gap_2()
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(m.tutor))
-                    .children(copy),
+                    .child(
+                        Button::new(SharedString::from(format!("q-slide-{}", message.id)))
+                            .xsmall()
+                            .ghost()
+                            .label(format!("p.{slide}"))
+                            .tooltip(m.go_to_slide)
+                            .on_click(cx.listener(move |_, _, _, cx| cx.emit(ChatPanelEvent::GoTo(slide)))),
+                    )
+                    .child(when),
             )
-            .children(body)
-            .when_some(waiting, |col, text| col.child(h_flex().gap_1p5().text_xs().text_color(theme.muted_foreground).child(Icon::new(IconName::LoaderCircle).xsmall()).child(text)))
-            .when_some(note, |col, text| col.child(div().text_xs().text_color(theme.danger).child(text)))
+            .child(div().max_w(relative(0.85)).px_3().py_2().rounded_lg().bg(theme.secondary).text_sm().child(message.text.clone()))
+            .children(self.context_line(&message.id, describe_context(message.context.as_ref()), cx))
             .into_any_element()
     }
 
-    /// The card of a priming turn (its question is not shown).
-    fn prime_card(&self, message: &ChatMessage, live: bool, cx: &App) -> AnyElement {
+    /// What the LLM was given with a question, one chip each.
+    fn context_line(&self, id: &str, chips: Vec<ContextChip>, cx: &App) -> Option<AnyElement> {
+        if chips.is_empty() {
+            return None;
+        }
+        let theme = cx.theme();
+        let m = &es_i18n::msg().chat;
+        let id = SharedString::from(format!("ctx-{id}"));
+        Some(
+            h_flex()
+                .id(id)
+                .flex_wrap()
+                .justify_end()
+                .gap_1()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .children(chips.iter().map(|c| {
+                    let (icon, text) = context_chip(c);
+                    h_flex().gap_1().px_1p5().rounded_sm().bg(theme.muted).children(icon.map(|i| Icon::new(i).xsmall())).child(text)
+                }))
+                .tooltip({
+                    let title = std::iter::once(m.context_title.to_string()).chain(chips.iter().filter_map(context_chip_title).map(str::to_string)).collect::<Vec<_>>().join("\n");
+                    move |window, cx| Tooltip::new(title.clone()).build(window, cx)
+                })
+                .into_any_element(),
+        )
+    }
+
+    /// An answer (the tutor's, or the deck's overview after priming).
+    fn answer(&mut self, message: &ChatMessage, live: bool, retry: Option<&ChatMessage>, retry_prime: bool, cx: &mut Context<Self>) -> AnyElement {
+        let m = &es_i18n::msg().chat;
+        let theme = cx.theme().clone();
+        let chat = self.chat.read(cx);
+        let (status, stopping) = match chat.live().filter(|_| live) {
+            Some(t) => (t.status.clone(), t.stopping),
+            None => (None, false),
+        };
+        let view = answer_view(message, live, status.is_some(), stopping);
+        let mut meta = Vec::new();
+        if let Some(p) = &message.provider {
+            meta.push(llm_label(&self.providers, p, message.model.as_deref().unwrap_or(""), message.effort.as_deref().unwrap_or("")));
+        }
+        if let (true, Some(ms)) = (view.duration, message.duration_ms) {
+            meta.push(es_i18n::format_duration(ms as f64));
+        }
+        let prime = message.kind == MessageKind::Prime;
+        let copy = view.copy.then(|| {
+            let text = message.text.clone();
+            Button::new(SharedString::from(format!("copy-{}", message.id))).xsmall().ghost().icon(IconName::Copy).tooltip(m.copy_title).on_click(move |_, window, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                window.push_notification(Notification::success(es_i18n::msg().chat.copied), cx);
+            })
+        });
+        let body = match view.body {
+            AnswerBody::Text { .. } => {
+                let md = self.view(&message.id, &message.text, cx);
+                Some(div().text_sm().child(markdown::render(&md, &self.extensions)).into_any_element())
+            }
+            AnswerBody::Waiting(w) => Some(
+                h_flex()
+                    .gap_1p5()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(Icon::new(IconName::LoaderCircle).xsmall())
+                    .child(match w {
+                        Waiting::Requesting => m.requesting,
+                        Waiting::ReadingSlides => m.reading_slides,
+                        Waiting::Thinking => m.thinking,
+                    })
+                    .into_any_element(),
+            ),
+            AnswerBody::Empty => None,
+        };
+        let live_line = view.live.map(|l| match l {
+            LiveLine::Stopping => m.stopping.to_string(),
+            LiveLine::Status => status.clone().unwrap_or_default(),
+        });
+        let note = view.note.map(|n| match n {
+            AnswerNote::UnfinishedElsewhere => (IconName::Hourglass, m.unfinished_elsewhere.to_string(), theme.muted_foreground),
+            AnswerNote::Failed => (IconName::TriangleAlert, (m.answer_failed)(message.error.as_deref().unwrap_or("")), theme.danger),
+            AnswerNote::Aborted => (IconName::Square, m.answer_aborted.to_string(), theme.muted_foreground),
+        });
+        let usage = message.usage.as_ref().map(|u| {
+            let line = usage_line(u);
+            let tokens = es_i18n::msg().format.tokens;
+            let text = (m.usage_line)(&tokens(line.input), line.cached.map(tokens).as_deref(), &tokens(line.output));
+            let title = usage_tooltip(&usage_title(u, UsageHeading::Answer));
+            div()
+                .id(SharedString::from(format!("usage-{}", message.id)))
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(text)
+                .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
+        });
+        let retry = retry.map(|q| {
+            let (text, slide, attachments) = (q.text.clone(), q.slide, q.attachments.clone());
+            let n = attachments.len();
+            Button::new(SharedString::from(format!("retry-{}", message.id)))
+                .xsmall()
+                .outline()
+                .icon(IconName::RefreshCw)
+                .label(m.retry)
+                .when(n > 0, |b| b.tooltip((m.retry_with_attachments)(n)))
+                .on_click(cx.listener(move |this, _, window, cx| this.retry(text.clone(), slide, attachments.clone(), window, cx)))
+        });
+        let retry_prime = retry_prime.then(|| {
+            Button::new(SharedString::from(format!("retry-prime-{}", message.id)))
+                .xsmall()
+                .outline()
+                .icon(IconName::BookOpen)
+                .label(m.retry_prime)
+                .tooltip(m.retry_prime_title)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let (slide, n) = (this.target(), this.neighbors);
+                    this.chat.update(cx, |c, cx| c.prime(slide, n, cx));
+                }))
+        });
+        v_flex()
+            .w_full()
+            .gap_1()
+            .child(
+                h_flex()
+                    .gap_1p5()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(Icon::new(if prime { IconName::BookOpen } else { IconName::GraduationCap }).xsmall())
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground).child(if prime { m.overview } else { m.tutor }))
+                    .when(!meta.is_empty(), |row| row.child(div().truncate().child(meta.join(" · "))))
+                    .children(copy),
+            )
+            .children(body)
+            .when_some(live_line, |col, text| {
+                col.child(h_flex().gap_1p5().text_xs().text_color(theme.muted_foreground).child(Icon::new(IconName::Hourglass).xsmall()).child(text))
+            })
+            .when_some(note, |col, (icon, text, color)| col.child(h_flex().gap_1p5().text_xs().text_color(color).child(Icon::new(icon).xsmall()).child(text)))
+            .children(usage)
+            .children(retry)
+            .children(retry_prime)
+            .into_any_element()
+    }
+
+    /// The card of a priming question (the deck sent to the LLM), by its answer's status.
+    fn prime_card(&self, message: &ChatMessage, answer: Option<MessageStatus>, cx: &App) -> AnyElement {
         let m = &es_i18n::msg().chat;
         let theme = cx.theme();
         let n = self.chat.read(cx).page_count;
-        let (text, tone) = match message.status {
-            _ if live => (((m.prime_sending)(n)), theme.muted_foreground),
-            MessageStatus::Complete => ((m.prime_sent)(n), theme.muted_foreground),
-            MessageStatus::Aborted => ((m.prime_aborted)(n), theme.warning),
-            MessageStatus::Error | MessageStatus::Streaming => ((m.prime_failed_card)(n), theme.danger),
+        let card = prime_card(message, answer);
+        let title = match card.title {
+            PrimeTitle::Sending => (m.prime_sending)(n),
+            PrimeTitle::Sent => (m.prime_sent)(n),
+            PrimeTitle::Failed => (m.prime_failed_card)(n),
+            PrimeTitle::Aborted => (m.prime_aborted)(n),
+            PrimeTitle::Unknown => (m.prime_unknown)(n),
         };
-        h_flex()
-            .gap_2()
+        let icon = match (card.icon, card.title) {
+            (_, PrimeTitle::Sending) => IconName::LoaderCircle,
+            (PrimeIcon::Deck, _) => IconName::BookOpen,
+            (PrimeIcon::Failed, _) => IconName::TriangleAlert,
+            (PrimeIcon::Stopped, _) => IconName::Square,
+        };
+        let tone = match card.tone {
+            PrimeTone::Normal => theme.muted_foreground,
+            PrimeTone::Failed => theme.danger,
+            PrimeTone::Aborted => theme.warning,
+        };
+        let details = prime_card_details(message.context.as_ref(), &card).iter().map(|c| context_chip(c).1).collect::<Vec<_>>();
+        v_flex()
+            .gap_1()
             .px_3()
             .py_1p5()
             .rounded_md()
             .border_1()
             .border_color(theme.border)
             .text_xs()
-            .text_color(tone)
-            .child(Icon::new(if live { IconName::LoaderCircle } else { IconName::BookOpen }).xsmall())
-            .child(text)
+            .child(h_flex().gap_2().text_color(tone).child(Icon::new(icon).xsmall()).child(title))
+            .when(!details.is_empty(), |c| c.child(div().text_color(theme.muted_foreground).child(details.join(" · "))))
             .into_any_element()
     }
 
-    fn switch_marker(&self, label: String, cx: &App) -> AnyElement {
+    /// "여기부터 Codex · gpt-5.5": where the chat's LLM changed.
+    fn switch_marker(&self, change: &LlmSwitch, index: usize, cx: &App) -> AnyElement {
         let theme = cx.theme();
+        let m = &es_i18n::msg().chat;
+        let side = |c: &es_core::types::LlmChoice| llm_label(&self.providers, &c.provider, &c.model, c.effort.as_deref().unwrap_or(""));
+        let title = (m.switch_marker_title)(&es_i18n::format_time(&change.at), &side(&change.from), &side(&change.to));
         h_flex()
+            .id(("switch", index))
             .gap_2()
             .text_xs()
             .text_color(theme.muted_foreground)
             .child(div().flex_1().h(px(1.)).bg(theme.border))
-            .child((es_i18n::msg().chat.switch_marker)(&label))
+            .child(Icon::new(IconName::Replace).xsmall())
+            .child((m.switch_marker)(&side(&change.to)))
             .child(div().flex_1().h(px(1.)).bg(theme.border))
+            .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
             .into_any_element()
     }
 
+    /// 다시 질문하기: the failed or stopped question again (its slide and attachments).
+    fn retry(&mut self, text: String, slide: u32, attachments: Vec<es_api::Attachment>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.chat.read(cx).running() {
+            return;
+        }
+        let ask = Ask { text, slide, attachments, neighbors: self.neighbors, memos: self.memos_to_tutor };
+        let choice = self.choice.clone();
+        self.chat.update(cx, |c, cx| c.ask(ask, choice, |_, _| {}, cx));
+        self.update_placeholder(window, cx);
+    }
+
     fn rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let m = &es_i18n::msg().chat;
         let chat = self.chat.read(cx);
         let messages = chat.messages();
         let live_id = chat.live_answer_id();
-        let switches = chat.session.as_ref().map(|s| s.summary.switches.clone()).unwrap_or_default();
-        let mut rows = Vec::new();
-        // A switch made before any message.
-        for s in switches.iter().filter(|s| s.after_message_id.is_none()) {
-            rows.push(self.switch_marker(llm_label(&self.providers, &s.to.provider, &s.to.model, s.to.effort.as_deref().unwrap_or("")), cx));
+        let running = chat.running();
+        let session = chat.session.as_ref();
+        let switches = session.map(|s| s.summary.switches.clone()).unwrap_or_default();
+        let prime_retry = offers_prime_retry(session.map(|s| s.summary.primed), running);
+        let sid = chat.session_id.clone();
+        if self.window.0 != sid {
+            self.window = (sid, CHAT_WINDOW);
         }
-        for message in &messages {
-            let live = live_id.as_deref() == Some(message.id.as_str());
-            match (message.kind, message.role) {
-                (MessageKind::Prime, MessageRole::User) => {}
-                (MessageKind::Prime, MessageRole::Assistant) => rows.push(self.prime_card(message, live, cx)),
-                _ => rows.push(self.message(message, live, cx)),
-            }
-            for s in switches.iter().filter(|s| s.after_message_id.as_deref() == Some(message.id.as_str())) {
-                rows.push(self.switch_marker(llm_label(&self.providers, &s.to.provider, &s.to.model, s.to.effort.as_deref().unwrap_or("")), cx));
+        let window = ChatWindow::new(&messages, self.window.1);
+        let mut out = Vec::new();
+        if let Some(older) = window.older() {
+            let len = messages.len();
+            out.push(
+                h_flex()
+                    .w_full()
+                    .justify_center()
+                    .gap_2()
+                    .child(Button::new("chat-older").xsmall().ghost().icon(IconName::ArrowUp).label((m.show_older)(older)).on_click(cx.listener(move |this, _, _, cx| {
+                        this.window.1 = window.limit_after(len, false);
+                        cx.notify();
+                    })))
+                    .when_some(window.all(), |row, all| {
+                        row.child(Button::new("chat-all").xsmall().ghost().label((m.show_all)(all)).on_click(cx.listener(move |this, _, _, cx| {
+                            this.window.1 = window.limit_after(len, true);
+                            cx.notify();
+                        })))
+                    })
+                    .into_any_element(),
+            );
+        }
+        for row in chat_rows(&messages, &switches, window.start, running, prime_retry) {
+            match row {
+                ChatRow::Switch(i) => out.push(self.switch_marker(&switches[i], i, cx)),
+                ChatRow::Message(r) => {
+                    let message = &messages[r.index];
+                    match (message.role, message.kind) {
+                        (MessageRole::User, MessageKind::Prime) => out.push(self.prime_card(message, r.pair_status, cx)),
+                        (MessageRole::User, MessageKind::Question) => out.push(self.user_bubble(message, cx)),
+                        (MessageRole::Assistant, _) => {
+                            let live = live_id.as_deref() == Some(message.id.as_str());
+                            out.push(self.answer(message, live, r.retry.map(|u| &messages[u]), r.retry_prime, cx));
+                        }
+                    }
+                }
             }
         }
-        rows
+        out
     }
 
     fn empty(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -580,7 +750,77 @@ impl ChatPanel {
         }
     }
 
-    fn composer(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// "이 대화 12.3만 토큰 · 5시간 한도 12% · 주간 9%" under the composer (exact numbers in the tooltips); None when
+    /// neither is known.
+    fn usage_bar(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let m = &es_i18n::msg().chat;
+        let theme = cx.theme().clone();
+        let chat = self.chat.read(cx);
+        chat.session.as_ref()?;
+        let live_usage = chat.live().and_then(|t| t.usage);
+        let live_priming = chat.live().is_some_and(|t| t.kind == MessageKind::Prime);
+        let limits = chat.usage_limits();
+        let now = crate::annotations::now_ms() as f64;
+        let at = usage_bar_redraw_at(limits.as_ref(), now).map(|t| t as u64);
+        if at != self.redraw.as_ref().map(|(t, _)| *t) {
+            self.redraw = at.map(|t| {
+                let wait = std::time::Duration::from_millis(t.saturating_sub(now as u64).min(24 * 3_600_000));
+                let task = cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(wait).await;
+                    let _ = this.update(cx, |p, cx| {
+                        p.redraw = None;
+                        cx.notify();
+                    });
+                });
+                (t, task)
+            });
+        }
+        let chat = self.chat.read(cx);
+        let session = chat.session.as_ref()?;
+        let bar = usage_bar(session.summary.usage.as_ref(), live_usage.as_ref(), live_priming, limits.as_ref(), now)?;
+        let tokens = es_i18n::msg().format.tokens;
+        let total = bar.total.as_ref().map(|usage| {
+            let summary = session_usage_summary(usage, unrecorded_answers(&session.messages));
+            let title = usage_tooltip(&summary.title);
+            div().id("usage-total").child((m.usage_session)(&tokens(summary.total))).tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
+        });
+        let items = (!bar.items.is_empty()).then(|| {
+            let limits = limits.as_ref().expect("items come from limits");
+            let provider = es_core::providers::provider_label(&self.providers, &session.summary.provider);
+            let t = limits_title(limits, now);
+            let mut lines = vec![(m.usage_limits_heading)(&provider, &es_i18n::format_time(t.at))];
+            lines.extend(t.windows.iter().map(|w| (m.usage_window_line)(&window_text(&w.name), w.percent, w.resets_at.map(es_i18n::format_time).as_deref())));
+            lines.extend(t.note.map(|n| match n {
+                LimitsNote::Reached => m.usage_reached_note.to_string(),
+                LimitsNote::Near => m.usage_near_note.to_string(),
+            }));
+            let title = lines.join("\n");
+            h_flex()
+                .id("usage-limits")
+                .gap_1p5()
+                .flex_wrap()
+                .children(bar.items.iter().map(|item| {
+                    let text = match item.kind {
+                        LimitItemKind::Window { name, first, percent, resets_at, .. } => {
+                            (m.usage_limit)(&window_text(&name), first, percent, resets_at.map(es_i18n::format_time).as_deref())
+                        }
+                        LimitItemKind::Reached => m.usage_reached.to_string(),
+                        LimitItemKind::Near => m.usage_near.to_string(),
+                    };
+                    let color = match item.level {
+                        LimitLevel::Ok => theme.muted_foreground,
+                        LimitLevel::Warn => theme.warning,
+                        LimitLevel::Danger => theme.danger,
+                    };
+                    div().text_color(color).child(text)
+                }))
+                .children(bar.age.map(|at| div().child((m.usage_as_of)(&es_i18n::format_time(at)))))
+                .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
+        });
+        Some(h_flex().gap_2().flex_wrap().text_xs().text_color(theme.muted_foreground).children(total).children(items).into_any_element())
+    }
+
+    fn composer(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let m = &es_i18n::msg().chat;
         let theme = cx.theme().clone();
         let chat = self.chat.read(cx);
@@ -592,6 +832,7 @@ impl ChatPanel {
         let span = (self.neighbors > 0).then(|| ((target.saturating_sub(self.neighbors)).max(1), (target + self.neighbors).min(page_count)));
         let target_title = format!("{}{}", if pinned { m.target_pinned } else { m.target_focused }, span.map(|(a, b)| (m.with_neighbors)(a, b)).unwrap_or_default());
         let empty = self.input.read(cx).value().trim().is_empty();
+        let usage = self.usage_bar(cx);
         let quick = (!running && empty).then(|| {
             h_flex().gap_1().flex_wrap().children(m.quick_prompts.iter().enumerate().map(|(i, q)| {
                 Button::new(("chat-quick", i)).xsmall().outline().label(*q).on_click(cx.listener(move |this, _, window, cx| this.send(Some(q), window, cx)))
@@ -632,6 +873,7 @@ impl ChatPanel {
                     .child(div().flex_1())
                     .child(action),
             )
+            .children(usage)
     }
 }
 
@@ -700,5 +942,75 @@ impl Render for SwitchDialog {
             .child(div().text_sm().child((m.switch_current)(&current)))
             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(m.switch_dialog_about))
             .child(crate::llm::provider_picker("chat-switch", Some(&self.providers), Some(&self.choice), on_change, cx))
+    }
+}
+
+/// A context chip's icon and text.
+fn context_chip(chip: &ContextChip) -> (Option<IconName>, String) {
+    let m = &es_i18n::msg().chat;
+    let pages = |slides: &[u32]| format!("p.{}", slides.iter().map(u32::to_string).collect::<Vec<_>>().join("·"));
+    match chip {
+        ContextChip::Recovered(Recovery::ResumeInvalid) => (Some(IconName::RefreshCw), m.ctx_resume_invalid.into()),
+        ContextChip::Recovered(Recovery::ContextOverflow) => (Some(IconName::RefreshCw), m.ctx_context_overflow.into()),
+        ContextChip::DeckUpdated => (Some(IconName::FileText), m.ctx_deck_updated.into()),
+        ContextChip::Switched => (Some(IconName::Replace), m.ctx_switched.into()),
+        ContextChip::Rollover => (Some(IconName::RefreshCw), m.ctx_rollover.into()),
+        ContextChip::Primed => (Some(IconName::BookOpen), m.ctx_primed.into()),
+        ContextChip::Overview(n) => (None, (m.ctx_overview)(*n)),
+        ContextChip::Attached(s) => (Some(IconName::Image), (m.ctx_attached)(&pages(s))),
+        ContextChip::Reused(s) => (Some(IconName::RotateCw), (m.ctx_reused)(&pages(s))),
+        ContextChip::Attachments(n) => (Some(IconName::Link), (m.ctx_attachments)(*n)),
+        ContextChip::Memos(n) => (Some(IconName::NotebookPen), (m.ctx_memos)(*n)),
+    }
+}
+
+/// The tooltip line of a chip that has one.
+fn context_chip_title(chip: &ContextChip) -> Option<&'static str> {
+    let m = &es_i18n::msg().chat;
+    match chip {
+        ContextChip::Recovered(Recovery::ResumeInvalid) => Some(m.ctx_resume_invalid_title),
+        ContextChip::Recovered(Recovery::ContextOverflow) => Some(m.ctx_context_overflow_title),
+        ContextChip::DeckUpdated => Some(m.ctx_deck_updated_title),
+        ContextChip::Switched => Some(m.ctx_switched_title),
+        ContextChip::Attachments(_) => Some(m.ctx_attachments_title),
+        ContextChip::Memos(_) => Some(m.ctx_memos_title),
+        _ => None,
+    }
+}
+
+/// A usage tooltip, one line each (exact counts).
+pub fn usage_tooltip(lines: &[UsageTitleLine]) -> String {
+    let m = &es_i18n::msg().chat;
+    let n = |v: u64| es_i18n::group_digits(v);
+    lines
+        .iter()
+        .map(|line| match *line {
+            UsageTitleLine::Heading(UsageHeading::Answer) => m.usage_answer_heading.to_string(),
+            UsageTitleLine::Heading(UsageHeading::Session) => m.usage_session_heading.to_string(),
+            UsageTitleLine::Input(v) => (m.usage_input)(&n(v)),
+            UsageTitleLine::CacheRead(v) => (m.usage_cache_read)(&n(v)),
+            UsageTitleLine::CacheWrite(v) => (m.usage_cache_write)(&n(v)),
+            UsageTitleLine::Output(v) => (m.usage_output)(&n(v)),
+            UsageTitleLine::Reasoning(v) => (m.usage_reasoning)(&n(v)),
+            UsageTitleLine::Total(v) => (m.usage_total)(&n(v)),
+            UsageTitleLine::SessionPriming(v) => (m.usage_session_priming)(&n(v)),
+            UsageTitleLine::Unrecorded(c) => (m.usage_unrecorded)(c),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A limit window's name: "5시간", "주간", "주간(Opus)".
+fn window_text(name: &WindowName) -> String {
+    let m = &es_i18n::msg().chat;
+    let length = match name.length {
+        WindowLength::Weekly => m.usage_weekly.to_string(),
+        WindowLength::Days(n) => (m.usage_days)(n),
+        WindowLength::Hours(n) => (m.usage_hours)(n),
+        WindowLength::Minutes(n) => (m.usage_minutes)(n),
+    };
+    match name.label {
+        Some(label) => (m.usage_window_of)(&length, label),
+        None => length,
     }
 }
