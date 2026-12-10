@@ -743,6 +743,54 @@ jobs:
             /home/tester/pkg/PKGBUILD
           if-no-files-found: error
 
+  # The native app's Arch package (packaging/arch/PKGBUILD.native, the PKGBUILD of the switch release) from this
+  # build's native .deb: installed, checked by namcap (a library it links that the package does not depend on fails),
+  # smoke-tested with Mesa's software Vulkan device under Xvfb, and removed. Not part of a release yet.
+  arch-native:
+    name: arch-native-x64
+    needs: build
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Packages
+        run: |
+          sed -i '0,/^\[options\]/s//&\nDisableSandboxSyscalls/' /etc/pacman.conf
+          pacman -Syu --noconfirm --needed base-devel namcap pacman-contrib xorg-server-xvfb vulkan-icd-loader vulkan-swrast
+          useradd -m tester
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: native-app-linux-x64
+          path: dist-native
+      - name: Arch package (packaging/arch/PKGBUILD.native)
+        run: |
+          version=$(sed -n 's/^  "version": "\([^"]*\)",$/\1/p' package.json)
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "no version in package.json: '$version'"; exit 1; }
+          work=/home/tester/pkg
+          install -d -o tester -g tester "$work"
+          install -m 644 -o tester -g tester packaging/arch/PKGBUILD.native "$work"/PKGBUILD
+          install -m 644 -o tester -g tester dist-native/deb/*.deb "$work"/
+          cd "$work"
+          sed -i "s/^pkgver=.*/pkgver=$version/; s/^pkgrel=.*/pkgrel=1/" PKGBUILD
+          runuser -u tester -- updpkgsums
+          runuser -u tester -- makepkg -f -d
+          pacman -U --noconfirm ./*.pkg.tar.zst
+          namcap PKGBUILD ./*.pkg.tar.zst | tee namcap.txt
+          if grep -F ' E: ' namcap.txt; then exit 1; fi
+      - name: Smoke test (Arch package)
+        run: |
+          for mode in chooser-local 1; do
+            runuser -u tester -- env EASY_STUDY_DESKTOP_HOME=/tmp/es-home-native EASY_STUDY_DESKTOP_LIBRARY=/tmp/.es-native/library \
+              EASY_STUDY_DESKTOP_SMOKE=$mode EASY_STUDY_DESKTOP_SMOKE_TIMEOUT=180 xvfb-run -a easy-study
+          done
+          sleep 1
+          if pgrep -af 'dist-server/server/index.js'; then exit 1; fi
+          pacman -R --noconfirm easy-study-bin
+          test ! -e /usr/bin/easy-study && test ! -e /usr/bin/es-node && test ! -e /usr/lib/easy-study
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [test, build, arch]

@@ -1,0 +1,49 @@
+# Maintainer: Wooangha <https://github.com/Wooangha>
+#
+# The native app's Arch Linux package (desktop/native, DESIGN §30), made from its .deb as PKGBUILD is from the Tauri
+# app's: the switch release renames this file to PKGBUILD. Same paths (/usr/bin/easy-study, the bundled Node as
+# /usr/bin/es-node beside it, the resources in /usr/lib/easy-study/{node,server,whisper,ffmpeg}), other libraries:
+# GPUI draws with Vulkan (a GPU driver, or Mesa's software device), talks to Wayland or X11 (xkbcommon), and the
+# recorder uses ALSA; no WebKitGTK, GStreamer or OpenSSL (rustls).
+# CI (.github/workflows/desktop.yml, job arch-native-x64) builds it from the build's native .deb, installs it, runs
+# namcap and the app's smoke tests on current Arch Linux, and removes it (pkgver and the checksums are set there,
+# as for PKGBUILD).
+
+pkgname=easy-study-bin
+_pkgname=easy-study
+pkgver=0.6.18
+pkgrel=1
+pkgdesc='Study lecture PDFs slide by slide with an LLM tutor (Claude Code, Codex, Claude API, OpenAI API): desktop app'
+arch=('x86_64' 'aarch64')
+url='https://github.com/Wooangha/easy-study-releases'
+# The bundled Node.js and third-party (PDFium…) notices are linked into /usr/share/licenses below.
+license=('MIT')
+# What the app (GPUI: Vulkan, Wayland/X11 with xkbcommon, fontconfig/freetype; cpal: ALSA) and the bundled Node
+# (libatomic, libstdc++: gcc-libs) link against. The Vulkan loader is required on every arch: the window draws with it.
+depends=('alsa-lib' 'fontconfig' 'freetype2' 'gcc-libs' 'glibc' 'hicolor-icon-theme' 'libx11' 'libxcb' 'libxkbcommon'
+         'libxkbcommon-x11' 'vulkan-icd-loader' 'wayland')
+optdepends=('vulkan-driver: draws the window (a GPU driver such as vulkan-radeon, vulkan-intel, nvidia-utils; without one, vulkan-swrast)'
+            'noto-fonts-cjk: Korean (CJK) text in the app window'
+            'noto-fonts-emoji: color emoji'
+            'xdg-utils: open links and the library folder in the default applications')
+provides=("$_pkgname")
+conflicts=("$_pkgname")
+# Prebuilt binaries: the official Node.js runtime and sharp/libvips are used as shipped.
+options=('!strip' '!debug')
+source_x86_64=("${_pkgname}_${pkgver}_amd64.deb::$url/releases/download/v$pkgver/${_pkgname}_${pkgver}_amd64.deb")
+source_aarch64=("${_pkgname}_${pkgver}_arm64.deb::$url/releases/download/v$pkgver/${_pkgname}_${pkgver}_arm64.deb")
+sha256sums_x86_64=('0e70126653ad5119e8d5f550704f57e6a1f4cfce986c44bffd3d2b6c2c23ed03')
+sha256sums_aarch64=('89b6c5e4682daeea9704ea0670f015e83863f0c7de22a9b9ea2468e78835e508')
+
+package() {
+  # makepkg has already unpacked the .deb (debian-binary, control.tar.*, data.tar.*) into $srcdir.
+  bsdtar -xf data.tar.* -C "$pkgdir"
+
+  install -dm755 "$pkgdir/usr/share/licenses/$pkgname"
+  ln -s "/usr/lib/$_pkgname/node/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/node-LICENSE"
+  ln -s "/usr/lib/$_pkgname/server/THIRD_PARTY_NOTICES.md" "$pkgdir/usr/share/licenses/$pkgname/THIRD_PARTY_NOTICES.md"
+  # The MIT license of easy-study itself ships in the server folder from 0.5.3 on.
+  if [[ -e "$pkgdir/usr/lib/$_pkgname/server/LICENSE" ]]; then
+    ln -s "/usr/lib/$_pkgname/server/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  fi
+}
