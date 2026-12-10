@@ -41,6 +41,9 @@ export function packServer({ repo = REPO_DIR, out, os = process.platform, cpu = 
     fs.rmSync(path.join(nm, p), { recursive: true, force: true });
   }
   if (!fs.existsSync(path.join(nm, 'mathjax-full', 'js', 'mathjax.js'))) throw new Error('mathjax-full/js/mathjax.js missing');
+  // npm's command-line links: the server runs none, and the one to speech-rule-engine (removed above) would dangle,
+  // which the bundlers refuse (a resource path that does not exist).
+  fs.rmSync(path.join(nm, '.bin'), { recursive: true, force: true });
 
   // Files the runtime never reads (licenses stay).
   let removed = 0;
