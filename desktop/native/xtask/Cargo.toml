@@ -1,0 +1,13 @@
+[package]
+name = "xtask"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The bundler of the Tauri CLI the app ships with today (desktop/package.json @tauri-apps/cli 2.11.x): the same
+# .app/.dmg/NSIS/deb/rpm layouts, so installs and updates carry over.
+tauri-bundler = "=2.11.0"
+minisign = "0.10"
+base64 = "0.22"

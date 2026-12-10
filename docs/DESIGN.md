@@ -2963,8 +2963,14 @@ rendering, store byte guard, toolbar.
 
 The desktop app's UI moves from the web view (web/ in Tauri) to a native UI written with GPUI (desktop/native/, being
 built). The Node server stays as it is — the LLMs, PDFium, recordings, annotations — and the native UI is a second
-client of the same HTTP API: on this computer (desktop mode) or on another one (remote mode, `Authorization: Bearer`
-with the access code; a native client sends no Origin header, so the cross-site check does not apply). The server adds:
+client of the same HTTP API (a native client sends no Origin header, so the cross-site check does not apply):
+- on this computer: its own bundled server, without a login — or, shared (§16), with `Authorization: Bearer` and the
+  access code it reads from the library's .auth.json on demand;
+- on another computer: `POST /api/auth/login` with the access code once, then the session's token as the `es_session`
+  cookie, as a browser would: 30 days that renew themselves, ended by a new access code. The token is kept in
+  `remote-sessions.json` in the app's data folder (owner only); the access code is never stored.
+
+The server adds:
 
 - **`GET /api/health` `api` and `features`** (shared/types.ts API_VERSION, SERVER_FEATURES). `api` is raised when a
   client must know a change to work with the server; `features` names optional parts (`math`). A client connecting to
@@ -2982,7 +2988,24 @@ with the access code; a native client sends no Origin header, so the cross-site 
   - MathJax 4 (@mathjax/src) always installs a ~50 MB font package; mathjax-full 3 is ~50 MB too, but the desktop bundle
     drops its browser builds, sources and the speech engine of its accessibility extensions (pack-server.mjs): ~5 MB.
 - **The contract** (tests/contract.test.ts). `tests/contract/routes.json` classifies every /api route: `native` (the
-  native UI calls it), `web` (only the web client: login and logout set the cookie the native UI does not use), `shell`
-  (the desktop shell, `GET /api/desktop/busy`), `debug`; an unclassified route fails the test. `tests/contract/fixtures/`
+  native UI calls it), `web` (only the web client), `shell` (the desktop shell, `GET /api/desktop/busy`), `debug`; an unclassified route fails the test. `tests/contract/fixtures/`
   hold answers of the server with what changes between runs replaced by placeholders; the native client's tests decode
   them. `UPDATE_CONTRACT=1 node --test tests/contract.test.ts` rewrites both (a new route starts as `native`).
+
+### The native app (desktop/native, being built)
+
+- A Cargo workspace with its own Rust (rust-toolchain.toml) and gpui through gpui-kit only, pinned exactly: `app/`
+  (package and binary `easy-study`, the window), `crates/es-i18n` (its texts, Korean and English, in the OS's
+  language as §27), `crates/es-shell` (desktop.json, the folders, the user's PATH, the bundled server — the Tauri
+  shell's config.rs / pathenv.rs / server.rs without Tauri), `crates/es-api` (the HTTP client: ureq with rustls and the
+  OS's certificate verifier, server-sent events, "다른 컴퓨터에 연결"), `spikes/` (P1), `xtask/` (packaging, signing).
+- Same identifier, folders and files as the Tauri app (Tauri 2.11's PathResolver: desktop.json in the config folder,
+  the default library and the speech models in the local data folder, shell.log / server.log in the log folder), so the
+  update that switches apps keeps everything. Until then a build without `ES_IDENTIFIER` is the trial app
+  `dev.easystudy.desktop.next`, with folders of its own; `EASY_STUDY_DESKTOP_HOME` moves them for tests.
+- The window starts on the chooser (§19) or connects right away with the saved choice; `autoConnectPending` brings the
+  chooser back after a launch that ended right after connecting, as in the Tauri app. A server whose health answer has
+  no `api`, or a lower one than the app's, is refused with a message (update that computer's easy-study).
+- Tests: `cargo test` in desktop/native — the shell's and the client's logic, `crates/es-api/tests/contract.rs` (the
+  fixtures above read and written back unchanged), and `app/tests/local_server.rs` (the bundled server of
+  desktop/resources started, asked and stopped as the app does).

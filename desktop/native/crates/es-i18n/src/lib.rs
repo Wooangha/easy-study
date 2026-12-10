@@ -1,0 +1,351 @@
+//! The native app's language (DESIGN §27): the operating system's, read once per launch — the first of the user's
+//! preferred languages the app has (Korean or English), English when the OS names only others, Korean when it names
+//! none (shared/i18n.ts pickLang). Ported from the Tauri shell (desktop/src-tauri/src/i18n.rs).
+//!
+//! Texts: one `Texts` value per language, ko.rs (the reference) and en.rs: a text missing in one of them is a compile
+//! error. A text with values is a function (`fn(&str) -> String`, …), so each language builds its own sentence. Read
+//! them where they are used (`es_i18n::msg().server.starting`). Not translated: log lines, names (easy-study,
+//! Node.js, commands, environment variables, file names).
+//!
+//! Tests run in Korean, like the web client's and the server's (`with_lang` switches one thread).
+
+mod en;
+mod ko;
+
+/// A language of the app (shared/i18n.ts `Lang`). To add one: a variant here, a match arm in `of_tag`, `id` and
+/// `texts`, and a <id>.rs with every text (the compiler lists what is missing).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lang {
+    Ko,
+    En,
+}
+
+impl Lang {
+    /// The id the server and the web client use ("ko", "en": shared/i18n.ts).
+    pub fn id(self) -> &'static str {
+        match self {
+            Lang::Ko => "ko",
+            Lang::En => "en",
+        }
+    }
+
+    /// The language of a BCP 47 tag or a POSIX locale name ("ko-KR", "en_US.UTF-8", "ko"), if the app has it.
+    pub fn of_tag(tag: &str) -> Option<Lang> {
+        let lower = tag.trim().to_ascii_lowercase();
+        match lower.split(['-', '_', '.', '@', ';']).next().unwrap_or_default() {
+            "ko" => Some(Lang::Ko),
+            "en" => Some(Lang::En),
+            _ => None,
+        }
+    }
+}
+
+pub const ALL: [Lang; 2] = [Lang::Ko, Lang::En];
+/// When the OS names no language at all.
+pub const DEFAULT: Lang = Lang::Ko;
+/// When it names only languages the app does not have.
+pub const FALLBACK: Lang = Lang::En;
+
+/// The language for the user's languages, most preferred first (shared/i18n.ts pickLang).
+pub fn pick(tags: &[String]) -> Lang {
+    let real: Vec<&str> = tags.iter().map(|t| t.trim()).filter(|t| !t.is_empty() && *t != "*").collect();
+    real.iter().find_map(|t| Lang::of_tag(t)).unwrap_or(if real.is_empty() { DEFAULT } else { FALLBACK })
+}
+
+/// The texts of the app's language.
+pub fn msg() -> &'static Texts {
+    texts(lang())
+}
+
+pub fn texts(lang: Lang) -> &'static Texts {
+    match lang {
+        Lang::Ko => &ko::TEXTS,
+        Lang::En => &en::TEXTS,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// The OS's language, or a thread's own (tests)
+// ---------------------------------------------------------------------------------------------------------
+
+static DETECTED: std::sync::OnceLock<(Lang, Vec<String>)> = std::sync::OnceLock::new();
+
+thread_local! {
+    static THREAD_LANG: std::cell::Cell<Option<Lang>> = const { std::cell::Cell::new(None) };
+}
+
+fn detected() -> &'static (Lang, Vec<String>) {
+    DETECTED.get_or_init(|| {
+        // Tests (of this crate and the ones using it) run in Korean whatever the computer's language is.
+        if cfg!(test) || std::env::var_os("RUST_TEST_THREADS").is_some() || is_test_binary() {
+            return (DEFAULT, Vec::new());
+        }
+        let tags = os_languages();
+        (pick(&tags), tags)
+    })
+}
+
+/// A `cargo test` binary: <name>-<16 hex digits> in target/<profile>/deps.
+fn is_test_binary() -> bool {
+    std::env::current_exe().ok().is_some_and(|exe| exe.parent().and_then(|d| d.file_name()).is_some_and(|d| d == "deps"))
+}
+
+/// The app's language: this thread's (`with_lang`), else the OS's, read once.
+pub fn lang() -> Lang {
+    THREAD_LANG.with(|l| l.get()).unwrap_or_else(|| detected().0)
+}
+
+/// Runs `f` with the app in `lang` (this thread only).
+pub fn with_lang<R>(lang: Lang, f: impl FnOnce() -> R) -> R {
+    let before = THREAD_LANG.with(|l| l.replace(Some(lang)));
+    let result = f();
+    THREAD_LANG.with(|l| l.set(before));
+    result
+}
+
+/// For shell.log: the language and what the OS said ("en (en-US, ja-JP)").
+pub fn describe() -> String {
+    let (lang, tags) = detected();
+    let shown: Vec<&str> = tags.iter().take(4).map(String::as_str).collect();
+    format!("{} ({})", lang.id(), if shown.is_empty() { "none".to_string() } else { shown.join(", ") })
+}
+
+/// macOS: the user's preferred languages (System Settings › General › Language & Region, or the app's own language
+/// there), most preferred first.
+#[cfg(target_os = "macos")]
+fn os_languages() -> Vec<String> {
+    use std::ffi::{CStr, c_char, c_void};
+    type CFIndex = isize;
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFLocaleCopyPreferredLanguages() -> *const c_void;
+        fn CFArrayGetCount(array: *const c_void) -> CFIndex;
+        fn CFArrayGetValueAtIndex(array: *const c_void, index: CFIndex) -> *const c_void;
+        fn CFStringGetCString(string: *const c_void, buffer: *mut c_char, size: CFIndex, encoding: u32) -> u8;
+        fn CFRelease(cf: *const c_void);
+    }
+    const UTF8: u32 = 0x0800_0100; // kCFStringEncodingUTF8
+    let mut tags = Vec::new();
+    // SAFETY: CoreFoundation's documented use. The array is owned here (a Copy function) and released once; its
+    // elements are CFStrings it keeps alive until then; the buffer is NUL-terminated by CFStringGetCString on success.
+    unsafe {
+        let array = CFLocaleCopyPreferredLanguages();
+        if array.is_null() {
+            return tags;
+        }
+        for i in 0..CFArrayGetCount(array) {
+            let tag = CFArrayGetValueAtIndex(array, i);
+            let mut buffer = [0 as c_char; 128];
+            if !tag.is_null() && CFStringGetCString(tag, buffer.as_mut_ptr(), buffer.len() as CFIndex, UTF8) != 0 {
+                tags.push(CStr::from_ptr(buffer.as_ptr()).to_string_lossy().into_owned());
+            }
+        }
+        CFRelease(array);
+    }
+    tags
+}
+
+/// Windows: the user's preferred UI languages, most preferred first.
+#[cfg(windows)]
+fn os_languages() -> Vec<String> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetUserPreferredUILanguages(flags: u32, count: *mut u32, buffer: *mut u16, size: *mut u32) -> i32;
+    }
+    const MUI_LANGUAGE_NAME: u32 = 0x8;
+    let (mut count, mut size) = (0u32, 0u32);
+    // SAFETY: the documented two calls: the size first (a null buffer), then a buffer of that many UTF-16 units,
+    // which receives NUL-separated names ending in an empty one.
+    unsafe {
+        if GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, std::ptr::null_mut(), &mut size) == 0 || size == 0 {
+            return Vec::new();
+        }
+        let mut buffer = vec![0u16; size as usize];
+        if GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, buffer.as_mut_ptr(), &mut size) == 0 {
+            return Vec::new();
+        }
+        buffer.split(|&c| c == 0).filter(|s| !s.is_empty()).map(String::from_utf16_lossy).collect()
+    }
+}
+
+/// Linux and the other Unixes: LANGUAGE (a colon-separated list, ignored when the locale is C), then LC_ALL,
+/// LC_MESSAGES, LANG. No locale at all is C (English).
+#[cfg(not(any(target_os = "macos", windows)))]
+fn os_languages() -> Vec<String> {
+    locale_languages(|name| std::env::var(name).ok())
+}
+
+/// The language tags of a POSIX environment (`var` reads a variable).
+#[cfg_attr(any(target_os = "macos", windows), allow(dead_code))]
+fn locale_languages(var: impl Fn(&str) -> Option<String>) -> Vec<String> {
+    let set = |name: &str| var(name).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    let locale = set("LC_ALL").or_else(|| set("LC_MESSAGES")).or_else(|| set("LANG")).unwrap_or_else(|| "C".into());
+    let c = locale == "C" || locale == "POSIX" || locale.starts_with("C.");
+    let mut tags: Vec<String> = Vec::new();
+    if !c {
+        tags.extend(set("LANGUAGE").iter().flat_map(|l| l.split(':')).map(str::trim).filter(|t| !t.is_empty()).map(str::to_string));
+    }
+    tags.push(locale);
+    tags
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// The texts
+// ---------------------------------------------------------------------------------------------------------
+
+pub struct Texts {
+    pub common: Common,
+    /// The start screen: where the server runs (DESIGN §19).
+    pub chooser: Chooser,
+    /// The library folder of the local server.
+    pub library: Library,
+    /// The remembered connection at launch.
+    pub launch: Launch,
+    /// The bundled server.
+    pub server: Server,
+    /// "다른 컴퓨터에 연결": the address and the probe.
+    pub remote: Remote,
+    /// The window once connected.
+    pub main: Main,
+}
+
+pub struct Common {
+    pub ok: &'static str,
+    pub cancel: &'static str,
+    pub close: &'static str,
+    pub copy: &'static str,
+    pub connect: &'static str,
+    pub retry: &'static str,
+    pub no_resource_dir: fn(&str) -> String,
+    pub no_node: fn(&str) -> String,
+    pub exit_code: fn(i32) -> String,
+    pub exit_signal: fn(i32) -> String,
+    pub exit_unknown: &'static str,
+}
+
+pub struct Chooser {
+    pub sub: &'static str,
+    pub local_title: &'static str,
+    pub local_hint: &'static str,
+    pub library_label: &'static str,
+    pub library_default: &'static str,
+    pub library_custom: &'static str,
+    pub library_from_env: &'static str,
+    pub pick_library: &'static str,
+    pub use_default: &'static str,
+    pub use_this_folder: &'static str,
+    pub open_folder: &'static str,
+    pub remote_title: &'static str,
+    pub remote_hint: &'static str,
+    pub address: &'static str,
+    pub code: &'static str,
+    pub code_placeholder: &'static str,
+    pub remote_help: &'static str,
+    pub remember: &'static str,
+    pub remember_hint: &'static str,
+    pub running: &'static str,
+    pub checking: &'static str,
+    pub connecting: &'static str,
+    pub log_summary: &'static str,
+    pub log_file: fn(&str) -> String,
+    pub settings: &'static str,
+    pub theme: &'static str,
+    pub theme_system: &'static str,
+    pub theme_light: &'static str,
+    pub theme_dark: &'static str,
+    pub version: fn(&str) -> String,
+}
+
+pub struct Library {
+    pub pick_title: &'static str,
+    pub unreadable: fn(&str) -> String,
+    pub not_a_library: fn(&str) -> String,
+    pub from_env: fn(&str) -> String,
+    pub not_a_folder: fn(&str) -> String,
+    pub not_writable: fn(&str, &str) -> String,
+    pub changed_stopping: &'static str,
+    pub changed: &'static str,
+}
+
+pub struct Launch {
+    pub crashed: &'static str,
+    pub connecting: fn(&str) -> String,
+    pub saved_failed: fn(&str) -> String,
+}
+
+pub struct Server {
+    pub starting: &'static str,
+    pub no_entry: fn(&str) -> String,
+    pub no_library: fn(&str, &str) -> String,
+    pub spawn_failed: fn(&str, &str) -> String,
+    pub not_ready: fn(u64) -> String,
+    pub exited: fn(&str) -> String,
+    pub not_started: fn(&str) -> String,
+    /// The server answers but is older than this app (no `api` in its health answer, or a lower one).
+    pub too_old: fn(&str, &str) -> String,
+}
+
+pub struct Remote {
+    pub enter_address: fn(&str) -> String,
+    pub bad_address: fn(&str) -> String,
+    pub http_only: &'static str,
+    pub no_host: fn(&str) -> String,
+    pub no_credentials: &'static str,
+    pub unresolved: fn(&str) -> String,
+    pub unresolved_short: fn(&str) -> String,
+    pub public_http: fn(&str) -> String,
+    pub receive_failed: fn(&str, u16, &str) -> String,
+    pub connect_failed: fn(&str, u16) -> String,
+    pub local_network: &'static str,
+    pub not_https: fn(&str, u16, &str) -> String,
+    pub untrusted: fn(&str, &str) -> String,
+    pub tls_failed: fn(&str, u16, &str) -> String,
+    pub redirected: fn(&str, &str) -> String,
+    pub not_easy_study: fn(&str, u16) -> String,
+    pub code_needed: &'static str,
+    pub code_wrong: &'static str,
+}
+
+pub struct Main {
+    pub change_connection: &'static str,
+    pub connected_local: &'static str,
+    pub connected_remote: fn(&str) -> String,
+    pub lectures: fn(usize) -> String,
+    pub no_lectures: &'static str,
+    pub loading: &'static str,
+    pub load_failed: fn(&str) -> String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picks_the_first_language_it_has() {
+        let tags = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(pick(&tags(&["ja-JP", "en-US", "ko-KR"])), Lang::En);
+        assert_eq!(pick(&tags(&["ko-KR", "en-US"])), Lang::Ko);
+        assert_eq!(pick(&tags(&["ja-JP"])), FALLBACK);
+        assert_eq!(pick(&tags(&[])), DEFAULT);
+        assert_eq!(pick(&tags(&["", "*"])), DEFAULT);
+        assert_eq!(Lang::of_tag("ko_KR.UTF-8"), Some(Lang::Ko));
+        assert_eq!(Lang::of_tag("en@euro"), Some(Lang::En));
+    }
+
+    #[test]
+    fn posix_locales() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| move |name: &str| pairs.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string());
+        assert_eq!(locale_languages(env(&[("LANG", "ko_KR.UTF-8")])), ["ko_KR.UTF-8"]);
+        assert_eq!(locale_languages(env(&[("LANGUAGE", "en:ko"), ("LANG", "ko_KR.UTF-8")])), ["en", "ko", "ko_KR.UTF-8"]);
+        assert_eq!(locale_languages(env(&[("LANGUAGE", "ko"), ("LC_ALL", "C")])), ["C"]);
+        assert_eq!(locale_languages(env(&[])), ["C"]);
+    }
+
+    #[test]
+    fn tests_run_in_korean_unless_a_thread_switches() {
+        assert_eq!(lang(), Lang::Ko);
+        assert_eq!(msg().common.cancel, "취소");
+        with_lang(Lang::En, || assert_eq!(msg().common.cancel, "Cancel"));
+        assert_eq!(lang(), Lang::Ko);
+    }
+}

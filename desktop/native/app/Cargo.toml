@@ -1,0 +1,24 @@
+[package]
+name = "easy-study"
+version = "0.0.0"
+description = "easy-study: lecture PDFs with an LLM tutor (the native desktop app, DESIGN §30)"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "easy-study"
+path = "src/main.rs"
+
+[dependencies]
+gpui-kit.workspace = true
+es-i18n.workspace = true
+es-shell.workspace = true
+es-api.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true
+futures = "0.3"
+
+[build-dependencies]
+serde_json.workspace = true
