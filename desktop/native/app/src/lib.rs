@@ -1,0 +1,67 @@
+//! easy-study, the native desktop app (DESIGN §30): one window, first the chooser (where the server runs: this
+//! computer or another one, DESIGN §19), then the app on that server. The window is GPUI through gpui-kit; what
+//! happens around it (settings, folders, the bundled server, the API) is in crates/. A library, so that the UI tests
+//! (tests/ui.rs) build the same views; src/main.rs only calls `run`.
+
+pub mod app;
+pub mod chooser;
+pub mod images;
+pub mod library;
+pub mod state;
+pub mod viewer;
+pub mod workspace;
+
+use gpui_kit::*;
+
+/// The app's identifier: its settings, data and log folders. Without ES_IDENTIFIER a build is the trial app
+/// (`dev.easystudy.desktop.next`), which never touches the installed app's library or settings.
+pub const IDENTIFIER: &str = match option_env!("ES_IDENTIFIER") {
+    Some(id) => id,
+    None => "dev.easystudy.desktop.next",
+};
+/// The app's version (package.json, build.rs).
+pub const VERSION: &str = env!("ES_VERSION");
+
+actions!(easy_study, [Quit, ChangeConnection]);
+
+/// The app: its window, until it is closed.
+pub fn run() {
+    // The user's PATH (their login shell) for the server and the CLIs it runs: resolved while the window opens.
+    es_shell::pathenv::start_resolving();
+    let dirs = es_shell::Dirs::for_app(IDENTIFIER);
+    es_shell::config::rotate(&dirs.log_dir().join("shell.log"), 1024 * 1024);
+    es_shell::pathenv::use_cache(dirs.config_dir().join("path-cache.txt"));
+    es_shell::config::log(&dirs, &format!("easy-study {VERSION} (native) {IDENTIFIER}; language {}", es_i18n::describe()));
+
+    gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
+        gpui_kit::init(cx);
+        let images = images::ServerImages::new();
+        cx.set_http_client(images.clone());
+        viewer::bind_keys(cx);
+        cx.on_action(|_: &Quit, cx| cx.quit());
+        #[cfg(target_os = "macos")]
+        cx.bind_keys([KeyBinding::new("cmd-q", Quit, None), KeyBinding::new("cmd-shift-k", ChangeConnection, None)]);
+        #[cfg(not(target_os = "macos"))]
+        cx.bind_keys([KeyBinding::new("ctrl-q", Quit, None), KeyBinding::new("ctrl-shift-k", ChangeConnection, None)]);
+        let m = es_i18n::msg();
+        cx.set_menus(vec![
+            Menu { name: "easy-study".into(), disabled: false, items: vec![MenuItem::action(m.main.change_connection, ChangeConnection), MenuItem::separator(), MenuItem::action("Quit", Quit)] },
+        ]);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(840.)), cx))),
+            window_min_size: Some(size(px(480.), px(400.))),
+            titlebar: Some(TitlebarOptions { title: Some("easy-study".into()), ..Default::default() }),
+            app_id: Some(IDENTIFIER.into()),
+            ..Default::default()
+        };
+        let dirs = dirs.clone();
+        gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| app::EasyStudy::new(dirs, images, window, cx))).detach_and_log_err(cx);
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+        cx.activate(true);
+    });
+}

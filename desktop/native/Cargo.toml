@@ -1,7 +1,7 @@
 # The native GPUI app that replaces the web UI and the Tauri shell (DESIGN §30).
 # - app/: the app itself (package and binary `easy-study`);
-# - crates/: what it is made of without GPUI — es-i18n (its texts), es-shell (settings, folders, the local server),
-#   es-api (the server's HTTP API);
+# - crates/: what it is made of without GPUI — es-core (the server's JSON and the pure logic of the web client),
+#   es-i18n (its texts), es-shell (settings, folders, the local server), es-api (the server's HTTP API);
 # - spikes/: the P1 experiments that decided the move; xtask/: packaging and signing.
 [workspace]
 resolver = "3"
@@ -15,12 +15,15 @@ publish = false
 [workspace.dependencies]
 # gpui comes only through gpui-kit (one pinned gpui snapshot); exact pins, upgraded in their own sessions.
 gpui-kit = "=0.13.0"
+es-core = { path = "crates/es-core" }
 es-i18n = { path = "crates/es-i18n" }
 es-shell = { path = "crates/es-shell" }
 es-api = { path = "crates/es-api" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"
+# Dates in the user's time zone (gpui-kit already builds it).
+jiff = "1.1"
 dirs = "6"
 libc = "0.2"
 

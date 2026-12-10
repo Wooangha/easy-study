@@ -2995,7 +2995,8 @@ The server adds:
 ### The native app (desktop/native, being built)
 
 - A Cargo workspace with its own Rust (rust-toolchain.toml) and gpui through gpui-kit only, pinned exactly: `app/`
-  (package and binary `easy-study`, the window), `crates/es-i18n` (its texts, Korean and English, in the OS's
+  (package and binary `easy-study`, the window), `crates/es-core` (the server's JSON types and the web client's pure
+  logic, ported function by function), `crates/es-i18n` (its texts, Korean and English, in the OS's
   language as §27), `crates/es-shell` (desktop.json, the folders, the user's PATH, the bundled server — the Tauri
   shell's config.rs / pathenv.rs / server.rs without Tauri), `crates/es-api` (the HTTP client: ureq with rustls and the
   OS's certificate verifier, server-sent events, "다른 컴퓨터에 연결"), `spikes/` (P1), `xtask/` (packaging, signing).
@@ -3006,6 +3007,20 @@ The server adds:
 - The window starts on the chooser (§19) or connects right away with the saved choice; `autoConnectPending` brings the
   chooser back after a launch that ended right after connecting, as in the Tauri app. A server whose health answer has
   no `api`, or a lower one than the app's, is refused with a message (update that computer's easy-study).
+- Logic ported from the web client gives the TypeScript's own answers: scripts/native-golden.ts runs the TypeScript
+  (web/src/lib/libraryLayout.ts, shared/courseUnits.ts, shared/layoutRevision.ts) over a grid of inputs and writes
+  `crates/es-core/tests/golden/library.json`; `crates/es-core/tests/golden.rs` checks the Rust against it (about 2,700
+  answers), and tests/native-golden.test.ts fails when the file is not what the script writes now (after a change to
+  the TypeScript: `node scripts/native-golden.ts --write`, then make the Rust agree).
+- Slide images go through GPUI's own image loading (`img(url)`): the app's HTTP client (app/src/images.rs) fetches only
+  URLs of the server it is connected to, with its credentials, and refuses any other. The viewer keeps the last 12
+  decoded slides (the P1 spike's bounded cache); the library's thumbnails stay cached.
+- What the web client kept in localStorage per server (the chosen course, folded groups and sections, the lecture open
+  last, the slide each lecture was left at) is `ui-state.json` in the app's data folder, per server (`local` for this
+  computer's). The library opens on the chosen course, else the first of the arrangement; the lecture open last is
+  reopened at launch, as in the web client.
 - Tests: `cargo test` in desktop/native — the shell's and the client's logic, `crates/es-api/tests/contract.rs` (the
-  fixtures above read and written back unchanged), and `app/tests/local_server.rs` (the bundled server of
-  desktop/resources started, asked and stopped as the app does).
+  fixtures above read and written back unchanged), `app/tests/local_server.rs` (the bundled server of
+  desktop/resources started, asked and stopped as the app does) and `app/tests/ui.rs`: the app's screens drawn without
+  a window on the screen (GPUI's headless renderer) against the bundled server with a library made for the test —
+  `ES_UI_SNAPSHOTS=<dir>` writes each screen there as a PNG.

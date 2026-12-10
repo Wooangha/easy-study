@@ -1,0 +1,9 @@
+//! What the native app knows without a window or a network: the server's JSON (shared/types.ts) and the pure logic
+//! the web client had for it, ported function by function and checked against the TypeScript's own answers
+//! (tests/golden, written by scripts/native-golden.ts).
+
+pub mod layout;
+pub mod revision;
+pub mod types;
+pub mod units;
+pub mod zoom;

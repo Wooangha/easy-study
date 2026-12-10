@@ -1,0 +1,13 @@
+[package]
+name = "es-core"
+version = "0.0.0"
+description = "The native app's pure logic: the server's JSON types (shared/types.ts) and what the web client computed from them"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

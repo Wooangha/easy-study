@@ -156,3 +156,121 @@ pub struct MathRendered {
 /// shared/types.ts MATH_MAX_ITEMS / MATH_MAX_TEX_CHARS.
 pub const MATH_MAX_ITEMS: usize = 200;
 pub const MATH_MAX_TEX_CHARS: usize = 10_000;
+
+// --- the library's organisation (DESIGN §18) ----------------------------------------------------------------------
+
+/// A course ("과목"): an ordered folder of lectures (GET /api/courses).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Course {
+    pub id: String,
+    pub title: String,
+    pub created_at: String,
+    /// Lecture order: the lectures in no unit first, then each unit's lectures in unit order.
+    pub doc_ids: Vec<String>,
+    /// Its units (섹션), in display order; empty = a plain list.
+    pub units: Vec<CourseUnit>,
+}
+
+/// A unit (섹션) of a course: a named, collapsible section of its lecture list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CourseUnit {
+    pub id: String,
+    pub title: String,
+    pub doc_ids: Vec<String>,
+}
+
+/// A group of courses (and of groups), e.g. a semester.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CourseGroup {
+    pub id: String,
+    pub title: String,
+    pub created_at: String,
+    /// Courses and groups in this group, in display order.
+    pub items: Vec<LayoutItem>,
+}
+
+/// One entry of the library order (the top level or a group's items).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "type", content = "id", rename_all = "camelCase")]
+pub enum LayoutItem {
+    Group(String),
+    Course(String),
+}
+
+impl LayoutItem {
+    pub fn id(&self) -> &str {
+        match self {
+            LayoutItem::Group(id) | LayoutItem::Course(id) => id,
+        }
+    }
+}
+
+/// GET /api/layout — normalised: every existing course and every group appears exactly once.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryLayout {
+    /// Every group, nested ones too, in display order (a group before what it holds).
+    pub groups: Vec<CourseGroup>,
+    /// Top-level order of groups and ungrouped courses.
+    pub order: Vec<LayoutItem>,
+}
+
+/// PUT /api/layout — the full arrangement.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PutLayoutRequest {
+    pub groups: Vec<PutLayoutGroup>,
+    pub order: Vec<LayoutItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_revision: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PutLayoutGroup {
+    pub id: String,
+    pub items: Vec<LayoutItem>,
+}
+
+/// POST /api/courses.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateCourseRequest {
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<String>,
+}
+
+/// POST /api/groups.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateGroupRequest {
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub course_ids: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+}
+
+/// PATCH /api/groups/:id.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateGroupRequest {
+    pub title: String,
+}
+
+/// PATCH /api/courses/:id — every field optional; `base*` make the server refuse (409) a change made from stale data.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCourseRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doc_ids: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_doc_ids: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub units: Option<Vec<CourseUnit>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_units: Option<Vec<CourseUnit>>,
+}

@@ -207,6 +207,12 @@ pub struct Texts {
     pub remote: Remote,
     /// The window once connected.
     pub main: Main,
+    /// The library: courses, groups, units (섹션) and lectures (DESIGN §18).
+    pub org: Org,
+    /// A lecture's slides.
+    pub viewer: Viewer,
+    /// Dates.
+    pub format: Format,
 }
 
 pub struct Common {
@@ -316,9 +322,62 @@ pub struct Main {
     pub load_failed: fn(&str) -> String,
 }
 
+pub struct Org {
+    pub courses: &'static str,
+    pub uncategorized: &'static str,
+    pub lecture_count: fn(usize) -> String,
+    /// What a group holds: its groups (when any) and the courses in it at any depth.
+    pub group_contents: fn(usize, usize) -> String,
+    pub group_empty: &'static str,
+    pub slide_count: fn(u32) -> String,
+    pub uploaded_on: fn(&str) -> String,
+    pub converting: &'static str,
+    pub failed: &'static str,
+    pub processing_error: &'static str,
+    pub converting_slides: fn(u32, u32) -> String,
+    pub analyzing_pdf: &'static str,
+    pub digest_ready: &'static str,
+    pub digest_running: &'static str,
+    pub digest_partial: &'static str,
+    pub course_empty: &'static str,
+    pub unit_empty: &'static str,
+    pub uncategorized_empty: &'static str,
+    pub no_docs_yet: &'static str,
+    pub course_hint: &'static str,
+    pub load_failed: fn(&str) -> String,
+    pub layout_failed: fn(&str) -> String,
+    pub back_to_library: &'static str,
+}
+
+pub struct Viewer {
+    /// The zoom button at "fit width".
+    pub fit: &'static str,
+}
+
+pub struct Format {
+    /// "2026.9.21" (year, month 1-12, day).
+    pub date: fn(i16, i8, i8) -> String,
+}
+
+/// The local date of an ISO 8601 timestamp ("2026-09-21T03:00:00.000Z"), "" when it is not one.
+pub fn format_date(iso: &str) -> String {
+    let Ok(ts) = iso.parse::<jiff::Timestamp>() else { return String::new() };
+    let date = ts.to_zoned_datetime(jiff::tz::TimeZone::system()).date();
+    (msg().format.date)(date.year(), date.month(), date.day())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dates_in_each_language() {
+        assert_eq!((texts(Lang::Ko).format.date)(2026, 9, 21), "2026.9.21");
+        assert_eq!((texts(Lang::En).format.date)(2026, 9, 21), "Sep 21, 2026");
+        assert_eq!(format_date("not a date"), "");
+        // Noon UTC is the same day in every time zone from UTC-11 to UTC+11.
+        assert_eq!(format_date("2026-09-21T12:00:00.000Z"), "2026.9.21");
+    }
 
     #[test]
     fn picks_the_first_language_it_has() {

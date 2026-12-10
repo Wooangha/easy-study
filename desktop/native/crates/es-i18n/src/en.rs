@@ -135,4 +135,39 @@ pub static TEXTS: Texts = Texts {
         loading: "Loading…",
         load_failed: |e| format!("Couldn't load: {e}"),
     },
+    org: Org {
+        courses: "Courses",
+        uncategorized: "Uncategorized",
+        lecture_count: |n| if n == 1 { "1 lecture".to_string() } else { format!("{n} lectures") },
+        group_contents: |groups, courses| {
+            let c = if courses == 1 { "1 course".to_string() } else { format!("{courses} courses") };
+            if groups == 0 { c } else if groups == 1 { format!("1 group · {c}") } else { format!("{groups} groups · {c}") }
+        },
+        group_empty: "Empty",
+        slide_count: |n| if n == 1 { "1 slide".to_string() } else { format!("{n} slides") },
+        uploaded_on: |date| format!("uploaded {date}"),
+        converting: "Converting",
+        failed: "Failed",
+        processing_error: "Something went wrong while processing it",
+        converting_slides: |done, total| format!("Converting slides {done} / {total}"),
+        analyzing_pdf: "Analyzing the PDF…",
+        digest_ready: "Digest",
+        digest_running: "Making digest",
+        digest_partial: "Partial digest",
+        course_empty: "No lectures yet.",
+        unit_empty: "This section is empty.",
+        uncategorized_empty: "No uncategorized lectures.",
+        no_docs_yet: "No documents yet. Upload the PDF of your lecture slides.",
+        course_hint: "Put lectures in a course and the LLM knows the earlier ones when it explains the next.",
+        load_failed: |e| format!("Couldn't load the courses: {e}"),
+        layout_failed: |e| format!("Couldn't load the arrangement of the courses (groups, order), so they're shown in the order they were made: {e}"),
+        back_to_library: "Library",
+    },
+    viewer: Viewer { fit: "Fit" },
+    format: Format {
+        date: |y, m, d| {
+            const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+            format!("{} {d}, {y}", MONTHS[(m.clamp(1, 12) - 1) as usize])
+        },
+    },
 };

@@ -6,6 +6,10 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[lib]
+name = "easy_study"
+path = "src/lib.rs"
+
 [[bin]]
 name = "easy-study"
 path = "src/main.rs"
@@ -15,10 +19,21 @@ gpui-kit.workspace = true
 es-i18n.workspace = true
 es-shell.workspace = true
 es-api.workspace = true
+es-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 url.workspace = true
 futures = "0.3"
+anyhow = "1"
+
+[dev-dependencies]
+# The headless renderer and HeadlessAppContext for tests/ui.rs.
+gpui-kit = { workspace = true, features = ["test-support"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[[test]]
+name = "ui"
+harness = false
 
 [build-dependencies]
 serde_json.workspace = true

@@ -12,7 +12,8 @@
 
 pub mod remote;
 pub mod sse;
-pub mod types;
+
+pub use es_core::types;
 
 use std::io::Read;
 use std::time::Duration;
@@ -32,6 +33,8 @@ pub const SESSION_COOKIE: &str = "es_session";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
 /// A plain request (not a stream, not an upload).
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// An upload (a lecture PDF of up to a few hundred MB on a slow network).
+const UPLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// The largest answer read into memory (a slide image is well below).
 const MAX_BODY: u64 = 256 * 1024 * 1024;
 
@@ -137,8 +140,26 @@ impl Client {
         Ok((parts, bytes))
     }
 
+    /// The answer's bytes (a slide image, a file): any content type.
     pub fn get_bytes(&self, path: &str) -> Result<Vec<u8>> {
-        Ok(self.call(self.request(Method::GET, path, Vec::new(), None)?)?.1)
+        let mut request = self.request(Method::GET, path, Vec::new(), None)?;
+        request.headers_mut().insert("Accept", http::HeaderValue::from_static("*/*"));
+        Ok(self.call(request)?.1)
+    }
+
+    /// The path of a URL of this server ("/api/docs/…?w=1000"), None for any other URL: what may be fetched with the
+    /// app's credentials.
+    pub fn path_of(&self, url: &str) -> Option<String> {
+        let parsed = Url::parse(url).ok()?;
+        if parsed.origin() != self.origin.origin() {
+            return None;
+        }
+        let mut path = parsed.path().to_string();
+        if let Some(query) = parsed.query() {
+            path.push('?');
+            path.push_str(query);
+        }
+        Some(path)
     }
 
     pub fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
@@ -149,6 +170,12 @@ impl Client {
     pub fn send_json<B: Serialize, T: DeserializeOwned>(&self, method: Method, path: &str, body: &B) -> Result<T> {
         let bytes = serde_json::to_vec(body).map_err(|e| ApiError::Decode(e.to_string()))?;
         let (_, answer) = self.call(self.request(method, path, bytes, Some("application/json"))?)?;
+        decode(if answer.is_empty() { b"null" } else { &answer })
+    }
+
+    /// A request without a body (DELETE, a POST that takes none), a JSON answer (204: `null`).
+    pub fn send_empty<T: DeserializeOwned>(&self, method: Method, path: &str) -> Result<T> {
+        let (_, answer) = self.call(self.request(method, path, Vec::new(), None)?)?;
         decode(if answer.is_empty() { b"null" } else { &answer })
     }
 
@@ -202,9 +229,67 @@ impl Client {
         self.get_json("/api/docs")
     }
 
+    /// Uploads a lecture PDF (POST /api/docs, the raw bytes; its title comes from `file_name`): converted in the
+    /// background, `status` "processing" until it is done.
+    pub fn upload_doc(&self, pdf: Vec<u8>, file_name: &str) -> Result<DocMeta> {
+        let mut request = self.request(Method::POST, "/api/docs", pdf, Some("application/pdf"))?;
+        let name = http::HeaderValue::from_str(&segment(file_name)).map_err(|e| ApiError::Transport(e.to_string()))?;
+        request.headers_mut().insert("X-Filename", name);
+        let request = self.agent.configure_request(request).timeout_global(Some(UPLOAD_TIMEOUT)).build();
+        let response = self.agent.run(request).map_err(|e| transport(&self.origin, e))?;
+        let (parts, mut body) = response.into_parts();
+        let bytes = body.with_config().limit(MAX_BODY).read_to_vec().map_err(|e| transport(&self.origin, e))?;
+        check_status(parts.status.as_u16(), &bytes)?;
+        decode(&bytes)
+    }
+
+    pub fn doc(&self, doc_id: &str) -> Result<DocMeta> {
+        self.get_json(&format!("/api/docs/{}", segment(doc_id)))
+    }
+
     pub fn math(&self, items: Vec<MathRequestItem>) -> Result<Vec<MathResult>> {
         let answer: MathResponse = self.send_json(Method::POST, "/api/math", &MathRequest { items })?;
         Ok(answer.results)
+    }
+
+    // The library's organisation (DESIGN §18).
+
+    pub fn courses(&self) -> Result<Vec<Course>> {
+        self.get_json("/api/courses")
+    }
+
+    pub fn layout(&self) -> Result<LibraryLayout> {
+        self.get_json("/api/layout")
+    }
+
+    /// 409 when `base_revision` is not the server's arrangement any more.
+    pub fn put_layout(&self, request: &PutLayoutRequest) -> Result<LibraryLayout> {
+        self.send_json(Method::PUT, "/api/layout", request)
+    }
+
+    pub fn create_course(&self, request: &CreateCourseRequest) -> Result<Course> {
+        self.send_json(Method::POST, "/api/courses", request)
+    }
+
+    /// 409 when `base_doc_ids` / `base_units` are not the course's any more.
+    pub fn update_course(&self, course_id: &str, request: &UpdateCourseRequest) -> Result<Course> {
+        self.send_json(Method::PATCH, &format!("/api/courses/{}", segment(course_id)), request)
+    }
+
+    pub fn delete_course(&self, course_id: &str) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/api/courses/{}", segment(course_id)))
+    }
+
+    pub fn create_group(&self, request: &CreateGroupRequest) -> Result<CourseGroup> {
+        self.send_json(Method::POST, "/api/groups", request)
+    }
+
+    pub fn update_group(&self, group_id: &str, request: &UpdateGroupRequest) -> Result<CourseGroup> {
+        self.send_json(Method::PATCH, &format!("/api/groups/{}", segment(group_id)), request)
+    }
+
+    pub fn delete_group(&self, group_id: &str) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/api/groups/{}", segment(group_id)))
     }
 
     /// Logs in with the access code: the new session's token. 401: a wrong code (the server's message).
@@ -227,6 +312,35 @@ impl Client {
 }
 
 /// The token of a `Set-Cookie: es_session=<token>; …` (an empty one clears the cookie: None).
+/// A path segment (an id), percent-encoded.
+pub fn segment(text: &str) -> String {
+    url::form_urlencoded::byte_serialize(text.as_bytes()).collect::<String>().replace('+', "%20")
+}
+
+/// The URL paths of a lecture's slide images (web/src/api.ts), with `v=` its deck revision (DocMeta.deck_rev, left
+/// out at 0): the server caches them for good, and a new version of the PDF changes it.
+pub mod slide_path {
+    use super::segment;
+
+    fn versioned(path: String, deck_rev: u32) -> String {
+        if deck_rev == 0 { path } else { format!("{path}{}v={deck_rev}", if path.contains('?') { '&' } else { '?' }) }
+    }
+
+    /// The widths of the WebP display renditions (server/assets.ts VIEW_WIDTHS).
+    pub const VIEW_WIDTHS: [u32; 2] = [1000, 1600];
+
+    /// The display rendition of slide `slide` (1-based) at least `min_width` pixels wide, if any is.
+    pub fn view(doc_id: &str, deck_rev: u32, slide: u32, min_width: f32) -> String {
+        let width = VIEW_WIDTHS.into_iter().find(|w| *w as f32 >= min_width).unwrap_or(VIEW_WIDTHS[VIEW_WIDTHS.len() - 1]);
+        versioned(format!("/api/docs/{}/view/{slide}.webp?w={width}", segment(doc_id)), deck_rev)
+    }
+
+    /// The 240 px thumbnail.
+    pub fn thumb(doc_id: &str, deck_rev: u32, slide: u32) -> String {
+        versioned(format!("/api/docs/{}/thumbs/{slide}.webp", segment(doc_id)), deck_rev)
+    }
+}
+
 pub fn session_token(set_cookie: &str) -> Option<String> {
     let first = set_cookie.split(';').next()?.trim();
     let (name, value) = first.split_once('=')?;
@@ -255,6 +369,20 @@ fn transport(origin: &Url, err: ureq::Error) -> ApiError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slide_paths_and_what_may_be_fetched() {
+        assert_eq!(slide_path::view("os-5", 0, 3, 800.0), "/api/docs/os-5/view/3.webp?w=1000");
+        assert_eq!(slide_path::view("os-5", 2, 3, 1200.0), "/api/docs/os-5/view/3.webp?w=1600&v=2");
+        assert_eq!(slide_path::view("os-5", 0, 3, 3000.0), "/api/docs/os-5/view/3.webp?w=1600");
+        assert_eq!(slide_path::thumb("os-5", 1, 1), "/api/docs/os-5/thumbs/1.webp?v=1");
+        assert_eq!(segment("a b/c"), "a%20b%2Fc");
+        let client = Client::new(Url::parse("http://127.0.0.1:5400/").unwrap(), Auth::Bearer("x".into()), "0");
+        assert_eq!(client.path_of("http://127.0.0.1:5400/api/docs/a/view/1.webp?w=1000").as_deref(), Some("/api/docs/a/view/1.webp?w=1000"));
+        assert_eq!(client.path_of("http://127.0.0.1:5401/api/docs"), None);
+        assert_eq!(client.path_of("https://127.0.0.1:5400/api/docs"), None);
+        assert_eq!(client.path_of("http://example.com/api/docs"), None);
+    }
 
     #[test]
     fn session_cookies() {

@@ -1,13 +1,14 @@
 //! The window's root: where the app is connected, and the two screens (the chooser, chooser.rs; the app on a server,
-//! home.rs). Work that blocks (the server's start, the network) runs on the background executor; its results come
+//! workspace.rs). Work that blocks (the server's start, the network) runs on the background executor; its results come
 //! back to this entity, tagged with the attempt they belong to (`attempt`), so a late answer of an abandoned attempt
 //! changes nothing.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use es_api::remote;
-use es_api::{Auth, Client, DocMeta, HealthResponse};
+use es_api::{Auth, Client, HealthResponse};
 use es_shell::config::{self, Config, Theme};
 use es_shell::server::{self, Event, LocalServer, StartOptions};
 use es_shell::{Dirs, sessions};
@@ -16,6 +17,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{Theme as KitTheme, ThemeMode};
 use gpui_kit::*;
 
+use crate::images::ServerImages;
+use crate::workspace::Workspace;
 use crate::{ChangeConnection, VERSION};
 
 /// A remembered connection that stayed up this long was not what brought the app down.
@@ -25,21 +28,6 @@ const AUTO_CONNECT_SETTLED: Duration = Duration::from_secs(30);
 pub enum Mode {
     Local,
     Remote,
-}
-
-/// Where the app is connected.
-pub struct Connection {
-    pub client: Client,
-    pub health: HealthResponse,
-    /// None: this computer's server.
-    pub remote: Option<String>,
-    pub docs: Docs,
-}
-
-pub enum Docs {
-    Loading,
-    Loaded(Vec<DocMeta>),
-    Failed(String),
 }
 
 /// A library folder the user picked that does not look like a library: used only after "이 폴더 쓰기".
@@ -68,7 +56,10 @@ pub struct EasyStudy {
     pub local_url: Option<(String, bool)>,
     /// A port the server could not bind this launch.
     avoid_port: Option<u16>,
-    pub connection: Option<Connection>,
+    /// The app on the server it is connected to.
+    pub connection: Option<Entity<Workspace>>,
+    /// Slide images come through it (GPUI's HTTP client), from the connected server only.
+    images: Arc<ServerImages>,
     /// The connection attempt the background work belongs to.
     attempt: u64,
     /// This connection was opened at launch from the saved choice.
@@ -77,7 +68,7 @@ pub struct EasyStudy {
 }
 
 impl EasyStudy {
-    pub fn new(dirs: Dirs, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(dirs: Dirs, images: Arc<ServerImages>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let m = es_i18n::msg();
         let config = config::load(&dirs);
         let url = cx.new(|cx| InputState::new(window, cx).placeholder(remote::URL_EXAMPLE));
@@ -112,6 +103,7 @@ impl EasyStudy {
             local_url: None,
             avoid_port: None,
             connection: None,
+            images,
             attempt: 0,
             auto_connect: false,
             _subs: subs,
@@ -368,7 +360,9 @@ impl EasyStudy {
     fn connected(&mut self, client: Client, health: HealthResponse, remote: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.busy = None;
         self.error = None;
-        self.connection = Some(Connection { client, health, remote, docs: Docs::Loading });
+        let images = self.images.clone();
+        let ui_file = self.dirs.data_dir().join("ui-state.json");
+        self.connection = Some(cx.new(|cx| Workspace::new(client, health, remote, &images, ui_file, window, cx)));
         if std::mem::take(&mut self.auto_connect) {
             let dirs = self.dirs.clone();
             cx.spawn(async move |_, cx| {
@@ -377,31 +371,7 @@ impl EasyStudy {
             })
             .detach();
         }
-        self.reload_docs(window, cx);
         cx.notify();
-    }
-
-    pub fn reload_docs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(conn) = &mut self.connection else { return };
-        conn.docs = Docs::Loading;
-        let client = conn.client.clone();
-        let attempt = self.attempt;
-        cx.spawn_in(window, async move |this, cx| {
-            let docs = cx.background_executor().spawn(async move { client.docs() }).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.attempt != attempt {
-                    return;
-                }
-                if let Some(conn) = &mut this.connection {
-                    conn.docs = match docs {
-                        Ok(docs) => Docs::Loaded(docs),
-                        Err(e) => Docs::Failed(e.to_string()),
-                    };
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     /// An attempt failed: the chooser, with the error.
@@ -410,6 +380,7 @@ impl EasyStudy {
         self.busy = None;
         self.error = Some(message);
         self.connection = None;
+        self.images.set_client(None);
         self.auto_connect = false;
         cx.notify();
     }
@@ -419,8 +390,9 @@ impl EasyStudy {
         self.attempt += 1;
         self.busy = None;
         if let Some(conn) = self.connection.take() {
-            self.mode = if conn.remote.is_some() { Mode::Remote } else { Mode::Local };
+            self.mode = if conn.read(cx).remote.is_some() { Mode::Remote } else { Mode::Local };
         }
+        self.images.set_client(None);
         cx.notify();
     }
 
@@ -485,7 +457,10 @@ impl EasyStudy {
 
 impl Render for EasyStudy {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = if self.connection.is_some() { self.render_home(window, cx).into_any_element() } else { self.render_chooser(window, cx).into_any_element() };
+        let body = match &self.connection {
+            Some(workspace) => workspace.clone().into_any_element(),
+            None => self.render_chooser(window, cx).into_any_element(),
+        };
         div()
             .id("easy-study")
             .key_context("EasyStudy")
