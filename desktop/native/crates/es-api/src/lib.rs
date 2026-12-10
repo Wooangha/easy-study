@@ -10,6 +10,7 @@
 //!
 //! The native client sends no Origin header, so the server's cross-site check (meant for browsers) lets it through.
 
+pub mod recordings;
 pub mod remote;
 pub mod sse;
 
@@ -36,7 +37,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// An upload (a lecture PDF of up to a few hundred MB on a slow network).
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// The largest answer read into memory (a slide image is well below).
-const MAX_BODY: u64 = 256 * 1024 * 1024;
+pub(crate) const MAX_BODY: u64 = 256 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Auth {

@@ -12,8 +12,13 @@ es-i18n.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 url.workspace = true
+# Retry-After as an HTTP date.
+jiff.workspace = true
 # HTTP: blocking (the app runs requests off its UI thread), rustls (no OpenSSL to depend on; aws-lc-rs, which
 # tauri-bundler's ureq builds too) and the operating system's own certificate verifier and trust store, as the
 # WebView used. rustls itself only for its error types (remote.rs tells TLS failures apart).
 ureq = { version = "3.6", default-features = false, features = ["rustls", "platform-verifier", "gzip"] }
 rustls = { version = "0.23", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+tempfile = "3"

@@ -2725,9 +2725,11 @@ version = "0.0.0"
 dependencies = [
  "es-core",
  "es-i18n",
+ "jiff 1.1.1",
  "rustls",
  "serde",
  "serde_json",
+ "tempfile",
  "ureq",
  "url",
 ]
