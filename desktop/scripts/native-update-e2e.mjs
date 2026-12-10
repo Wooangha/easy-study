@@ -11,7 +11,11 @@
 // Tauri app wrote.
 //   macOS: the .app.tar.gz. Linux: the AppImage, run with APPIMAGE_EXTRACT_AND_RUN=1 (no FUSE; xvfb-run in CI).
 //   Windows: the NSIS installer, installed silently into the work folder first (/S /D=…); the update runs it as the
-//   app does and it starts the new version. It leaves the installer's uninstall entry and shortcuts: CI only.
+//   app does and it starts the new version (/R: nsis_tauri_utils::RunAsUser). On an elevated runner (CI) RunAsUser
+//   starts it with explorer's token and the user profile's environment, without this test's variables: that copy
+//   runs without =update, in the default folders. So when no verdict comes, the test waits for the installer, ends
+//   that copy and starts the installed program itself in the test's folders, where the update wrote updatedFrom.
+//   It leaves the installer's uninstall entry and shortcuts: CI only.
 //   node desktop/scripts/native-update-e2e.mjs [--from-tauri] [--target <triple>] [--port 8778] [--work <dir>]
 //     [--keep] [--appimage-runtime <file>] (Linux)
 import { spawn, spawnSync } from 'node:child_process';
@@ -112,6 +116,8 @@ function install(bundle, installed) {
   if (r.status !== 0) throw new Error(`the installer of ${path.basename(bundle)} failed (${r.status})`);
 }
 
+const uninstallerTime = (installed) => fs.statSync(path.join(installed, 'uninstall.exe'), { throwIfNoEntry: false })?.mtimeMs ?? null;
+
 const exeOf = (installed) => (mac ? path.join(installed, 'Contents', 'MacOS', EXE) : win ? path.join(installed, EXE) : installed);
 
 /** What is installed: the .app's version, the AppImage's (by its digest), Windows: the program's digest. */
@@ -123,10 +129,12 @@ function installedVersion(installed, versions) {
 }
 
 /** Runs the installed copy in =update mode; returns its exit code, its output and the verdict the copy it started wrote. */
-async function runUpdate({ installed, home, expectRelaunch }) {
-  fs.rmSync(home, { recursive: true, force: true });
-  fs.mkdirSync(path.join(home, 'config'), { recursive: true });
-  fs.writeFileSync(path.join(home, 'config', 'desktop.json'), '{"port":5391}\n');
+async function runUpdate({ installed, home, expectRelaunch, fresh = true }) {
+  if (fresh) {
+    fs.rmSync(home, { recursive: true, force: true });
+    fs.mkdirSync(path.join(home, 'config'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'config', 'desktop.json'), '{"port":5391}\n');
+  }
   const exe = exeOf(installed);
   const env = { ...process.env, EASY_STUDY_DESKTOP_SMOKE: 'update', EASY_STUDY_DESKTOP_HOME: home, EASY_STUDY_DESKTOP_SMOKE_TIMEOUT: '180' };
   if (linux) env.APPIMAGE_EXTRACT_AND_RUN = '1';
@@ -144,6 +152,25 @@ async function runUpdate({ installed, home, expectRelaunch }) {
     verdict = find();
   }
   return { code, out, verdict, log: fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '' };
+}
+
+/**
+ * Windows, after a run without a verdict: waits until the installer has replaced the program and written its
+ * uninstaller, then ends the copies of the installed program that run (the one the installer started).
+ */
+async function settleInstaller(installed, before) {
+  const exe = exeOf(installed);
+  const until = Date.now() + 120_000;
+  // NSIS keeps the packed program's own time: the uninstaller, written after the files, says the install is done.
+  const changed = () => fs.existsSync(exe) && sha256(exe).slice(0, 16) !== before.program && uninstallerTime(installed) !== before.uninstaller;
+  while (!changed() && Date.now() < until) await new Promise((r) => setTimeout(r, 1000));
+  if (!changed()) return false;
+  // .onInstSuccess runs after the files: give it time to start the app, then end that copy.
+  await new Promise((r) => setTimeout(r, 8000));
+  const ps = `Get-Process -Name easy-study -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq '${exe.replace(/'/g, "''")}' } | ForEach-Object { Write-Output "ending pid $($_.Id)"; Stop-Process -Id $_.Id -Force }`;
+  run('powershell', ['-NoProfile', '-Command', ps]);
+  await new Promise((r) => setTimeout(r, 2000));
+  return true;
 }
 
 async function main() {
@@ -191,7 +218,16 @@ async function main() {
     // 1. The update installs and the new copy says so.
     install(oldBundle, installed);
     const before = installedVersion(installed, sums);
-    const ok = await runUpdate({ installed, home: path.join(work, 'home'), expectRelaunch: true });
+    const uninstallerBefore = win ? uninstallerTime(installed) : null;
+    let ok = await runUpdate({ installed, home: path.join(work, 'home'), expectRelaunch: true });
+    if (win && !ok.verdict) {
+      console.log('update: no verdict from the copy the installer started (an elevated runner starts it without the test\'s environment)');
+      if (await settleInstaller(installed, { program: before, uninstaller: uninstallerBefore })) {
+        const again = await runUpdate({ installed, home: path.join(work, 'home'), expectRelaunch: false, fresh: false });
+        console.log(`update: the installed program started by the test: exit ${again.code}`);
+        ok = { ...ok, verdict: again.verdict, log: again.log, out: `${ok.out}\n--- started by the test ---\n${again.out}` };
+      } else console.log('update: the installer did not replace the program within 2 minutes');
+    }
     const now = installedVersion(installed, sums);
     console.log(`update: first copy exit ${ok.code}; ${ok.verdict ?? 'no verdict from the new copy'}; installed ${now} (was ${before})`);
     // Windows: the installer may end the first copy itself (it closes a running app before it replaces it).
