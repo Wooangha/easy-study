@@ -1003,6 +1003,9 @@ test('CI builds the recording tools for every target, ships them and checks them
   assert.match(ff, /ffmpeg\.mjs --source-bundle/);
   assert.match(ff, /name: easy-study-ffmpeg-source/);
   assert.match(wf, /release:[\s\S]*download-artifact@[0-9a-f]{40} # v[4-9][.\d]*\n\s+with:\n\s+pattern: easy-study-\*/);
+  // The native app's bundles carry the Tauri bundles' file names: they must stay out of the release until the switch.
+  assert.match(wf, /name: native-app-\$\{\{ matrix\.name \}\}/);
+  assert.doesNotMatch(wf, /name: easy-study-native/);
   const build = /\n {2}build:\n([\s\S]*?)\n {2}arch:/.exec(wf)?.[1];
   assert.ok(build, 'job build');
   assert.match(build, /needs: \[ffmpeg\]/);

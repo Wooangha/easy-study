@@ -612,9 +612,11 @@ jobs:
             if ($p.ExitCode -ne 0) { throw "native smoke ($mode) exited with $($p.ExitCode)" }
           }
           Get-ChildItem "desktop\native\target\${{ matrix.target }}\release\bundle\nsis\*.exe"
+      # Not "easy-study-*": the release job takes every artifact of that name, and the native bundles have the
+      # Tauri bundles' file names (they replace them only in the switch release).
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: easy-study-native-${{ matrix.name }}
+          name: native-app-${{ matrix.name }}
           path: |
             desktop/native/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
             desktop/native/target/${{ matrix.target }}/release/bundle/nsis/*.exe
