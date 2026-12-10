@@ -615,6 +615,10 @@ pub struct Annot {
     pub deleted_lecture: &'static str,
     pub too_many_links: fn(usize) -> String,
     pub recording_later: &'static str,
+    /// A memo's link to a moment of a recording, and "지금 재생 위치 연결" while one plays; the recording is gone.
+    pub play_moment: &'static str,
+    pub menu_link_now: fn(&str) -> String,
+    pub recording_missing: &'static str,
 }
 
 pub struct Memos {
@@ -1222,6 +1226,8 @@ pub struct Chat {
     // The side panel's tabs.
     pub tab: &'static str,
     pub notes_tab: &'static str,
+    pub recordings_tab: &'static str,
+    pub recordings_tab_title: &'static str,
     // ChatPanel: the empty states and the header.
     pub creating: &'static str,
     pub empty_title: &'static str,
