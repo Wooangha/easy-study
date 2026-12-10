@@ -69,6 +69,10 @@ pub fn run() {
             es_shell::instance::Claim::First(instance) => instance,
         },
     };
+    // The first launch after the update from the Tauri app takes over the web client's settings (state.rs).
+    if let Some(servers) = state::import_webview(&dirs.data_dir().join("ui-state.json"), &dirs.config_dir().join("webview-export.json")) {
+        es_shell::config::log(&dirs, &format!("took over the web client's settings ({servers} server(s))"));
+    }
 
     gpui_kit::application().with_assets(assets::AppAssets).run(move |cx| {
         gpui_kit::init(cx);
