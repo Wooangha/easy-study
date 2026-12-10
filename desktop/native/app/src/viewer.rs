@@ -125,6 +125,8 @@ pub struct Viewer {
     /// Where each text box and memo was drawn in the last frame, and the item menu's own size (to place it).
     pub item_boxes: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     pub(crate) menu_size: Rc<std::cell::Cell<Size<Pixels>>>,
+    /// A memo opened from the 메모 tab on a slide not loaded yet: unfolded once it is.
+    pub(crate) opening: Option<(u32, String)>,
 }
 
 impl EventEmitter<ViewerEvent> for Viewer {}
@@ -137,7 +139,11 @@ impl Viewer {
         window.focus(&focus, cx);
         let start = start.clamp(1, doc.page_count.max(1));
         let annotations = cx.new(|cx| Annotations::new(&doc, client.clone(), start, cx));
-        cx.observe(&annotations, |_, _, cx| cx.notify()).detach();
+        cx.observe(&annotations, |this: &mut Self, _, cx| {
+            this.unfold_opening(cx);
+            cx.notify();
+        })
+        .detach();
         let banner = doc.last_change.clone().filter(|_| banner);
         let badges = banner.as_ref().map(change_badges).unwrap_or_default();
         Viewer {
@@ -167,6 +173,7 @@ impl Viewer {
             editing: None,
             item_boxes: Rc::default(),
             menu_size: Rc::new(std::cell::Cell::new(size(px(360.), px(36.)))),
+            opening: None,
         }
     }
 

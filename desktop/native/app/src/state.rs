@@ -77,6 +77,24 @@ pub struct Layout {
     /// The 필기 tools' colors and pen width, and whether 필기 is shown (per device, as the web client kept them).
     #[serde(default)]
     pub pens: Pens,
+    /// The side panel's tab.
+    #[serde(default, skip_serializing_if = "SideTab::is_default")]
+    pub side_tab: SideTab,
+}
+
+/// The tabs of the side panel (the web's PanelTab; 채팅 and 녹음 come with P5 and P6).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SideTab {
+    #[default]
+    Digest,
+    Memos,
+}
+
+impl SideTab {
+    fn is_default(&self) -> bool {
+        *self == SideTab::Digest
+    }
 }
 
 /// The color of new 필기, the 펜's ink and width, and 필기 보기/숨기기 (shared/types.ts AnnotationDeviceSettings).

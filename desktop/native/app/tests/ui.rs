@@ -758,7 +758,11 @@ fn annotations(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity
         recorded_at: None,
     };
     let memo_id = seed.id.clone();
-    let memo = es_core::annotations::new_memo(seed, es_api::ImagePoint { x: 0.7, y: 0.08 });
+    let mut memo = es_core::annotations::new_memo(seed, es_api::ImagePoint { x: 0.7, y: 0.08 });
+    if let ItemKind::Memo { text, tags, .. } = &mut memo.kind {
+        *text = "다시 보기\n스케줄러 부분".into();
+        *tags = vec!["시험".into()];
+    }
     let request = PatchSlideAnnotationsRequest { base_rev: rev, ops: vec![AnnotationOp::Add { item: memo }] };
     check.patch_slide_annotations(&id, 1, deck_rev, "another-device", &request).unwrap();
     settle(cx, window, |cx| viewer.read(cx).annotations.read(cx).slide(1).is_some_and(|d| d.items.iter().any(|it| it.id == memo_id)));
@@ -772,6 +776,32 @@ fn annotations(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity
     wait_for_images(cx, window);
     snapshot(cx, window, out, "memo-menu");
     cx.update_window(window, |_, window, cx| viewer.update(cx, |v, cx| v.deselect(window, cx))).unwrap();
+
+    // The 메모 tab: the memo with its tag (the summary, no slide loaded for it); a search that matches nothing; a row
+    // opens the memo on its slide.
+    cx.update(|cx| {
+        ws.update(cx, |w, cx| {
+            w.ui.layout_mut().side_tab = easy_study::state::SideTab::Memos;
+            cx.notify();
+        })
+    });
+    let memos = cx.update(|cx| ws.read(cx).memos.clone()).expect("the 메모 tab");
+    settle(cx, window, |cx| memos.read(cx).shown(cx).len() == 1);
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "memo-tab");
+    cx.update_window(window, |_, window, cx| memos.update(cx, |m, cx| m.set_query("없는말", window, cx))).unwrap();
+    settle(cx, window, |cx| memos.read(cx).shown(cx).is_empty());
+    cx.update_window(window, |_, window, cx| memos.update(cx, |m, cx| m.set_query("시험", window, cx))).unwrap();
+    settle(cx, window, |cx| memos.read(cx).shown(cx).len() == 1);
+    cx.update(|cx| memos.update(cx, |_, cx| cx.emit(easy_study::memos::MemoListEvent::Open { slide: 1, id: memo_id.clone() })));
+    settle(cx, window, |cx| viewer.read(cx).selection.as_ref().is_some_and(|s| s.ids == [memo_id.clone()]));
+    cx.update_window(window, |_, window, cx| viewer.update(cx, |v, cx| v.deselect(window, cx))).unwrap();
+    cx.update(|cx| {
+        ws.update(cx, |w, cx| {
+            w.ui.layout_mut().side_tab = easy_study::state::SideTab::Digest;
+            cx.notify();
+        })
+    });
 
     // The pen's ink is kept per device.
     cx.update(|cx| viewer.update(cx, |v: &mut Viewer, cx| v.set_pens(easy_study::state::Pens { ink_color: AnnotationColor::Red, ..v.pens }, cx)));

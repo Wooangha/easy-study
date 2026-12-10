@@ -10,7 +10,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use es_api::{ApiError, AnnotationEvent, AnnotationOp, Client, DocMeta, PatchSlideAnnotationsRequest, SlideAnnotations, SlideTextLayout, WriteError};
+use es_api::{
+    AnnotationEvent, AnnotationOp, AnnotationSummary, ApiError, Client, DocMeta, ItemKind, PatchSlideAnnotationsRequest, SlideAnnotations, SlideTextLayout, WriteError,
+};
 use es_core::annotation_store::{AfterFailure, DocAnnotations, Failure, LOAD_RETRY_MS, NETWORK_RETRY_MS, Notice, Refusal};
 use futures::StreamExt;
 use futures::channel::mpsc;
@@ -20,6 +22,8 @@ use gpui_kit::*;
 const RECONNECT: Duration = Duration::from_secs(2);
 /// A text layout the server is still making is asked for again after this long.
 const LAYOUT_RETRY: Duration = Duration::from_secs(5);
+/// The summary (the 메모 tab) is fetched again this long after the last change that touched it.
+const SUMMARY_DEBOUNCE: Duration = Duration::from_millis(400);
 
 /// What the window shows or does for the store.
 pub enum AnnotationsEvent {
@@ -52,6 +56,10 @@ pub struct Annotations {
     live: Arc<AtomicBool>,
     focus: u32,
     zoom: f32,
+    /// Every memo of the lecture and the slides' counts (GET …/annotations), for the 메모 tab; its last error.
+    pub summary: Option<AnnotationSummary>,
+    pub summary_error: Option<String>,
+    summary_gen: u64,
 }
 
 impl EventEmitter<AnnotationsEvent> for Annotations {}
@@ -105,8 +113,12 @@ impl Annotations {
             live: Arc::new(AtomicBool::new(true)),
             focus,
             zoom: 1.,
+            summary: None,
+            summary_error: None,
+            summary_gen: 0,
         };
         this.listen(cx);
+        this.load_summary(cx);
         this.set_window(focus, 1., cx);
         this
     }
@@ -190,6 +202,73 @@ impl Annotations {
         None
     }
 
+    /// Fetches the summary now (the 메모 tab's 새로고침, the first time).
+    pub fn load_summary(&mut self, cx: &mut Context<Self>) {
+        self.summary_gen += 1;
+        let gen_ = self.summary_gen;
+        let (client, doc_id) = (self.client.clone(), self.doc_id.clone());
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_executor().spawn(async move { client.annotation_summary(&doc_id) }).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.summary_gen != gen_ {
+                    return;
+                }
+                match result {
+                    Ok(summary) => {
+                        this.summary = Some(summary);
+                        this.summary_error = None;
+                    }
+                    Err(e) => this.summary_error = Some(e.to_string()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Fetches the summary again once changes stop coming for a moment.
+    fn summary_soon(&mut self, cx: &mut Context<Self>) {
+        self.summary_gen += 1;
+        let gen_ = self.summary_gen;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SUMMARY_DEBOUNCE).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.summary_gen == gen_ {
+                    this.load_summary(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Deletes a memo from the 메모 tab: its slide is loaded first when it is not held (a far slide).
+    pub fn remove_memo(&mut self, slide: u32, id: String, cx: &mut Context<Self>) {
+        let remove = move |this: &mut Self, cx: &mut Context<Self>| {
+            let held = this.core.slide(slide).is_some_and(|d| d.items.iter().any(|it| it.id == id && matches!(it.kind, ItemKind::Memo { .. })));
+            if held {
+                this.mutate(slide, vec![AnnotationOp::Remove { id: id.clone() }], true, cx);
+            } else {
+                cx.emit(AnnotationsEvent::Notice(es_i18n::msg().memos.already_deleted.to_string(), false));
+                this.summary_soon(cx);
+            }
+        };
+        if self.core.slide(slide).is_some() {
+            remove(self, cx);
+            return;
+        }
+        let (client, doc_id) = (self.client.clone(), self.doc_id.clone());
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_executor().spawn(async move { client.slide_annotations(&doc_id, slide) }).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Ok(doc) = result {
+                    this.core.fetched(slide, doc);
+                }
+                remove(this, cx);
+            });
+        })
+        .detach();
+    }
+
     // ---- writes ---------------------------------------------------------------------------------------------------
 
     /// Applies ops to a slide (shown at once, recorded for undo when `undoable`) and sends them; false when they change nothing or a
@@ -236,6 +315,7 @@ impl Annotations {
                 if self.core.patched(slide, doc) {
                     self.load(slide, true, cx);
                 }
+                self.summary_soon(cx);
                 self.flush(slide, cx);
                 cx.notify();
                 return;
@@ -355,6 +435,9 @@ impl Annotations {
         if let Some(slide) = after.refetch {
             self.load(slide, true, cx);
         }
+        if after.summary || matches!(event, AnnotationEvent::Slide { .. } | AnnotationEvent::SlideReset { .. }) {
+            self.summary_soon(cx);
+        }
         if after.deck
             && let AnnotationEvent::Deck { rev, old_to_new, .. } = event
         {
@@ -371,5 +454,6 @@ impl Annotations {
             self.load(slide, true, cx);
         }
         self.flush_all(cx);
+        self.summary_soon(cx);
     }
 }

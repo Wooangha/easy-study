@@ -512,6 +512,29 @@ impl Viewer {
         self.write(sel.slide, ops, cx);
     }
 
+    /// A row of the 메모 tab: its slide shown, the memo selected and unfolded (once the slide is loaded).
+    pub fn open_memo(&mut self, slide: u32, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.end_editing(window, cx);
+        self.tool = Tool::Select;
+        self.pens.hidden = false;
+        self.go_to(slide, cx);
+        self.selection = Some(Selection { slide, ids: vec![id.clone()] });
+        self.opening = Some((slide, id));
+        self.unfold_opening(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn unfold_opening(&mut self, cx: &mut Context<Self>) {
+        let Some((slide, id)) = self.opening.clone() else { return };
+        let Some(doc) = self.annotations.read(cx).slide(slide).cloned() else { return };
+        self.opening = None;
+        if let Some(item) = doc.items.iter().find(|it| it.id == id)
+            && let ItemKind::Memo { collapsed: true, .. } = item.kind
+        {
+            self.write(slide, vec![update(&id, json!({ "collapsed": false }))], cx);
+        }
+    }
+
     pub fn deselect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.end_editing(window, cx);
         self.selection = None;

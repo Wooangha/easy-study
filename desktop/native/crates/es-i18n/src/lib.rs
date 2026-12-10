@@ -223,6 +223,8 @@ pub struct Texts {
     pub llm: Llm,
     /// 필기 on the slides (DESIGN §25, §29): the tools, the selection, the store's notices.
     pub annot: Annot,
+    /// The 메모 tab of the side panel (DESIGN §25): every memo of the lecture, searched and filtered.
+    pub memos: Memos,
     /// Dates.
     pub format: Format,
 }
@@ -579,6 +581,29 @@ pub struct Annot {
     pub bold: &'static str,
     pub tutor_shown_title: &'static str,
     pub tutor_hidden_title: &'static str,
+}
+
+pub struct Memos {
+    pub tab: &'static str,
+    pub tab_title: &'static str,
+    pub search: &'static str,
+    pub current_only: &'static str,
+    pub refresh: &'static str,
+    pub only_tag: fn(&str) -> String,
+    pub clear_tag: &'static str,
+    pub load_failed: fn(&str) -> String,
+    pub empty: &'static str,
+    pub empty_hint: &'static str,
+    pub no_match: &'static str,
+    pub none: &'static str,
+    pub open_title: &'static str,
+    pub hidden_from_tutor: &'static str,
+    pub delete: &'static str,
+    pub delete_title: &'static str,
+    pub already_deleted: &'static str,
+    pub go_to_slide: fn(u32) -> String,
+    /// A memo with no text.
+    pub blank: &'static str,
 }
 
 pub struct Format {

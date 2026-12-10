@@ -11,13 +11,14 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::notification::Notification;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::images::ServerImages;
 use crate::organize::Naming;
-use crate::state::{self, UiState};
+use crate::state::{self, SideTab, UiState};
 use crate::viewer::Viewer;
 use crate::{ChangeConnection, VERSION};
 
@@ -91,6 +92,8 @@ pub struct Workspace {
     pub focus: FocusHandle,
     /// The open lecture's 정리본 panel, beside the slides (digest.rs).
     pub digest: Option<Entity<crate::digest::DigestPanel>>,
+    /// The 메모 tab of the open lecture.
+    pub memos: Option<Entity<crate::memos::MemoList>>,
     /// The library request the answers belong to.
     generation: u64,
     polling: bool,
@@ -125,6 +128,7 @@ impl Workspace {
             picker: None,
             focus: cx.focus_handle(),
             digest: None,
+            memos: None,
             generation: 0,
             polling: false,
         };
@@ -328,12 +332,27 @@ impl Workspace {
         })
         .detach();
         self.digest = Some(digest);
+        let memos = cx.new(|cx| crate::memos::MemoList::new(viewer.read(cx).annotations.clone(), start, window, cx));
+        cx.subscribe_in(&memos, window, {
+            let viewer = viewer.downgrade();
+            move |_, _, event: &crate::memos::MemoListEvent, window, cx| {
+                let _ = viewer.update(cx, |v, cx| match event {
+                    crate::memos::MemoListEvent::Open { slide, id } => v.open_memo(*slide, id.clone(), window, cx),
+                    crate::memos::MemoListEvent::GoTo(slide) => v.go_to(*slide, cx),
+                });
+            }
+        })
+        .detach();
+        self.memos = Some(memos);
         cx.subscribe_in(&viewer, window, |this, _, event: &crate::viewer::ViewerEvent, window, cx| match event {
             crate::viewer::ViewerEvent::SlideChanged { doc_id, slide, deck_rev } => {
                 this.ui.server().remember_slide(doc_id, *slide, *deck_rev);
                 this.ui.save();
                 if let Some(digest) = &this.digest {
                     digest.update(cx, |d, cx| d.set_focused(*slide, cx));
+                }
+                if let Some(memos) = &this.memos {
+                    memos.update(cx, |m, cx| m.set_focused(*slide, cx));
                 }
             }
             crate::viewer::ViewerEvent::ZoomChanged(zoom) => {
@@ -381,6 +400,7 @@ impl Workspace {
         }
         self.screen = Screen::Library;
         self.digest = None;
+        self.memos = None;
         window.focus(&self.focus, cx);
         self.ui.server().last_doc = None;
         self.ui.save();
@@ -418,6 +438,31 @@ impl Workspace {
             "ready" => Some(Icon::new(IconName::Check).xsmall().text_color(theme.success).into_any_element()),
             _ => None,
         });
+        let tab = self.ui.layout().side_tab;
+        let memo_count = self.memos.as_ref().and_then(|_| viewer.read(cx).annotations.read(cx).summary.as_ref().map(|s| s.memos.len()));
+        let tab_button = |id: &'static str, which: SideTab, label: &'static str| {
+            let on = tab == which;
+            h_flex()
+                .id(id)
+                .gap_1p5()
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .text_sm()
+                .when(on, |t| t.bg(theme.accent).font_weight(FontWeight::SEMIBOLD))
+                .when(!on, |t| t.text_color(theme.muted_foreground).hover(|s| s.bg(theme.accent)))
+                .cursor(CursorStyle::PointingHand)
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.ui.layout_mut().side_tab = which;
+                    this.ui.save();
+                    cx.notify();
+                }))
+        };
+        let content: AnyElement = match (tab, &self.memos) {
+            (SideTab::Memos, Some(memos)) => memos.clone().into_any_element(),
+            _ => digest.into_any_element(),
+        };
         let side = v_flex()
             .size_full()
             .border_l_1()
@@ -425,13 +470,17 @@ impl Workspace {
             .child(
                 h_flex()
                     .flex_none()
-                    .px_3()
+                    .px_2()
                     .pt_2()
-                    .gap_1p5()
-                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(m.digest.tab))
-                    .children(badge),
+                    .gap_1()
+                    .child(tab_button("tab-digest", SideTab::Digest, m.digest.tab).children(badge))
+                    .child(
+                        tab_button("tab-memos", SideTab::Memos, m.memos.tab)
+                            .when_some(memo_count.filter(|n| *n > 0), |t, n| t.child(div().text_xs().text_color(theme.muted_foreground).child(n.to_string())))
+                            .tooltip(|window, cx| Tooltip::new(es_i18n::msg().memos.tab_title).build(window, cx)),
+                    ),
             )
-            .child(div().flex_1().min_h_0().child(digest));
+            .child(div().flex_1().min_h_0().child(content));
         let width = self.ui.layout().side_width.unwrap_or(SIDE_WIDTH);
         h_resizable("lecture-split")
             .child(resizable_panel().child(viewer))

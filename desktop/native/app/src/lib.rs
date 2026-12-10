@@ -14,6 +14,7 @@ pub mod layer;
 pub mod digest;
 pub mod library;
 pub mod markdown;
+pub mod memos;
 pub mod organize;
 pub mod picker;
 pub mod versions;
