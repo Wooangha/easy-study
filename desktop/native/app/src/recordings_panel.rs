@@ -57,8 +57,8 @@ pub enum RecordingsPanelEvent {
     Upload,
     /// The player's speed, "슬라이드 따라가기" and "그때 필기 재생" changed (kept on this device).
     Player(PlayerPrefs),
-    /// 그때 필기 재생: the recording playing and its playhead (seconds), or None (the toggle off, no player).
-    Playhead(Option<(String, f64)>),
+    /// The selected recording's playhead (its id and seconds; None without a player), and whether 그때 필기 재생 is on.
+    Playhead { head: Option<(String, f64)>, replay: bool },
 }
 
 /// The player's settings, kept on this device, and where it keeps the audio it downloads.
@@ -332,7 +332,7 @@ impl RecordingsPanel {
     fn drop_player(&mut self, cx: &mut Context<Self>) {
         if self.player.take().is_some() {
             self.active = None;
-            cx.emit(RecordingsPanelEvent::Playhead(None));
+            cx.emit(RecordingsPanelEvent::Playhead { head: None, replay: self.prefs.replay });
         }
     }
 
@@ -370,11 +370,16 @@ impl RecordingsPanel {
     }
 
     fn emit_playhead(&mut self, cx: &mut Context<Self>) {
-        let head = self.player.as_ref().filter(|_| self.prefs.replay).map(|(p, _)| {
+        let head = self.player.as_ref().map(|(p, _)| {
             let p = p.read(cx);
             (p.recording_id().to_string(), p.time())
         });
-        cx.emit(RecordingsPanelEvent::Playhead(head));
+        cx.emit(RecordingsPanelEvent::Playhead { head, replay: self.prefs.replay });
+    }
+
+    /// The speech-recognition settings changed in 설정.
+    pub fn set_asr_stored(&mut self, stored: StoredRecordingSettings, cx: &mut Context<Self>) {
+        self.asr.update(cx, |a, cx| a.set_stored(stored, cx));
     }
 
     /// The selected recording's player.

@@ -1289,6 +1289,12 @@ fn recording(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<W
     let player = |cx: &App| panel.read(cx).player().map(|p| (p.read(cx).playing(), p.read(cx).time()));
     settle(cx, window, |cx| player(cx).is_some_and(|(playing, t)| playing && t >= 0.7));
     settle(cx, window, |cx| viewer.read(cx).focused == 2);
+    // The viewer knows the playhead (a memo's "지금 재생 위치 연결"), and nothing is hidden before 그때 필기 재생.
+    cx.update(|cx| {
+        let v = viewer.read(cx);
+        assert!(v.playhead.as_ref().is_some_and(|(rid, t)| *rid == rec.id && *t >= 0.5), "{:?}", v.playhead);
+        assert_eq!(v.replay, None);
+    });
     cx.update(|cx| panel.update(cx, |p, cx| p.set_replay(true, cx)));
     settle(cx, window, |cx| viewer.read(cx).replay.as_ref().is_some_and(|(rid, t)| *rid == rec.id && *t >= 0.5));
     cx.update(|cx| {
@@ -1632,6 +1638,15 @@ fn settings(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Wo
             w.set_memos_to_tutor(true, cx);
         })
     });
+    // 녹음: the server's speech recognition (the models count as installed), the settings kept on this device.
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.section = Section::Recording;
+            cx.notify();
+        })
+    });
+    settle(cx, window, |cx| view.read(cx).asr.as_ref().is_some_and(|a| a.read(cx).status().is_some()));
+    snapshot(cx, window, out, "settings-recording");
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.section = Section::About;

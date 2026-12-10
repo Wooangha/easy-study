@@ -232,10 +232,13 @@ impl Workspace {
                 layout.replay_ink = prefs.replay;
                 this.ui.save();
             }
-            RecordingsPanelEvent::Playhead(head) => {
+            RecordingsPanelEvent::Playhead { head, replay } => {
                 let _ = viewer.update(cx, |v, cx| {
-                    if v.replay != *head {
-                        v.replay = head.clone();
+                    // The playhead itself redraws nothing (a memo's menu reads it); 그때 필기 재생 does.
+                    v.playhead = head.clone();
+                    let shown = head.clone().filter(|_| *replay);
+                    if v.replay != shown {
+                        v.replay = shown;
                         cx.notify();
                     }
                 });
@@ -268,6 +271,15 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// The speech-recognition settings changed in 설정: kept, and the 녹음 tab shows them.
+    pub(crate) fn store_recording_settings(&mut self, settings: &StoredRecordingSettings, cx: &mut Context<Self>) {
+        self.ui.layout_mut().recording = Some(settings.to_value());
+        self.ui.save();
+        if let Some(panel) = &self.recordings {
+            panel.update(cx, |p, cx| p.set_asr_stored(settings.clone(), cx));
+        }
     }
 
     /// The lecture is left: its tab stops watching its recording.

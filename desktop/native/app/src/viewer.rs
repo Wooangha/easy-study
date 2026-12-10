@@ -149,6 +149,8 @@ pub struct Viewer {
     /// 그때 필기 재생: a recording of this lecture playing in the 녹음 tab (its id and the playhead in seconds); only the
     /// 필기 made up to that moment shows.
     pub replay: Option<(String, f64)>,
+    /// The playhead of this lecture's recording selected in the 녹음 tab: a memo's "지금 재생 위치 연결".
+    pub playhead: Option<(String, f64)>,
 }
 
 impl EventEmitter<ViewerEvent> for Viewer {}
@@ -202,6 +204,7 @@ impl Viewer {
             lectures: Vec::new(),
             recorder: None,
             replay: None,
+            playhead: None,
         }
     }
 

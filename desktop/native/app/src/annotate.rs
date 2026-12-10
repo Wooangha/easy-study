@@ -1619,6 +1619,21 @@ impl Viewer {
                     row = row.child(self.size_steps(slide, &id, pt, m.memo_size_down, m.memo_size_up, (m.memo_size_title)(pt as u32), cx));
                     let (tutor, collapsed) = (*tutor, *collapsed);
                     let tid = id.clone();
+                    if let Some((_, t)) = &self.playhead {
+                        let lid = id.clone();
+                        row = row.child(
+                            Button::new("menu-link-now")
+                                .xsmall()
+                                .ghost()
+                                .icon(IconName::Mic)
+                                .tooltip((es_i18n::msg().annot.menu_link_now)(&es_core::recording::timeline::format_clock(*t)))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    let Some((rid, t)) = this.playhead.clone() else { return };
+                                    let link = MemoLink::Recording { rid, t: (t * 1000.).round() / 1000. };
+                                    this.add_link(slide, &lid, link, window, cx);
+                                })),
+                        );
+                    }
                     row = row
                         .child(
                             Button::new("menu-tutor")

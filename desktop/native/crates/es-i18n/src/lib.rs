@@ -1424,6 +1424,10 @@ pub struct Settings {
     pub open: &'static str,
     pub display: &'static str,
     pub study: &'static str,
+    /// 녹음: the speech-recognition settings, and the recording notice shown again.
+    pub recording: &'static str,
+    pub show_notice_again: &'static str,
+    pub notice_reset: &'static str,
     pub desktop: &'static str,
     pub about: &'static str,
     pub theme: &'static str,

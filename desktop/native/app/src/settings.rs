@@ -32,6 +32,7 @@ pub fn open(app: Option<Entity<EasyStudy>>, ws: Option<Entity<Workspace>>, windo
 pub enum Section {
     Display,
     Study,
+    Recording,
     Desktop,
     About,
 }
@@ -43,6 +44,8 @@ pub struct SettingsView {
     pub section: Section,
     /// The access code, once 보기 was clicked (read from the library's .auth.json then).
     code: Option<String>,
+    /// 녹음's speech-recognition settings (made when the section is first shown).
+    pub asr: Option<Entity<crate::asr_settings::AsrPanel>>,
     _subs: Vec<Subscription>,
 }
 
@@ -56,7 +59,7 @@ impl SettingsView {
         if let Some(ws) = &connection {
             subs.push(cx.observe(ws, |_, _, cx| cx.notify()));
         }
-        SettingsView { app: app.map(|a| a.downgrade()), ws: connection.map(|w| w.downgrade()), section: Section::Display, code: None, _subs: subs }
+        SettingsView { app: app.map(|a| a.downgrade()), ws: connection.map(|w| w.downgrade()), section: Section::Display, code: None, asr: None, _subs: subs }
     }
 
     fn app(&self) -> Option<Entity<EasyStudy>> {
@@ -129,8 +132,51 @@ impl SettingsView {
             .border_color(theme.border)
             .child(item("settings-display", Section::Display, m.display, cx))
             .child(item("settings-study", Section::Study, m.study, cx))
+            .when(self.ws.is_some(), |nav| nav.child(item("settings-recording", Section::Recording, m.recording, cx)))
             .child(item("settings-desktop", Section::Desktop, m.desktop, cx))
             .child(item("settings-about", Section::About, m.about, cx))
+    }
+
+    /// 녹음: the speech-recognition settings of the connected server (kept on this device), and the notice before the
+    /// first recording shown again.
+    fn recording(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        use crate::asr_settings::{AsrPanel, AsrPanelEvent};
+        use es_core::recording::settings::StoredRecordingSettings;
+        let m = &es_i18n::msg().settings;
+        let Some(ws) = self.ws() else { return div().into_any_element() };
+        let asr = match &self.asr {
+            Some(asr) => asr.clone(),
+            None => {
+                let (client, stored) = {
+                    let w = ws.read(cx);
+                    (w.client.clone(), w.ui.layout().recording.as_ref().map(StoredRecordingSettings::parse).unwrap_or_default())
+                };
+                let asr = cx.new(|cx| AsrPanel::new(client, stored, cx));
+                self._subs.push(cx.observe(&asr, |_, _, cx| cx.notify()));
+                let weak = ws.downgrade();
+                self._subs.push(cx.subscribe(&asr, move |_, _, AsrPanelEvent::Changed(settings), cx| {
+                    let _ = weak.update(cx, |w, cx| w.store_recording_settings(settings, cx));
+                }));
+                self.asr = Some(asr.clone());
+                asr
+            }
+        };
+        let notice = asr.read(cx).render_notice(cx);
+        let weak = ws.downgrade();
+        v_flex()
+            .gap_3()
+            .children(notice)
+            .child(asr)
+            .child(
+                h_flex().child(Button::new("settings-recording-notice").small().ghost().label(m.show_notice_again).on_click(move |_, window, cx| {
+                    let _ = weak.update(cx, |w, _| {
+                        w.ui.layout_mut().recording_consent = false;
+                        w.ui.save();
+                    });
+                    window.push_notification(Notification::success(es_i18n::msg().settings.notice_reset), cx);
+                })),
+            )
+            .into_any_element()
     }
 
     fn display(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -370,6 +416,7 @@ impl Render for SettingsView {
         let content = match self.section {
             Section::Display => self.display(cx),
             Section::Study => self.study(cx),
+            Section::Recording => self.recording(cx),
             Section::Desktop => self.desktop(cx),
             Section::About => self.about(cx),
         };
