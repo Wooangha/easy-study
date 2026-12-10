@@ -433,6 +433,358 @@ function inkCases() {
 
 export const inkText = () => `${JSON.stringify(inkCases())}\n`;
 
+// ---------------------------------------------------------------------------
+// The chat side panel: Date.parse / toISOString of the server's timestamps, the usage limits read from them
+// (web/src/lib/usage.ts, shared/usage.ts), selection geometry and what a drop / paste contains
+// (web/src/lib/attachments.ts), the first line of a question (web/src/lib/format.ts). Those web modules import the
+// client's texts, which need the DOM types this tsconfig leaves out: they are loaded at run time (web/tsconfig.json
+// checks them). Nothing here depends on the time zone or the clock: no formatted times are written.
+// ---------------------------------------------------------------------------
+
+export const CHAT_FILE = fileURLToPath(new URL('../desktop/native/crates/es-core/tests/golden/chat.json', import.meta.url));
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const webModule = (path: string): Promise<any> => import(new URL(path, import.meta.url).href);
+
+const nullIfNaN = (n: number) => (Number.isNaN(n) ? null : n);
+
+/**
+ * ISO 8601 forms (V8 reads the same instant in every time zone: an offset, or a date alone) and strings it refuses.
+ * Not here: forms V8 reads as local time (a time without an offset, '2026-9-29', '+2026-09-29') and its other legacy
+ * forms ('2026-09-29 03:00:00Z'), which es_core::js_date does not read.
+ */
+const DATE_STRINGS = [
+  '2026-09-29T03:00:00.000Z',
+  '2026-09-29T03:00:00Z',
+  '2026-09-29T03:00Z',
+  '2026-09-29T03:00:00.1Z',
+  '2026-09-29T03:00:00.12Z',
+  '2026-09-29T03:00:00.123456Z',
+  '2026-09-29T03:00:00.999999999Z',
+  '2026-09-29T23:59:59.9999Z',
+  '2026-09-29T24:00:00Z',
+  '2026-09-29T24:00Z',
+  '2026-09-29T24:00:00.000Z',
+  '2026-09-29T24:00:00.001Z',
+  '2026-09-29T24:00:01Z',
+  '2026-09-29T25:00:00Z',
+  '2026-09-29T03:60:00Z',
+  '2026-09-29T03:00:60Z',
+  '2026-02-28T00:00:00Z',
+  '2026-02-29T00:00:00Z',
+  '2026-02-30T00:00:00Z',
+  '2024-02-29',
+  '2026-02-31',
+  '2026-09-31',
+  '2026-12-31T23:59:59.999Z',
+  '2026-09-29t03:00:00z',
+  '2026-09-29T03:00:00.000z',
+  '2026-09-29T03:00:00+09:00',
+  '2026-09-29T03:00:00.000+09:00',
+  '2026-09-29T03:00:00+0900',
+  '2026-09-29T03:00:00.123+0900',
+  '2026-09-29T03:00+09:00',
+  '2026-09-29T03:00:00-00:30',
+  '2026-09-29T03:00:00-00:00',
+  '2026-09-29T03:00:00+23:59',
+  '2026-09-29T03:00:00.000-23:59',
+  '2026-09-29T03:00:00+24:00',
+  '2026-09-29T03:00:00+00:60',
+  '2026-09-29T03:00:00+0960',
+  '2026-09-29T03:00:00+09',
+  '2026-09-29T03:00:00+09:3',
+  '2026-09-29T03:00:00+09:00:00',
+  '2026-09-29T03:00:00+09:00Z',
+  '2026-09-29',
+  '2026-09',
+  '2026',
+  '2026-09-29Z',
+  '2026-09Z',
+  '2026Z',
+  '+002026-09-29T03:00:00Z',
+  '-002026-09-29T03:00:00Z',
+  '+002026',
+  '+002026-09',
+  '-000000-01-01T00:00:00Z',
+  '-000001-01-01T00:00:00Z',
+  '0000-01-01T00:00:00Z',
+  '9999-12-31T23:59:59.999Z',
+  '1970-01-01T00:00:00.000Z',
+  '1970-01-01T00:00:00.000+00:00',
+  '1969-12-31T23:59:59.999Z',
+  '+275760-09-13T00:00:00.000Z',
+  '+275760-09-13T00:00:00.001Z',
+  '+275760-09-13T00:00:00.000+00:01',
+  '+275760-09-13',
+  '-271821-04-20T00:00:00.000Z',
+  '-271821-04-19T23:59:59.999Z',
+  '-271821-04-20',
+  '',
+  'x',
+  'soon',
+  ' 2026-09-29T03:00:00Z',
+  '2026-09-29T03:00:00Z ',
+  '2026-09-29T03:00:00.000Z\n',
+  '2026-13-01',
+  '2026-00-01',
+  '2026-09-00',
+  '2026-09-29T03Z',
+  '2026-09-29TZ',
+  '2026-09-29T3:00:00Z',
+  '2026-09-29T03:0:00Z',
+  '2026-09-29T03:00:00.Z',
+  '2026-09-29T03:00:00,123Z',
+  '20260929T030000Z',
+  '2026-09-29T03:00:00.000Zx',
+];
+
+/** Instants (ms) for toISOString: four- and six-digit years, the ends of the range, fractions (cut towards zero). */
+const ISO_TIMES = [
+  0, 1, -1, 1.5, -1.5, -0.5, 0.9999, 1790650800123, 951782400000, -62167219200000, -62167219200001, -62198755200000,
+  253402300799999, 253402300800000, 8.64e15, -8.64e15, -126078152400000,
+];
+
+/** Usage limits as a turn reports them, at random around NOW, each looked at from several moments. */
+function limitReports() {
+  const NOW = Date.parse('2026-09-29T03:00:00.000Z');
+  const HOUR = 3_600_000;
+  const iso = (hours: number) => new Date(NOW + hours * HOUR).toISOString();
+  const rand = mulberry32(20261212);
+  const pick = <T>(list: readonly T[]): T => list[Math.floor(rand() * list.length)];
+  const limitWindow = () => {
+    const w: Record<string, unknown> = {
+      minutes: pick([90, 300, 1440, 4320, 10_080, 0, 61]),
+      usedPercent: pick([0, 9, 12.4, 12.5, 40, 70, 79.4, 79.5, 80, 85, 99.5, 100, 101, -0.5, 0.49999999999999994, 2.5]),
+    };
+    const r = rand();
+    if (r < 0.55) w.resetsAt = iso(pick([-6, -1, -0.1, 0, 0.5, 1, 2, 24, 50, 90]));
+    else if (r < 0.6) w.resetsAt = 'soon';
+    if (rand() < 0.2) w.label = pick(['Opus', 'Spark']);
+    if (rand() < 0.25) w.binding = true;
+    return w;
+  };
+  const reports = [];
+  for (let i = 0; i < 120; i++) {
+    const n = Math.floor(rand() * 4);
+    reports.push({
+      at: rand() < 0.05 ? 'never' : iso(pick([-0.02, -1, -1.5, -2, -3, -30, -48])),
+      status: pick(['ok', 'warning', 'reached']),
+      windows: Array.from({ length: n }, limitWindow),
+    });
+  }
+  const nows = [-3, 0, 0.5, 1, 2, 6, 23, 30, 200].map((hours) => NOW + hours * HOUR);
+  return { reports, nows };
+}
+
+/** What readUsageLimits makes of stored JSON: good reports, bad ones, and windows it drops or rounds. */
+const RAW_LIMITS: unknown[] = [
+  null,
+  'junk',
+  [1],
+  {},
+  { at: 'x', status: 'ok', windows: [] },
+  { at: '2026-09-29T03:00:00.000Z', windows: {} },
+  { at: '2026-09-29T03:00:00.000Z', status: 'weird', windows: [] },
+  { at: '2026-09-29T03:00:00.000Z', status: 'reached', windows: [], extra: 1 },
+  {
+    at: '2026-09-29T03:00:00.000Z',
+    status: 'warning',
+    windows: [
+      { minutes: 300, usedPercent: 12.4, resetsAt: '2026-09-29T05:00:00.000Z', label: 'Opus', binding: true },
+      { minutes: 10_080, usedPercent: 9 },
+      { minutes: 2.5, usedPercent: 1 },
+      { minutes: 0, usedPercent: 5 },
+      { minutes: -1, usedPercent: 5 },
+      { minutes: '300', usedPercent: 5 },
+      { minutes: 300, usedPercent: '5' },
+      { minutes: 300, usedPercent: 50, resetsAt: 'soon', label: '', binding: 'yes' },
+      { minutes: 300, usedPercent: 50, resetsAt: 5, label: 7 },
+      null,
+      'w',
+    ],
+  },
+];
+
+async function chatCases() {
+  const attachments = await webModule('../web/src/lib/attachments.ts');
+  const usage = await webModule('../web/src/lib/usage.ts');
+  const format = await webModule('../web/src/lib/format.ts');
+  const { readUsageLimits } = await import('../shared/usage.ts');
+  const rand = mulberry32(20261211);
+
+  // Selection geometry: drags on slide boxes at several zoom levels, letterboxed or not, past the edges, thin ones.
+  const boxes = [
+    { left: 100, top: 50, width: 800, height: 450 },
+    { left: 300, top: 120, width: 400, height: 225 },
+    { left: -900, top: -2600, width: 2400, height: 1350 },
+    { left: 13.37, top: 7.5, width: 333.3, height: 187.4 },
+    { left: 0, top: 0, width: 0, height: 300 },
+  ];
+  const aspects: Array<[number, number | null]> = [
+    [16 / 9, 16 / 9],
+    [16 / 9, 4 / 3],
+    [4 / 3, 16 / 9],
+    [16 / 9, 1600 / 901],
+    [1, 0.7071],
+    [16 / 9, null],
+    [0, 1.5],
+    [1.5, 0],
+    [0.75, 1.3333],
+  ];
+  const frames = aspects.map(([box, image]) => ({ box, image, frame: attachments.imageFrame(box, image) }));
+  const minPxs = [0, 5, 12, 40, 5000];
+  const drags = [];
+  for (let i = 0; i < 450; i++) {
+    const box = boxes[i % boxes.length];
+    const frame = frames[Math.floor(i / boxes.length) % frames.length].frame;
+    const client = () => [box.left + (rand() * 1.4 - 0.2) * box.width, box.top + (rand() * 1.4 - 0.2) * box.height];
+    const from = client();
+    const to = i % 3 === 0 ? [from[0] + (rand() - 0.5) * box.width, from[1] + (rand() - 0.5) * 6] : client();
+    const minPx = minPxs[i % minPxs.length];
+    const a = attachments.toImagePoint(from[0], from[1], box, frame);
+    const b = attachments.toImagePoint(to[0], to[1], box, frame);
+    const size = attachments.framePixels(box, frame);
+    const rect = attachments.regionFromPoints(a, b, size, minPx);
+    drags.push({
+      box,
+      frame,
+      from,
+      to,
+      minPx,
+      a,
+      b,
+      size,
+      rect,
+      inBox: attachments.rectInBox(rect, frame),
+      hypot: Math.hypot(to[0] - from[0], to[1] - from[1]),
+      moved: [5, 6, 8].map((t) => attachments.movedBeyond({ x: from[0], y: from[1] }, { x: to[0], y: to[1] }, t)),
+    });
+  }
+  const rects = [
+    { x: 1, y: 1, w: 0, h: 0 },
+    { x: 0.7, y: 0, w: 0.30000001, h: 1 },
+    { x: -0.2, y: 0.5, w: 0.3, h: 0.6 },
+    { x: 0.99995, y: 0.00005, w: 0.00001, h: 0.99999 },
+    { x: 0.12345678, y: 0.87654321, w: 0.5, h: 0.2 },
+  ];
+  for (let i = 0; i < 300; i++) {
+    const x = rand();
+    const y = rand();
+    rects.push({ x, y, w: rand() * (1.2 - x), h: rand() * (1 - y) });
+  }
+
+  // What a drop, a paste or a pick contains.
+  const files: Array<[string, string]> = [
+    ['lec3.pdf', 'application/pdf'],
+    ['Lec4.PDF', ''],
+    ['x.pdf', 'image/png'],
+    ['x', 'application/pdf'],
+    ['shot.png', 'image/png'],
+    ['photo.HEIC', ''],
+    ['scan.jpeg', 'application/octet-stream'],
+    ['a.JPG', ''],
+    ['b.Jfif', ''],
+    ['c.avif', ''],
+    ['d.heif', 'application/octet-stream'],
+    ['logo.svg', 'image/svg+xml'],
+    ['notes.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+    ['README', ''],
+    ['scan.bmp', 'image/bmp'],
+    ['fax.tiff', 'image/tiff'],
+    ['old.TIF', ''],
+    ['icon.ico', 'image/vnd.microsoft.icon'],
+    ['anim.gif', 'image/gif'],
+    ['pic.webp', 'image/webp'],
+    ['pic.avif', 'image/avif'],
+    ['live.heic', 'image/heic-sequence'],
+    ['old.jpg', 'image/pjpeg'],
+    ['up.png', 'image/PNG'],
+    ['UP.PNG', 'IMAGE/PNG'],
+    ['.png', ''],
+    ['a.', ''],
+    ['a.tar.gz', ''],
+    ['a.png.txt', 'text/plain'],
+    ['a.ＰＮＧ', ''],
+    ['그래프 1.HEIC', ''],
+    ['blob', ''],
+    ['a.png', 'text/plain'],
+  ];
+  const dragTypes = [
+    ['application/pdf'],
+    ['image/png', 'image/jpeg'],
+    ['image/png', ''],
+    [],
+    ['image/bmp'],
+    ['image/tiff', 'image/svg+xml'],
+    ['IMAGE/PNG'],
+    ['application/PDF'],
+    ['image/heic-sequence', 'application/pdf'],
+    ['image/pjpeg'],
+    ['text/plain'],
+  ];
+  const pastedNames = [
+    'image.png', 'Image.JPEG', '', 'graph.png', 'image.jpg', 'image.jpeg', 'image.jpgg', 'image.tif', 'image.tiff',
+    'image.tifff', 'image.bmp', 'image.heic', 'image.HEIC', 'image.webp', 'image.gif', 'image.svg', 'images.png',
+    'image.png ', ' image.png', 'image.png\n', 'imagexpng', 'İmage.png', 'ımage.png', 'IMAGE.GIF',
+  ];
+  const texts = ['', '  ', '\n\t', ' ', '﻿', '\u0085', '​', '　', ' ', '᠎', '\v\f\r', 'x', ' x ', 'Lemma 3.2'];
+  const serverMessages = [
+    'Payload Too Large', '첨부 실패 (HTTP 413)', '이미지 해상도가 너무 커서 처리할 수 없습니다', '이미지가 너무 큽니다 (최대 10 MB)',
+    'HTTP 413 Payload Too Large', 'HTTP 413', 'HTTP 4130 x', 'HTTP 413x', 'HTTP 413_', 'HTTP 413-', 'HTTP 413 ',
+    'http 413 payload too large', '413 Request Entity Too Large', '413  request entity too large.', 'Request Entity Too Large',
+    'content too large', 'CONTENT TOO LARGE.', 'content too large..', 'payload too large!', '<html><body>413</body></html>',
+    '  <html>', '', '   ', 'too large', 'File is too large', '413 Payload Too Large', '413\u0085Payload Too Large',
+    'Payload Too Large', 'Payload Too Large 너무 큼', '1234 Payload Too Large', '(HTTP 413)', 'x (HTTP 41)',
+    'x (HTTP 4133)', 'x (HTTP 413) ', '　Payload Too Large　', 'Request  Entity Too Large', '12 Payload Too Large',
+  ];
+  const firstLines: Array<[string, number]> = [
+    ['', 120], ['abc', 120], ['  lead and trail  ', 120], ['line1\nline2', 120], ['\n\nafter blank\nnext', 120],
+    ['a\r\nb', 120], ['x'.repeat(130), 120], ['x'.repeat(120), 120], ['x'.repeat(121), 120], ['한'.repeat(125), 120],
+    ['😀'.repeat(70), 121], ['😀'.repeat(60), 120], ['a😀'.repeat(40), 120], ['  nbsp ﻿', 120], ['\u0085x', 120],
+    ['abcdef', 5], ['abcde', 5], ['ab', 1], ['a', 1],
+  ];
+
+  const { reports, nows } = limitReports();
+
+  return {
+    dates: DATE_STRINGS.map((s) => [s, nullIfNaN(Date.parse(s))]),
+    isoStrings: ISO_TIMES.map((t) => [t, new Date(t).toISOString()]),
+    frames,
+    drags,
+    roundRects: rects.map((r) => [r, attachments.roundRect(r)]),
+    files: files.map(([name, type]) => {
+      const f = { name, type };
+      return [name, type, attachments.isPdfLike(f), attachments.isImageLike(f), attachments.imageContentType(f)];
+    }),
+    dragTypes: dragTypes.map((types) => [types, attachments.classifyDragTypes(types)]),
+    pastedNames: pastedNames.map((name) => [name, attachments.isGenericPastedName(name)]),
+    blank: texts.map((text) => [text, attachments.clipboardImages(text, [{ name: 'a.png', type: 'image/png' }]).length === 1]),
+    serverMessages: serverMessages.map((m) => [m, m !== '' && attachments.attachErrorMessage(413, m) === m]),
+    firstLines: firstLines.map(([text, max]) => [text, max, format.firstLine(text, max)]),
+    limits: reports.map((limits) => ({
+      limits,
+      cases: nows.map((now) => {
+        const current = usage.currentWindows(limits, now);
+        const items: Array<{ text: string; level: string }> = usage.limitItems(limits, now);
+        return {
+          now,
+          current: current.map((w: unknown) => limits.windows.indexOf(w as Record<string, unknown>)),
+          percents: current.map((w: { usedPercent: number }) => Math.round(w.usedPercent)),
+          holds: usage.statusHolds(limits, now),
+          levels: items.map((i) => i.level),
+          resets: items.map((i) => /% \(/.test(i.text)),
+          aged: usage.limitsAge(limits, now) !== null,
+          next: usage.nextLimitsChange(limits, now),
+        };
+      }),
+    })),
+    newer: reports.slice(0, 12).flatMap((a, i) => reports.slice(0, 12).map((b, j) => [i, j, usage.newerLimits(a, b) === a ? i : j])),
+    readLimits: RAW_LIMITS.map((raw) => [raw, readUsageLimits(raw) ?? null]),
+  };
+}
+
+export const chatText = async () => `${JSON.stringify(await chatCases())}\n`;
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (!process.argv.includes('--write')) {
     console.error('usage: node scripts/native-golden.ts --write');
@@ -441,5 +793,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   writeFileSync(GOLDEN_FILE, goldenText());
   writeFileSync(MARKDOWN_FILE, markdownText());
   writeFileSync(INK_FILE, inkText());
-  console.log(`wrote ${GOLDEN_FILE}, ${MARKDOWN_FILE} and ${INK_FILE}`);
+  writeFileSync(CHAT_FILE, await chatText());
+  console.log(`wrote ${GOLDEN_FILE}, ${MARKDOWN_FILE}, ${INK_FILE} and ${CHAT_FILE}`);
 }
