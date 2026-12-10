@@ -623,6 +623,17 @@ jobs:
             desktop/native/target/${{ matrix.target }}/release/bundle/appimage/*.AppImage
           if-no-files-found: error
           retention-days: 14
+      # The updater end to end (desktop/scripts/native-update-e2e.mjs): two e2e builds with a throwaway key and an
+      # endpoint on 127.0.0.1; the older one updates itself and the new copy reports; a wrong signature is refused.
+      # After the upload: it rebuilds the app with the e2e settings. Windows (NSIS) not yet.
+      - name: Native app — update e2e
+        if: matrix.smoke && runner.os != 'Windows'
+        shell: bash
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '13.5'
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then run="xvfb-run -a"; else run=""; fi
+          $run node desktop/scripts/native-update-e2e.mjs --target ${{ matrix.target }} --appimage-runtime "$RUNNER_TEMP/appimage-runtime"
 
   # The Linux bundles are built on Ubuntu 22.04, where the libraries inside the AppImage are the system's own. On a
   # rolling distribution they meet a newer Mesa, Wayland… (v0.2.1's AppImage opened a blank window on Arch:

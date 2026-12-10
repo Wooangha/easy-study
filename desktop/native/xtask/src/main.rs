@@ -230,7 +230,8 @@ fn main() {
             "easy-study: study lecture PDFs slide by slide with an LLM tutor (Claude Code, Codex, Claude API, OpenAI API). The app runs its own easy-study server on this computer or connects to one on another computer.".into(),
         ),
         resources_map: Some(resources_map(&resources)),
-        external_bin: linux.then(|| linux_bins(&resources, &triple)),
+        // The bundler adds "-<triple>" to each name itself (Tauri's externalBin).
+        external_bin: linux.then(|| linux_bins(&resources, &triple).iter().map(|b| b.strip_suffix(&format!("-{triple}")).unwrap().to_string()).collect()),
         deb: DebianSettings {
             // The bundled Node.js needs libatomic; the window Vulkan (a GPU driver, else Mesa's lavapipe), xkbcommon
             // and Wayland or X11; the microphone and the player ALSA (PipeWire and PulseAudio provide it).

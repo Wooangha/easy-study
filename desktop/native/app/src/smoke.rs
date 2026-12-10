@@ -7,6 +7,9 @@
 //!   =chooser         only check that the chooser shows (a frame drawn, nothing busy);
 //!   =chooser-local   the chooser's "연결" for "이 컴퓨터에서 실행";
 //!   =chooser-remote  EASY_STUDY_DESKTOP_SMOKE_URL / _CODE filled in, then the chooser's "연결" for "다른 컴퓨터".
+//!   =update          (an e2e build with an update endpoint of its own, desktop/scripts/native-update-e2e.mjs) the
+//!                    check, the download and the install as "업데이트하고 다시 시작" runs them; the copy it starts
+//!                    (with the same environment) reports "ok: updated from <old> to <new>" in shell.log and exits.
 //! Once connected: /api/health and /api/auth/status answer and the library shows. This computer's server only (or
 //! any with EASY_STUDY_DESKTOP_SMOKE_WRITE=1, a test server): a one-page PDF uploads and converts, its slide images
 //! load (PNG/WebP), the library lists it, the lecture opens and the window loads its images through the app's image
@@ -40,6 +43,7 @@ pub enum Smoke {
     Chooser,
     ChooserLocal,
     ChooserRemote,
+    Update,
 }
 
 impl Smoke {
@@ -53,6 +57,7 @@ impl Smoke {
             "chooser" => Smoke::Chooser,
             "chooser-local" => Smoke::ChooserLocal,
             "chooser-remote" => Smoke::ChooserRemote,
+            "update" => Smoke::Update,
             _ => Smoke::Direct,
         }
     }
@@ -145,9 +150,53 @@ pub fn start(app: Entity<EasyStudy>, smoke: Smoke, images: Arc<ServerImages>, wi
                     a.connect(window, cx);
                 });
             }
+            Smoke::Update => update(&driver, &app, window, cx),
             Smoke::Direct | Smoke::Off => {}
         }
     });
+}
+
+/// =update: the first copy installs what its endpoint offers and quits (the app starts the new copy, which reports).
+fn update(run: &Rc<Run>, app: &Entity<EasyStudy>, window: &mut Window, cx: &mut App) {
+    use es_update::{AfterUpdate, How, Install, Phase};
+    let updates = app.read(cx).updates.clone();
+    let (after, enabled, install, reason) = {
+        let u = updates.read(cx);
+        (u.after.clone(), u.enabled(), u.install, u.reason)
+    };
+    match after {
+        AfterUpdate::Updated { from } => return run.verdict(0, &format!("ok: updated from {from} to {}", crate::VERSION), cx),
+        AfterUpdate::DidNotTake => return run.verdict(4, &format!("FAIL the update did not take: this is still {}", crate::VERSION), cx),
+        AfterUpdate::None => {}
+    }
+    if !enabled || install != Install::InApp {
+        return run.verdict(4, &format!("FAIL this build does not install updates itself ({install:?}: {})", reason.unwrap_or("")), cx);
+    }
+    say(&run.dirs, &format!("{}: checking", crate::VERSION));
+    let (watched, app) = (run.clone(), app.downgrade());
+    let seen = Cell::new(None::<Phase>);
+    window
+        .observe(&updates, cx, move |updates, window, cx| {
+            let (phase, status, found) = {
+                let u = updates.read(cx);
+                (u.phase, u.status(), u.found.as_ref().map(|f| f.version.clone()))
+            };
+            if seen.replace(Some(phase)) == Some(phase) {
+                return;
+            }
+            match phase {
+                Phase::Available => {
+                    say(&watched.dirs, &format!("found {}", found.unwrap_or_default()));
+                    let _ = app.update(cx, |a, cx| a.install_update(window, cx));
+                }
+                Phase::Downloading | Phase::Downloaded | Phase::Installing => say(&watched.dirs, &format!("{phase:?}")),
+                Phase::Latest => watched.verdict(4, "FAIL no newer version found", cx),
+                Phase::Error => watched.verdict(4, &format!("FAIL {status}"), cx),
+                Phase::Idle | Phase::Checking => {}
+            }
+        })
+        .detach();
+    updates.update(cx, |u, cx| u.check(How::ForInstall, cx));
 }
 
 /// Every change of the app: a failure ends the run, a connection starts the checks.

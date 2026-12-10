@@ -77,6 +77,8 @@ pub struct Updates {
     pub dismissed: Option<String>,
     /// The toast of the first launch after an update (the window shows it once it is up).
     pub welcome: Option<String>,
+    /// What this launch found of the last one's install (smoke.rs =update reports it).
+    pub after: AfterUpdate,
     last_manual: Option<Instant>,
     downloaded: Option<Arc<Downloaded>>,
     cancel: Arc<AtomicBool>,
@@ -118,13 +120,15 @@ impl Updates {
             auto: cfg.update_check != Some(false),
             dismissed: None,
             welcome: None,
+            after: AfterUpdate::None,
             last_manual: None,
             downloaded: None,
             cancel: Arc::new(AtomicBool::new(false)),
             schedule: None,
         };
         this.after_update(cfg.updated_from.as_deref());
-        if ENABLED {
+        // Not in smoke runs: an e2e build cleans nothing outside its own folders.
+        if ENABLED && !smoke {
             let (target, current) = (this.target(), VERSION.to_string());
             let dirs = this.dirs.clone();
             std::thread::spawn(move || {
@@ -142,7 +146,8 @@ impl Updates {
     /// What the launch after an install says (updatedFrom, cleared here).
     fn after_update(&mut self, updated_from: Option<&str>) {
         let m = &es_i18n::msg().update;
-        match es_update::after_update(updated_from, VERSION) {
+        self.after = es_update::after_update(updated_from, VERSION);
+        match self.after.clone() {
             AfterUpdate::None => return,
             AfterUpdate::Updated { from } => {
                 config::log(&self.dirs, &format!("updates: updated from {from} to {VERSION}"));
@@ -200,7 +205,7 @@ impl Updates {
         cx.notify();
     }
 
-    fn busy(&self) -> bool {
+    pub fn busy(&self) -> bool {
         matches!(self.phase, Phase::Checking | Phase::Downloading | Phase::Installing)
     }
 

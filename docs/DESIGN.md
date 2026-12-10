@@ -3097,6 +3097,20 @@ The server adds:
   last, the slide each lecture was left at) is `ui-state.json` in the app's data folder, per server (`local` for this
   computer's). The library opens on the chosen course, else the first of the arrangement; the lecture open last is
   reopened at launch, as in the web client.
+- Updates (app/src/updates.rs; `crates/es-update`, the Tauri updater's rules without the plugin): the endpoint, the
+  public key and the latest.json keys are the Tauri app's (build.rs reads tauri.conf.json), so one release updates
+  either app. A check 15 s after launch and every 6 hours (desktop.json `updateCheck`), 설정 › 정보's 업데이트 확인 and
+  the menu's at most every 30 s; automatic failures are silent. The file is verified with minisign before anything is
+  replaced: the .app is swapped with a rollback (the system's administrator dialog when the folder is not writable),
+  the AppImage file is replaced, Windows runs the NSIS installer after the app quits; packages and an extracted
+  AppImage link to the release page. The banner over both screens offers 업데이트하고 다시 시작: never while a recording
+  runs, after a question when an answer or an upload would stop. The local server is stopped, `updatedFrom` written,
+  and the new copy started with EASY_STUDY_DESKTOP_RELAUNCHED_FROM (it waits for the old one to quit before it claims
+  the single instance). The next launch shows "업데이트했어요" (macOS: the microphone hint) or, when it is still the old
+  version, the release page instead of the same install again. Trial builds (`.next`) and debug builds never install;
+  an e2e build sets ES_UPDATER_ENDPOINT / ES_UPDATER_PUBKEY at build time. `node desktop/scripts/native-update-e2e.mjs`
+  (CI on macOS and Linux) builds two such versions with a throwaway key and lets the older one update itself through
+  EASY_STUDY_DESKTOP_SMOKE=update; a file signed by another key is refused.
 - Tests: `cargo test` in desktop/native — the shell's and the client's logic, `crates/es-api/tests/contract.rs` (the
   fixtures above read and written back unchanged), `app/tests/local_server.rs` (the bundled server of
   desktop/resources started, asked and stopped as the app does) and `app/tests/ui.rs`: the app's screens drawn without

@@ -1,0 +1,191 @@
+#!/usr/bin/env node
+// End-to-end test of the native app's updater (native/app/src/updates.rs, crates/es-update) on this computer, with a
+// THROWAWAY key and an endpoint on 127.0.0.1. Two release builds (identifier dev.easystudy.desktop.e2e, so their own
+// folders; ES_UPDATER_ENDPOINT / ES_UPDATER_PUBKEY at build time: the shipped app has no runtime override), packaged
+// by xtask with placeholder resources (the update never starts the server); the newer one is packed and signed as the
+// release workflow does and served with latest.json (update-e2e.mjs). The older one, run with
+// EASY_STUDY_DESKTOP_SMOKE=update, checks, downloads, verifies, installs and starts the new copy, which reports in
+// shell.log. Then the same file signed by another throwaway key is refused and the app stays as it was.
+//   macOS: the .app.tar.gz. Linux: the AppImage, run with APPIMAGE_EXTRACT_AND_RUN=1 (no FUSE; xvfb-run in CI).
+//   node desktop/scripts/native-update-e2e.mjs [--target <triple>] [--port 8778] [--work <dir>] [--keep]
+//     [--appimage-runtime <file>] (Linux)
+import { spawn, spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DESKTOP_DIR, arg } from './targets.mjs';
+import { packApp, serveDir, signE2e, writeLatest } from './update-e2e.mjs';
+
+const NATIVE_DIR = path.join(DESKTOP_DIR, 'native');
+const IDENTIFIER = 'dev.easystudy.desktop.e2e';
+const TAURI_CLI = path.join(DESKTOP_DIR, 'node_modules', '@tauri-apps', 'cli', 'tauri.js');
+const mac = process.platform === 'darwin';
+const linux = process.platform === 'linux';
+
+function run(cmd, args, opts = {}) {
+  console.log(`$ ${cmd} ${args.join(' ')}`);
+  const r = spawnSync(cmd, args, { stdio: 'inherit', ...opts });
+  if (r.status !== 0) throw new Error(`${cmd} ${args[0]} failed (${r.status ?? r.signal})`);
+}
+
+/** A throwaway key pair: <file> and <file>.pub. */
+function newKey(file) {
+  run(process.execPath, [TAURI_CLI, 'signer', 'generate', '--ci', '-p', '', '-w', file], { stdio: ['ignore', 'ignore', 'inherit'] });
+  return fs.readFileSync(`${file}.pub`, 'utf8').trim();
+}
+
+/** Builds and packages `version`; returns the bundle (.app or .AppImage). */
+function build({ version, pubkey, endpoint, target, work, runtime }) {
+  const env = { ...process.env, ES_VERSION: version, ES_IDENTIFIER: IDENTIFIER, ES_UPDATER_ENDPOINT: endpoint, ES_UPDATER_PUBKEY: pubkey };
+  const targetArgs = target ? ['--target', target] : [];
+  run('cargo', ['build', '--release', '-p', 'easy-study', ...targetArgs], { cwd: NATIVE_DIR, env });
+  const exe = path.join(NATIVE_DIR, 'target', ...(target ? [target] : []), 'release', 'easy-study');
+  const binDir = path.join(work, version);
+  fs.mkdirSync(binDir, { recursive: true });
+  fs.copyFileSync(exe, path.join(binDir, 'easy-study'));
+  fs.chmodSync(path.join(binDir, 'easy-study'), 0o755);
+  const types = mac ? 'app' : 'appimage';
+  const extra = linux ? ['--appimage-runtime', runtime] : [];
+  run('cargo', ['run', '-q', '-p', 'xtask', '--', 'package', '--bin-dir', binDir, '--version', version, '--identifier', IDENTIFIER, '--types', types, '--resources', placeholders(work, target), ...targetArgs, ...extra], { cwd: NATIVE_DIR });
+  const dir = path.join(binDir, 'bundle', mac ? 'macos' : 'appimage');
+  const found = fs.readdirSync(dir).filter((n) => n.endsWith(mac ? '.app' : '.AppImage'));
+  if (found.length !== 1) throw new Error(`${dir}: expected one bundle, found ${found.join(', ') || 'none'}`);
+  return path.join(dir, found[0]);
+}
+
+/** Resources with a file in each folder the bundler asks for (and Linux's es-* programs as stubs). */
+function placeholders(work, target) {
+  const dir = path.join(work, 'resources');
+  for (const name of ['node', 'server', 'whisper', 'ffmpeg']) {
+    fs.mkdirSync(path.join(dir, name), { recursive: true });
+    fs.writeFileSync(path.join(dir, name, 'README.txt'), 'native-update-e2e placeholder\n');
+  }
+  if (linux) {
+    const triple = target ?? spawnSync('rustc', ['-vV'], { encoding: 'utf8' }).stdout.match(/^host: (.+)$/m)[1];
+    fs.mkdirSync(path.join(dir, 'bin'), { recursive: true });
+    for (const name of ['es-node', 'es-whisper', 'es-ffmpeg']) {
+      const file = path.join(dir, 'bin', `${name}-${triple}`);
+      fs.writeFileSync(file, '#!/bin/sh\nexit 1\n');
+      fs.chmodSync(file, 0o755);
+    }
+  }
+  return dir;
+}
+
+function copy(from, to) {
+  fs.rmSync(to, { recursive: true, force: true });
+  if (mac) run('ditto', [from, to]);
+  else {
+    fs.copyFileSync(from, to);
+    fs.chmodSync(to, 0o755);
+  }
+}
+
+function installedVersion(installed, versions) {
+  if (mac) return spawnSync('plutil', ['-extract', 'CFBundleShortVersionString', 'raw', path.join(installed, 'Contents', 'Info.plist')], { encoding: 'utf8' }).stdout.trim();
+  const sum = crypto.createHash('sha256').update(fs.readFileSync(installed)).digest('hex');
+  return Object.keys(versions).find((v) => versions[v] === sum) ?? `unknown (${sum.slice(0, 12)})`;
+}
+
+/** Runs the installed copy in =update mode; returns its exit code, its output and the verdict the copy it started wrote. */
+async function runUpdate({ installed, home, expectRelaunch }) {
+  fs.rmSync(home, { recursive: true, force: true });
+  fs.mkdirSync(path.join(home, 'config'), { recursive: true });
+  fs.writeFileSync(path.join(home, 'config', 'desktop.json'), '{"port":5391}\n');
+  const exe = mac ? path.join(installed, 'Contents', 'MacOS', 'easy-study') : installed;
+  const env = { ...process.env, EASY_STUDY_DESKTOP_SMOKE: 'update', EASY_STUDY_DESKTOP_HOME: home, EASY_STUDY_DESKTOP_SMOKE_TIMEOUT: '180' };
+  if (linux) env.APPIMAGE_EXTRACT_AND_RUN = '1';
+  const child = spawn(exe, [], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  child.stdout.on('data', (d) => (out += d));
+  child.stderr.on('data', (d) => (out += d));
+  const code = await new Promise((resolve) => child.on('exit', (c, s) => resolve(c ?? s)));
+  const log = path.join(home, 'logs', 'shell.log');
+  let verdict = null;
+  const until = Date.now() + 120_000;
+  while (expectRelaunch && !verdict && Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 500));
+    const lines = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n') : [];
+    verdict = lines.find((l) => /smoke: (ok: updated|FAIL)/.test(l)) ?? null;
+  }
+  return { code, out, verdict, log: fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '' };
+}
+
+async function main() {
+  if (!mac && !linux) throw new Error('macOS and Linux only (Windows: the NSIS installer, not yet)');
+  const port = Number(arg('port', '8778'));
+  const target = typeof arg('target') === 'string' ? arg('target') : undefined;
+  const runtime = linux ? path.resolve(String(arg('appimage-runtime', ''))) : undefined;
+  if (linux && !fs.existsSync(runtime)) throw new Error('--appimage-runtime <file> is required on Linux');
+  const work = typeof arg('work') === 'string' ? path.resolve(arg('work')) : fs.mkdtempSync(path.join(os.tmpdir(), 'es-native-e2e-'));
+  fs.mkdirSync(work, { recursive: true });
+  const base = JSON.parse(fs.readFileSync(path.join(DESKTOP_DIR, 'package.json'), 'utf8')).version;
+  const [older, newer] = [`${base}-e2e.1`, `${base}-e2e.2`];
+  const endpoint = `http://127.0.0.1:${port}/latest.json`;
+  let server;
+  try {
+    const key = path.join(work, 'e2e.key');
+    const pubkey = newKey(key);
+    const oldBundle = build({ version: older, pubkey, endpoint, target, work, runtime });
+    const newBundle = build({ version: newer, pubkey, endpoint, target, work, runtime });
+
+    const srv = path.join(work, 'srv');
+    fs.mkdirSync(srv, { recursive: true });
+    let file;
+    if (mac) {
+      const named = path.join(work, 'pack', 'easy-study.app');
+      copy(newBundle, named);
+      file = await packApp({ app: named, version: newer, outDir: srv });
+    } else {
+      const arch = /aarch64|arm64/.test(target ?? process.arch) ? 'aarch64' : 'amd64';
+      file = path.join(srv, `easy-study_${newer}_${arch}.AppImage`);
+      fs.copyFileSync(newBundle, file);
+    }
+    await signE2e({ key, version: newer, file });
+    writeLatest({ dir: srv, version: newer, port });
+    server = await serveDir(srv, port, (line) => console.log(`  srv ${line}`));
+    const sums = linux ? Object.fromEntries([[older, oldBundle], [newer, newBundle]].map(([v, f]) => [v, crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex')])) : {};
+
+    const installed = path.join(work, 'installed', mac ? 'easy-study.app' : 'easy-study.AppImage');
+    fs.mkdirSync(path.dirname(installed), { recursive: true });
+    const failures = [];
+
+    // 1. The update installs and the new copy says so.
+    copy(oldBundle, installed);
+    const ok = await runUpdate({ installed, home: path.join(work, 'home'), expectRelaunch: true });
+    const now = installedVersion(installed, sums);
+    console.log(`update: first copy exit ${ok.code}; ${ok.verdict ?? 'no verdict from the new copy'}; installed ${now}`);
+    if (ok.code !== 0) failures.push(`the first copy exited ${ok.code}`);
+    if (!ok.verdict?.includes(`ok: updated from ${older} to ${newer}`)) failures.push(`the new copy did not report the update (${ok.verdict ?? 'nothing'})`);
+    if (now !== newer) failures.push(`installed ${now}, expected ${newer}`);
+    if (failures.length) console.log(ok.out, '\n--- shell.log ---\n', ok.log);
+
+    // 2. Another key's signature: refused, nothing installed.
+    const other = path.join(work, 'other.key');
+    newKey(other);
+    await signE2e({ key: other, version: newer, file });
+    writeLatest({ dir: srv, version: newer, port });
+    copy(oldBundle, installed);
+    const bad = await runUpdate({ installed, home: path.join(work, 'home-bad'), expectRelaunch: false });
+    const still = installedVersion(installed, sums);
+    const said = bad.out.split('\n').find((l) => l.includes('EASY_STUDY_DESKTOP_SMOKE FAIL')) ?? '';
+    console.log(`wrong key: exit ${bad.code}; ${said}; installed ${still}`);
+    if (bad.code !== 4) failures.push(`a wrong signature: exit ${bad.code}, expected 4`);
+    if (!/서명|signature/.test(said)) failures.push(`a wrong signature: not refused for its signature (${said})`);
+    if (still !== older) failures.push(`a wrong signature: installed ${still}, expected ${older}`);
+    if (bad.code !== 4) console.log(bad.out, '\n--- shell.log ---\n', bad.log);
+
+    if (failures.length) throw new Error(failures.join('; '));
+    console.log('native-update-e2e: ok');
+  } finally {
+    server?.close();
+    if (arg('keep') === true) console.log(`kept ${work}`);
+    else fs.rmSync(work, { recursive: true, force: true });
+  }
+}
+
+main().catch((e) => {
+  console.error(`native-update-e2e: ${e.message}`);
+  process.exit(1);
+});
