@@ -520,7 +520,8 @@ jobs:
         with:
           workspaces: desktop/native -> target
           key: native-${{ matrix.target }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Also the GPUI branch's: without it every run there builds GPUI from nothing.
+          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/spike/gpui' }}
       - name: Native app — build and package
         working-directory: desktop/native
         shell: bash
@@ -546,7 +547,7 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" = Linux ]; then run="xvfb-run -a"; else run=""; fi
-          $run cargo test --release --target ${{ matrix.target }} --workspace --exclude es-spikes
+          $run cargo test --profile ci-test --target ${{ matrix.target }} --workspace --exclude es-spikes
       - name: Native app — clippy
         if: matrix.target == 'x86_64-unknown-linux-gnu'
         working-directory: desktop/native

@@ -1,11 +1,10 @@
 # GPUI spike (desktop/native/spikes, P1 of the GPUI plan): builds the spikes on every target the app ships for, and on
 # the runners that can draw (Linux: Xvfb + Mesa's software Vulkan; Windows and macOS: whatever the runner offers) runs
-# the streaming-markdown and slide-viewer spikes and prints their frame times. Runs only on pushes to spike/gpui.
+# the streaming-markdown and slide-viewer spikes and prints their frame times. Started by hand only: desktop.yml builds,
+# tests and packages the app itself, and this run would take runners and cache space from it.
 name: native-spike
 
 on:
-  push:
-    branches: [spike/gpui]
   workflow_dispatch:
 
 permissions:

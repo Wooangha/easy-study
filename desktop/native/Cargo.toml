@@ -39,3 +39,11 @@ package."*" = { opt-level = 2 }
 codegen-units = 1
 lto = "thin"
 strip = true
+
+# CI's tests: optimized and without debug assertions like the release build (GPUI is slow unoptimized), but without
+# its whole-program optimization, which makes the test build several times slower. The shipped build is unchanged.
+[profile.ci-test]
+inherits = "release"
+codegen-units = 16
+lto = false
+strip = false
