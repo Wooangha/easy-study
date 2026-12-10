@@ -902,15 +902,30 @@ fn annotations(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity
     });
     wait_for_images(cx, window);
     snapshot(cx, window, out, "annotation-chips");
-    attach(cx, items);
+    attach(cx, items.clone());
     draw(cx, window);
     cx.update(|cx| assert_eq!(panel.read(cx).chips.items.len(), expected, "attached already"));
+    // Asked with them: each item gets its dot, and the item menu counts the question.
+    let chat = cx.update(|cx| panel.read(cx).chat.clone());
+    cx.update_window(window, |_, window, cx| panel.update(cx, |p, cx| p.send(Some("이 필기들 설명해줘"), window, cx))).unwrap();
+    settle(cx, window, |cx| !chat.read(cx).any_running() && panel.read(cx).chips.items.is_empty());
+    let highlight = items.iter().find(|it| it.kind.name() == "highlight").expect("a highlight on p.1").id.clone();
+    let on_item = |cx: &App| {
+        let v = viewer.read(cx);
+        let doc = v.annotations.read(cx).slide(1).cloned();
+        let markers = es_core::annotations::markers::derive_markers(v.qa_notes.as_deref(), |s| (s == 1).then_some(doc.as_ref()).flatten(), true);
+        es_core::annotations::markers::questions_on_item(markers.get(&1).map(Vec::as_slice), &highlight)
+    };
+    settle(cx, window, |cx| on_item(cx) == 1);
     cx.update(|cx| {
-        panel.update(cx, |p, cx| {
-            p.chips.items.clear();
+        viewer.update(cx, |v, cx| {
+            v.selection = Some(easy_study::annotate::Selection { slide: 1, ids: vec![highlight.clone()] });
             cx.notify();
         })
     });
+    draw(cx, window);
+    snapshot(cx, window, out, "item-questions");
+    cx.update_window(window, |_, window, cx| viewer.update(cx, |v, cx| v.deselect(window, cx))).unwrap();
 
     // The pen's ink is kept per device.
     cx.update(|cx| viewer.update(cx, |v: &mut Viewer, cx| v.set_pens(easy_study::state::Pens { ink_color: AnnotationColor::Red, ..v.pens }, cx)));

@@ -1594,6 +1594,27 @@ impl Viewer {
                 _ => {}
             }
         }
+        let questions = match (single, self.qa_notes.as_deref().filter(|_| self.markers_shown)) {
+            (Some(item), Some(notes)) => {
+                let markers = es_core::annotations::markers::derive_markers(Some(notes), |s| (s == slide).then_some(doc), true);
+                es_core::annotations::markers::questions_on_item(markers.get(&slide).map(Vec::as_slice), &item.id)
+            }
+            _ => 0,
+        };
+        if questions > 0 {
+            let title = (m.item_questions_title)(questions);
+            row = row.child(
+                h_flex()
+                    .id("menu-questions")
+                    .gap_0p5()
+                    .px_1()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(gpui_kit::component::Icon::new(IconName::MessageCircle).xsmall())
+                    .child(questions.to_string())
+                    .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(window, cx)),
+            );
+        }
         let attach_title = match single.map(|it| &it.kind) {
             Some(ItemKind::Memo { .. }) => es_i18n::msg().attach.memo_attach_title,
             Some(_) => es_i18n::msg().attach.item_attach_title,

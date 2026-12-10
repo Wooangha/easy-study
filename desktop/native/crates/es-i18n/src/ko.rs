@@ -398,6 +398,7 @@ pub static TEXTS: Texts = Texts {
         marker_title: |n| format!("이 부분으로 물어본 질문 {n}개"),
         marker_more: |n| format!("외 {n}개"),
         marker_hint: "클릭: 이 질문으로 이동 · 오른쪽 클릭: 이 표시 지우기 (질문과 답은 그대로예요)",
+        item_questions_title: |n| format!("이 필기를 첨부해서 물어본 질문 {n}개 (선택을 풀면 모서리의 파란 점)"),
         tools: ["선택", "범위 선택", "펜", "지우개", "형광펜", "텍스트 형광", "사각형", "동그라미", "텍스트", "메모"],
         tool_titles: [
             "선택: 필기를 클릭해 옮기거나 지워요 · Shift+클릭으로 여러 개",

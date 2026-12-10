@@ -527,6 +527,8 @@ pub struct Annot {
     pub marker_more: fn(usize) -> String,
     /// The tooltip's last line: a click goes to the question, a right-click hides the marker.
     pub marker_hint: &'static str,
+    /// The item menu: the questions asked with the selected item.
+    pub item_questions_title: fn(usize) -> String,
     /// The tools, in es_core::annotations::Tool::ALL order (select, marquee, pen, eraser, highlight, textHighlight,
     /// rect, ellipse, text, memo).
     pub tools: [&'static str; 10],

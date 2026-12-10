@@ -416,6 +416,10 @@ pub static TEXTS: Texts = Texts {
         marker_title: |n| if n == 1 { "1 question asked about this part".into() } else { format!("{n} questions asked about this part") },
         marker_more: |n| format!("{n} more"),
         marker_hint: "Click: go to this question · Right-click: remove this marker (the question and answer stay)",
+        item_questions_title: |n| {
+            let q = if n == 1 { "1 question".to_string() } else { format!("{n} questions") };
+            format!("{q} asked with this annotation attached (deselect it to see the blue dot on its corner)")
+        },
         tools: ["Select", "Box select", "Pen", "Eraser", "Highlighter", "Text highlight", "Rectangle", "Circle", "Text", "Memo"],
         tool_titles: [
             "Select: click an annotation to move or delete it · Shift+click for several",
