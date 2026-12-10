@@ -215,6 +215,8 @@ pub struct Texts {
     pub picker: Picker,
     /// A lecture's slides.
     pub viewer: Viewer,
+    /// 새 버전 올리기 (DESIGN §28): the lecture menu entry, the 새 버전 확인 dialog, the viewer's banner and badges.
+    pub versions: Versions,
     /// Dates.
     pub format: Format,
 }
@@ -374,6 +376,51 @@ pub struct Picker {
     pub left_at: fn(u32, u32) -> String,
     pub add_pdf: &'static str,
     pub add_pdf_to: fn(&str) -> String,
+}
+
+pub struct Versions {
+    pub menu: &'static str,
+    pub pick_pdf: &'static str,
+    pub title: &'static str,
+    pub uploading: &'static str,
+    pub analyzing: &'static str,
+    pub converting: fn(u32, u32) -> String,
+    pub same: fn(usize) -> String,
+    pub changed: fn(usize) -> String,
+    pub added: fn(usize) -> String,
+    pub removed: fn(usize) -> String,
+    pub unchanged: &'static str,
+    pub changed_heading: &'static str,
+    pub added_heading: &'static str,
+    pub removed_heading: &'static str,
+    /// A changed slide that was elsewhere in the order.
+    pub moved: &'static str,
+    pub page: fn(u32) -> String,
+    /// What sits on the removed slides (only the non-zero counts are named): 필기 items, memos.
+    pub kept_on_removed: fn(u32, u32) -> String,
+    pub questions_moved: fn(u32) -> String,
+    pub unrelated: &'static str,
+    pub apply: &'static str,
+    pub applying: &'static str,
+    pub gone: &'static str,
+    pub failed: fn(&str) -> String,
+    pub applied: fn(&str) -> String,
+    /// The viewer's banner after a swap.
+    pub banner_applied: &'static str,
+    pub banner_undone: &'static str,
+    pub banner_changed: fn(usize) -> String,
+    pub banner_added: fn(usize) -> String,
+    pub banner_removed: fn(usize) -> String,
+    pub prev: &'static str,
+    pub next: &'static str,
+    pub undo: &'static str,
+    pub dismiss: &'static str,
+    pub undo_confirm_title: &'static str,
+    pub undo_confirm_message: &'static str,
+    pub undone_toast: &'static str,
+    pub undo_failed: fn(&str) -> String,
+    pub badge_changed: &'static str,
+    pub badge_added: &'static str,
 }
 
 pub struct Organize {

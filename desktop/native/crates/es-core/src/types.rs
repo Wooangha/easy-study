@@ -119,6 +119,78 @@ pub struct DeckChange {
     pub undoable: bool,
 }
 
+/// POST /api/docs/:docId/versions/undo.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UndoVersionRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_rev: Option<u32>,
+}
+
+/// A slide of the new deck: the same as its old slide, changed, or new (no old counterpart).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SlideChangeKind {
+    Same,
+    Changed,
+    New,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionPlanSlide {
+    /// 1-based slide of the new deck.
+    pub slide: u32,
+    /// The 1-based old slide it continues; None for a new slide.
+    pub from: Option<u32>,
+    pub change: SlideChangeKind,
+    /// The old slide was elsewhere in the order.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub moved: bool,
+}
+
+/// What the student has on the removed slides.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OnRemoved {
+    pub items: u32,
+    pub memos: u32,
+    pub questions: u32,
+}
+
+/// How the new deck's slides continue the old ones (NextVersionInfo.plan).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionPlan {
+    /// DocMeta.deckRev the plan was made against; apply refuses (409) when the deck changed since.
+    pub from_rev: u32,
+    pub old_page_count: u32,
+    pub new_page_count: u32,
+    pub slides: Vec<VersionPlanSlide>,
+    /// Old slides without a counterpart, ascending.
+    pub removed: Vec<u32>,
+    /// Fewer than half of the old slides found a counterpart: probably another lecture's PDF.
+    pub unrelated: bool,
+    pub on_removed: OnRemoved,
+}
+
+/// GET /api/docs/:docId/versions/next: the uploaded new version, while it is converted and until applied or dropped.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NextVersionInfo {
+    /// 'processing' | 'ready' | 'error'.
+    pub status: String,
+    pub file_name: String,
+    /// Slides rendered so far while 'processing'.
+    pub progress: u32,
+    /// 0 until the PDF is open.
+    pub page_count: u32,
+    pub created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<VersionPlan>,
+}
+
 /// POST /api/math (DESIGN §30).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MathRequest {

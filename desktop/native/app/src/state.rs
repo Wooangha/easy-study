@@ -33,6 +33,9 @@ pub struct ServerState {
     /// Where each lecture was left: its slide (1-based) and the deck revision it belongs to.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub slides: BTreeMap<String, (u32, u32)>,
+    /// The deck swap (DeckChange.rev) whose banner was dismissed, per lecture.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub deck_seen: BTreeMap<String, u32>,
     /// Order the slides were written in, oldest first (for forgetting).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub slide_order: Vec<String>,

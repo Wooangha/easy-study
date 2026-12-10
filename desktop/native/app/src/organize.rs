@@ -59,6 +59,8 @@ pub enum Act {
     MoveLecture { doc_id: String, course_id: Option<String>, unit: UnitTarget },
     /// Pick PDFs to upload into a course (None: 미분류).
     Upload(Option<String>),
+    /// 새 버전 올리기: pick the lecture's new PDF (versions.rs).
+    NewVersion(String),
 }
 
 /// A menu as it is opened (built then, from what the library shows then).
@@ -194,6 +196,7 @@ impl Workspace {
                 self.organize(Op::Move(Move::Lecture(mv)), window, cx);
             }
             Act::Upload(course_id) => self.pick_and_upload(course_id, window, cx),
+            Act::NewVersion(doc_id) => self.pick_new_version(doc_id, window, cx),
         }
     }
 
@@ -484,6 +487,22 @@ impl Workspace {
         cx.notify();
     }
 
+    /// What a menu's items do, its submenus' included (as the menu would show them now).
+    pub fn menu_acts(&self, of: &MenuOf) -> Vec<Act> {
+        fn walk(entries: &[Entry], out: &mut Vec<Act>) {
+            for entry in entries {
+                match entry {
+                    Entry::Item { act, .. } => out.push(act.clone()),
+                    Entry::Sub { items, .. } => walk(items, out),
+                    Entry::Separator => {}
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(&self.menu_entries(of), &mut out);
+        out
+    }
+
     fn menu_entries(&self, of: &MenuOf) -> Vec<Entry> {
         let m = es_i18n::msg();
         let o = &m.organize;
@@ -547,6 +566,10 @@ impl Workspace {
         }
         if course.is_some() {
             entries.push(item(o.remove_from_course, mv(None, UnitTarget::Auto)));
+        }
+        if doc.status == "ready" {
+            entries.push(Entry::Separator);
+            entries.push(item(es_i18n::msg().versions.menu, Act::NewVersion(doc_id.to_string())));
         }
         if !processing {
             entries.push(Entry::Separator);

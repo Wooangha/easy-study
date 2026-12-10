@@ -10,6 +10,7 @@ pub mod images;
 pub mod library;
 pub mod organize;
 pub mod picker;
+pub mod versions;
 pub mod state;
 pub mod viewer;
 pub mod workspace;

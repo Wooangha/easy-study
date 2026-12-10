@@ -3,17 +3,21 @@
 //! it, and the point at the centre stays there when the window changes size; the zoom is kept per server. The focused
 //! slide is the one under the vertical centre, outlined, and kept per
 //! lecture (the library reopens it there). j / ↓ / PageDown and k / ↑ / PageUp go to the next / previous slide. Only
-//! the slides in view are laid out (uniform_list), and only the most recently drawn images stay decoded.
+//! the slides in view are laid out (uniform_list), and only the most recently drawn images stay decoded. After a new
+//! version replaced the deck (versions.rs), a banner says what changed — ‹ › through the changed and new slides, 되돌리기
+//! while the swap can be undone, × — and the slides carry 수정 / 새로 until it is dismissed.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
-use es_api::{Client, DocMeta, slide_path};
+use es_api::{Client, DeckChange, DocMeta, slide_path};
+use es_core::versions::{Badge, change_badges, change_slides, step_slide};
 use es_core::zoom::{Anchor, Column, WheelUnit, ZOOM_MAX, ZOOM_MIN, pinch_zoom, snap_zoom, step_zoom, wheel_zoom, zoom_percent};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 /// Space around and between the slides.
@@ -58,6 +62,10 @@ pub enum ViewerEvent {
     SlideChanged { doc_id: String, slide: u32, deck_rev: u32 },
     /// The zoom was chosen (a wheel or a pinch: once it ends).
     ZoomChanged(f32),
+    /// The banner of the deck's last swap was dismissed (× ) for this swap.
+    DismissBanner { doc_id: String, rev: u32 },
+    /// 되돌리기 of the banner: the deck `from_rev` is the one shown.
+    Undo { doc_id: String, from_rev: u32 },
 }
 
 pub struct Viewer {
@@ -82,16 +90,24 @@ pub struct Viewer {
     centre: Option<Anchor>,
     /// The wheel's steps, so only the last one commits.
     gesture: u64,
+    /// The deck's last swap, while its banner shows, and its slides' 수정 / 새로.
+    pub banner: Option<DeckChange>,
+    badges: BTreeMap<u32, Badge>,
 }
 
 impl EventEmitter<ViewerEvent> for Viewer {}
 
 impl Viewer {
-    pub fn new(doc: DocMeta, client: Arc<Client>, start: u32, zoom: f32, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// `banner`: show the banner of the deck's last swap (not dismissed yet).
+    pub fn new(doc: DocMeta, client: Arc<Client>, start: u32, zoom: f32, banner: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let start = start.clamp(1, doc.page_count.max(1));
+        let banner = doc.last_change.clone().filter(|_| banner);
+        let badges = banner.as_ref().map(change_badges).unwrap_or_default();
         Viewer {
+            banner,
+            badges,
             doc,
             client,
             zoom: es_core::zoom::clamp_zoom(zoom),
@@ -132,6 +148,90 @@ impl Viewer {
         self.scroll.scroll_to_item_strict((slide - 1) as usize, ScrollStrategy::Center);
         self.set_focused(slide, cx);
         cx.notify();
+    }
+
+    /// ‹ › of the banner: the next (previous) changed or new slide, around.
+    pub fn step_change(&mut self, dir: i32, cx: &mut Context<Self>) {
+        let Some(change) = &self.banner else { return };
+        if let Some(slide) = step_slide(&change_slides(change), self.focused, dir) {
+            self.go_to(slide, cx);
+        }
+    }
+
+    pub fn dismiss_banner(&mut self, cx: &mut Context<Self>) {
+        if let Some(change) = self.banner.take() {
+            self.badges.clear();
+            cx.emit(ViewerEvent::DismissBanner { doc_id: self.doc.id.clone(), rev: change.rev });
+            cx.notify();
+        }
+    }
+
+    fn render_banner(&self, change: &DeckChange, cx: &mut Context<Self>) -> impl IntoElement {
+        let (m, theme) = (&es_i18n::msg().versions, cx.theme().clone());
+        let apply = change.kind == "apply";
+        let mut text = (if apply { m.banner_applied } else { m.banner_undone }).to_string();
+        if apply {
+            let counts: Vec<String> = [(change.changed.len(), m.banner_changed), (change.added.len(), m.banner_added), (change.removed.len(), m.banner_removed)]
+                .into_iter()
+                .filter(|(n, _)| *n > 0)
+                .map(|(n, f)| f(n))
+                .collect();
+            if !counts.is_empty() {
+                text = format!("{text} · {}", counts.join(" · "));
+            }
+        }
+        let steps = !change_slides(change).is_empty();
+        let (doc_id, from_rev) = (self.doc.id.clone(), self.doc.deck_rev.unwrap_or(0));
+        h_flex()
+            .id("deck-banner")
+            .flex_none()
+            .gap_2()
+            .pl_3()
+            .pr_2()
+            .py_1()
+            .border_b_1()
+            .border_color(theme.border)
+            .bg(theme.accent)
+            .text_sm()
+            .child(Icon::new(IconName::Info).small().text_color(theme.muted_foreground))
+            .child(div().min_w_0().child(text))
+            .when(steps, |c| {
+                c.child(
+                    Button::new("deck-prev")
+                        .xsmall()
+                        .ghost()
+                        .icon(IconName::ChevronLeft)
+                        .tooltip(m.prev)
+                        .on_click(cx.listener(|this, _, _, cx| this.step_change(-1, cx))),
+                )
+                .child(
+                    Button::new("deck-next")
+                        .xsmall()
+                        .ghost()
+                        .icon(IconName::ChevronRight)
+                        .tooltip(m.next)
+                        .on_click(cx.listener(|this, _, _, cx| this.step_change(1, cx))),
+                )
+            })
+            .child(div().flex_1())
+            .when(apply && change.undoable, |c| {
+                c.child(
+                    Button::new("deck-undo")
+                        .xsmall()
+                        .ghost()
+                        .icon(IconName::Undo2)
+                        .label(m.undo)
+                        .on_click(cx.listener(move |_, _, _, cx| cx.emit(ViewerEvent::Undo { doc_id: doc_id.clone(), from_rev }))),
+                )
+            })
+            .child(
+                Button::new("deck-dismiss")
+                    .xsmall()
+                    .ghost()
+                    .icon(IconName::Close)
+                    .tooltip(m.dismiss)
+                    .on_click(cx.listener(|this, _, _, cx| this.dismiss_banner(cx))),
+            )
     }
 
     fn set_focused(&mut self, slide: u32, cx: &mut Context<Self>) {
@@ -229,16 +329,20 @@ impl Viewer {
                     .border_color(if focused { theme.ring } else { transparent_black() })
                     .child(img(url).size_full().object_fit(ObjectFit::Contain))
                     .child(
-                        div()
+                        h_flex()
                             .absolute()
                             .top_1()
                             .left_1()
-                            .px_1p5()
-                            .rounded_sm()
-                            .text_xs()
-                            .bg(black().opacity(0.55))
-                            .text_color(white())
-                            .child(slide.to_string()),
+                            .gap_1()
+                            .child(div().px_1p5().rounded_sm().text_xs().bg(black().opacity(0.55)).text_color(white()).child(slide.to_string()))
+                            .when_some(self.badges.get(&slide), |row, badge| {
+                                let m = &es_i18n::msg().versions;
+                                let (text, color) = match badge {
+                                    Badge::Changed => (m.badge_changed, theme.warning),
+                                    Badge::Added => (m.badge_added, theme.success),
+                                };
+                                row.child(div().px_1p5().rounded_full().text_xs().font_weight(FontWeight::BOLD).bg(color).text_color(white()).child(text))
+                            }),
                     ),
             )
             .into_any_element()
@@ -347,6 +451,7 @@ impl Render for Viewer {
             .flex_col()
             .bg(theme.muted)
             .child(toolbar)
+            .when_some(self.banner.clone(), |c, change| c.child(self.render_banner(&change, cx)))
             .child(div().flex_1().min_h_0().child(image_cache(self.images.clone()).size_full().child(list)))
     }
 }

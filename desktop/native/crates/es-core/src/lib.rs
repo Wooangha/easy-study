@@ -8,4 +8,5 @@ pub mod picker;
 pub mod revision;
 pub mod types;
 pub mod units;
+pub mod versions;
 pub mod zoom;

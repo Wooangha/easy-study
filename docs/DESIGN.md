@@ -3035,6 +3035,15 @@ The server adds:
   a lecture row, anything while a Korean syllable is composed) is passed back to the field. Titles are matched after
   NFKC (unicode-normalization), as the web client's `normalize('NFKC')`, so decomposed Hangul from macOS file names
   is found too. The lectures opened last are kept per server in ui-state.json (`recent`).
+- 새 버전 올리기 (§28; app/src/versions.rs, `crates/es-core/src/versions.rs` with the web tests' cases in
+  tests/versions.rs): a ready lecture's menu picks the PDF, and the 새 버전 확인 dialog uploads it, follows its
+  conversion (every 800 ms) and shows the plan — the counts, the changed slides old → new, the new and the removed ones,
+  what sits on the removed. 적용 swaps the deck (a refusal stays in the dialog); the remembered slide is carried into the
+  new numbering and an open viewer comes back on it. 취소, Esc, × or a click outside drop the upload (also one still on
+  its way). The viewer then shows the banner of `lastChange` with ‹ › through the changed and new slides, 되돌리기
+  (after a question) and ×, and the slides carry 수정 / 새로 until it is dismissed; the dismissed swap is kept per
+  lecture in ui-state.json (`deck_seen`). The upload has no progress yet (ureq sends the body whole). The UI test writes
+  two decks byte by byte (tests/pdfFixtures.ts) and checks the plan, the apply, the banner, the undo and the drops.
 - Slide images go through GPUI's own image loading (`img(url)`): the app's HTTP client (app/src/images.rs) fetches only
   URLs of the server it is connected to, with its credentials, and refuses any other. The viewer keeps the last 12
   decoded slides (the P1 spike's bounded cache); the library's thumbnails stay cached.

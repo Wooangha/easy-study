@@ -15,6 +15,7 @@ use easy_study::images::ServerImages;
 use easy_study::dnd::{Dragged, Row};
 use easy_study::organize::Act;
 use easy_study::picker::PickerRow;
+use easy_study::versions::Phase;
 use easy_study::workspace::{Screen, Shelf, Workspace};
 use es_core::organizer::Op;
 use es_core::types::LayoutItem;
@@ -110,6 +111,7 @@ fn main() {
 
     organise(&mut cx, window, &ws, &check, &seeded, &home, out.as_ref());
     drag_and_drop(&mut cx, window, &ws, &check, &seeded, out.as_ref());
+    new_version(&mut cx, window, &ws, &check, &home, out.as_ref());
 
     drop(cx);
     let how = server.stop().expect("it was running");
@@ -444,6 +446,175 @@ fn drag_and_drop(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Enti
     assert!(!drop(cx, Dragged::Group { group_id: semester.clone(), title: String::new() }, Row::TreeGroup(major), 0.5), "not into itself");
     wait_for_images(cx, window);
     snapshot(cx, window, out, "after-drags");
+}
+
+/// 새 버전 올리기: a lecture of six slides, opened on its fourth; a new version with the third dropped, one inserted
+/// after the old fourth and the fifth edited (tests/versions.test.ts). The dialog shows the plan; 적용 swaps the deck,
+/// the viewer comes back on the same slide in the new numbering with the banner; 되돌리기 (after its question) brings
+/// the old deck back; × dismisses the banner for good. Esc drops an upload, and a file that is no PDF fails in the dialog.
+fn new_version(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Workspace>, check: &Client, home: &std::path::Path, out: Option<&PathBuf>) {
+    use gpui_kit::component::WindowExt;
+    let (old, new) = (home.join("Compilers L2.pdf"), home.join("Compilers L2 (v2).pdf"));
+    std::fs::write(&old, lecture_pdf(&["A", "B", "C", "D", "E", "F"])).unwrap();
+    std::fs::write(&new, lecture_pdf(&["A", "B", "D", "X", "E2", "F"])).unwrap();
+    let id = check.upload_doc(std::fs::read(&old).unwrap(), "Compilers L2.pdf", None).unwrap().id;
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while check.doc(&id).unwrap().status != "ready" {
+        assert!(Instant::now() < deadline, "the lecture was not converted in time");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.reload(false, window, cx))).unwrap();
+    settle(cx, window, |cx| ws.read(cx).doc(&id).is_some_and(|d| d.status == "ready"));
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.open_lecture(&id, window, cx))).unwrap();
+    let viewer_of = |cx: &mut HeadlessAppContext| {
+        cx.update(|cx| match &ws.read(cx).screen {
+            Screen::Lecture(v) => Some(v.clone()),
+            Screen::Library => None,
+        })
+    };
+    settle(cx, window, |cx| matches!(&ws.read(cx).screen, Screen::Lecture(v) if v.read(cx).doc.id == id));
+    for _ in 0..3 {
+        press(cx, window, "j");
+    }
+    settle(cx, window, |cx| ws.read(cx).ui.get().slide(&id, 0) == Some(4));
+    let menu_has_it = cx.update(|cx| format!("{:?}", ws.read(cx).menu_acts(&easy_study::organize::MenuOf::Lecture(id.clone()))));
+    assert!(menu_has_it.contains(&format!("NewVersion({id:?})")), "{menu_has_it}");
+
+    // The dialog: uploading, converting, then the plan.
+    let dialog = cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.new_version_from(&id, new.clone(), window, cx))).unwrap().unwrap();
+    settle(cx, window, |cx| matches!(dialog.read(cx).phase, Phase::Ready { .. }));
+    cx.update(|cx| {
+        let Phase::Ready { view, .. } = &dialog.read(cx).phase else { unreachable!() };
+        assert_eq!((view.counts.same, view.counts.changed, view.counts.added, view.counts.removed), (4, 1, 1, 1));
+        assert_eq!((view.changed[0].from, view.changed[0].slide, view.added.clone(), view.removed.clone()), (5, 5, vec![4], vec![3]));
+        assert!(!view.unrelated && !view.unchanged);
+    });
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "new-version");
+
+    // 적용: the deck is swapped, the viewer is back on old slide 4 (D), now 3, with the banner and the badges.
+    cx.update_window(window, |_, window, cx| dialog.update(cx, |d, cx| d.apply(window, cx))).unwrap();
+    settle(cx, window, |cx| ws.read(cx).doc(&id).is_some_and(|d| d.deck_rev == Some(1)));
+    settle(cx, window, |cx| viewer_of_app(ws, cx).is_some_and(|v| v.read(cx).doc.deck_rev == Some(1)));
+    let viewer = viewer_of(cx).unwrap();
+    let has_dialog = cx.update_window(window, |_, window, cx| window.has_active_dialog(cx)).unwrap();
+    assert!(!has_dialog, "the dialog closed");
+    cx.update(|cx| {
+        let v = viewer.read(cx);
+        assert_eq!(v.focused, 3, "old 4 is new 3");
+        assert_eq!(ws.read(cx).ui.get().slide(&id, 1), Some(3));
+        let banner = v.banner.clone().expect("the banner");
+        assert_eq!((banner.kind.as_str(), banner.changed.clone(), banner.added.clone(), banner.removed.clone(), banner.undoable), ("apply", vec![5], vec![4], vec![3], true));
+    });
+    assert!(matches!(check.next_version(&id), Err(es_api::ApiError::Status { status: 404, .. })), "nothing pending once applied");
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "deck-banner");
+    // ‹ › through the changed and new slides: 4, 5, then around to 4.
+    for want in [4, 5, 4] {
+        cx.update(|cx| viewer.update(cx, |v, cx| v.step_change(1, cx)));
+        settle(cx, window, |_| true);
+        cx.update(|cx| assert_eq!(viewer.read(cx).focused, want));
+    }
+
+    // 되돌리기: the question, then the old deck (rev 2), its banner "이전 버전으로 되돌렸어요" without 되돌리기.
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.undo_version(id.clone(), 1, window, cx))).unwrap();
+    settle(cx, window, |_| true);
+    let asked = cx.update_window(window, |_, window, cx| window.has_active_dialog(cx)).unwrap();
+    assert!(asked, "the question");
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "undo-question");
+    press(cx, window, "enter");
+    settle(cx, window, |cx| viewer_of_app(ws, cx).is_some_and(|v| v.read(cx).doc.deck_rev == Some(2)));
+    let viewer = viewer_of(cx).unwrap();
+    cx.update(|cx| {
+        let banner = viewer.read(cx).banner.clone().expect("the banner of the undo");
+        assert_eq!((banner.kind.as_str(), banner.undoable), ("undo", false));
+    });
+    assert_eq!(check.doc(&id).unwrap().page_count, 6);
+    // ×: dismissed for this swap, also when the lecture is opened again.
+    cx.update(|cx| viewer.update(cx, |v, cx| v.dismiss_banner(cx)));
+    settle(cx, window, |cx| ws.read(cx).ui.get().deck_seen.get(&id) == Some(&2));
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.open_lecture(&id, window, cx))).unwrap();
+    settle(cx, window, |_| true);
+    cx.update(|cx| assert!(viewer_of_app(ws, cx).unwrap().read(cx).banner.is_none()));
+
+    // Esc while it converts or once it is ready: the upload is dropped.
+    let dialog = cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.new_version_from(&id, new.clone(), window, cx))).unwrap().unwrap();
+    settle(cx, window, |cx| !matches!(dialog.read(cx).phase, Phase::Uploading));
+    press(cx, window, "escape");
+    settle(cx, window, |cx| dialog.read(cx).done);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !matches!(check.next_version(&id), Err(es_api::ApiError::Status { status: 404, .. })) {
+        assert!(Instant::now() < deadline, "the upload was not dropped");
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // Not a PDF: the dialog says why, and closes.
+    let fake = home.join("fake.pdf");
+    std::fs::write(&fake, b"not a pdf").unwrap();
+    let dialog = cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.new_version_from(&id, fake, window, cx))).unwrap().unwrap();
+    settle(cx, window, |cx| matches!(dialog.read(cx).phase, Phase::Failed(_)));
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "new-version-failed");
+    press(cx, window, "escape");
+    settle(cx, window, |_| true);
+    let open = cx.update_window(window, |_, window, cx| window.has_active_dialog(cx)).unwrap();
+    assert!(!open);
+}
+
+fn viewer_of_app(ws: &Entity<Workspace>, cx: &App) -> Option<Entity<easy_study::viewer::Viewer>> {
+    match &ws.read(cx).screen {
+        Screen::Lecture(v) => Some(v.clone()),
+        Screen::Library => None,
+    }
+}
+
+/// A deck of 960×540 slides, each a title and two lines (tests/versions.test.ts SLIDES), written byte by byte
+/// (tests/pdfFixtures.ts).
+fn lecture_pdf(keys: &[&str]) -> Vec<u8> {
+    let slide = |key: &str| -> [&str; 3] {
+        match key {
+            "A" => ["Lexical analysis", "Tokens are the smallest units of meaning", "A scanner groups characters into lexemes"],
+            "B" => ["Regular expressions", "Patterns describe the shape of every token", "The Kleene star repeats a pattern zero or more times"],
+            "C" => ["Finite automata", "A DFA has exactly one transition per symbol", "Subset construction turns an NFA into a DFA"],
+            "D" => ["Context free grammars", "Productions rewrite nonterminals into strings", "Derivations build parse trees from the start symbol"],
+            "E" => ["Top down parsing", "Recursive descent mirrors the grammar in code", "FIRST and FOLLOW sets decide which production to use"],
+            "E2" => ["Top down parsing", "Recursive descent mirrors the grammar in code", "Predictive tables are filled from the FIRST sets"],
+            "F" => ["Bottom up parsing", "Shift reduce parsers build the tree from the leaves", "LR items track how much of a production was seen"],
+            "X" => ["Error recovery", "Panic mode skips input until a synchronizing token", "Good messages point at the real cause of an error"],
+            _ => unreachable!(),
+        }
+    };
+    let font = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_string();
+    let mut objects = vec![String::new(), String::new(), font];
+    let mut kids = Vec::new();
+    for (i, key) in keys.iter().enumerate() {
+        let [title, a, b] = slide(key);
+        let content = format!(
+            "BT /F1 32 Tf 60 440 Td ({title}) Tj ET\nBT /F1 20 Tf 60 360 Td ({a}) Tj ET\nBT /F1 20 Tf 60 316 Td ({b}) Tj ET\nBT /F1 14 Tf 900 20 Td ({}) Tj ET",
+            i + 1
+        );
+        let page = objects.len() + 1;
+        kids.push(format!("{page} 0 R"));
+        objects.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 960 540] /Resources << /Font << /F1 3 0 R >> >> /Contents {} 0 R >>", page + 1));
+        objects.push(format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()));
+    }
+    objects[0] = "<< /Type /Catalog /Pages 2 0 R >>".into();
+    objects[1] = format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), keys.len());
+    let mut pdf = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, body) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", i + 1).as_bytes());
+    }
+    let start = pdf.len();
+    let mut xref = format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
+    for offset in offsets {
+        xref.push_str(&format!("{offset:010} 00000 n \n"));
+    }
+    xref.push_str(&format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n", objects.len() + 1));
+    pdf.extend_from_slice(xref.as_bytes());
+    pdf
 }
 
 fn start_server(resources: PathBuf, home: &std::path::Path) -> (LocalServer, String) {

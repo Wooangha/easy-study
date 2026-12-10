@@ -288,8 +288,9 @@ impl Workspace {
         let start = self.ui.get().slide(&doc.id, doc.deck_rev.unwrap_or(0)).unwrap_or(1);
         let client = self.client.clone();
         let zoom = self.ui.get().zoom.unwrap_or(1.);
-        let viewer = cx.new(|cx| Viewer::new(doc, client, start, zoom, window, cx));
-        cx.subscribe(&viewer, |this, _, event: &crate::viewer::ViewerEvent, cx| match event {
+        let banner = es_core::versions::banner_shown(doc.last_change.as_ref(), self.ui.get().deck_seen.get(&doc.id).copied());
+        let viewer = cx.new(|cx| Viewer::new(doc, client, start, zoom, banner, window, cx));
+        cx.subscribe_in(&viewer, window, |this, _, event: &crate::viewer::ViewerEvent, window, cx| match event {
             crate::viewer::ViewerEvent::SlideChanged { doc_id, slide, deck_rev } => {
                 this.ui.server().remember_slide(doc_id, *slide, *deck_rev);
                 this.ui.save();
@@ -299,6 +300,11 @@ impl Workspace {
                 this.ui.server().zoom = (*zoom != 1.).then_some(*zoom);
                 this.ui.save();
             }
+            crate::viewer::ViewerEvent::DismissBanner { doc_id, rev } => {
+                this.ui.server().deck_seen.insert(doc_id.clone(), *rev);
+                this.ui.save();
+            }
+            crate::viewer::ViewerEvent::Undo { doc_id, from_rev } => this.undo_version(doc_id.clone(), *from_rev, window, cx),
         })
         .detach();
         self.screen = Screen::Lecture(viewer);

@@ -233,7 +233,12 @@ impl Client {
     /// background, `status` "processing" until it is done.
     /// POST /api/docs: a lecture PDF, into `course_id` when given (X-Course-Id; uncategorized when that course is gone).
     pub fn upload_doc(&self, pdf: Vec<u8>, file_name: &str, course_id: Option<&str>) -> Result<DocMeta> {
-        let mut request = self.request(Method::POST, "/api/docs", pdf, Some("application/pdf"))?;
+        self.upload_pdf("/api/docs", pdf, file_name, course_id)
+    }
+
+    /// A PDF sent whole (X-Filename, and X-Course-Id for a new lecture), its answer decoded.
+    fn upload_pdf<T: DeserializeOwned>(&self, path: &str, pdf: Vec<u8>, file_name: &str, course_id: Option<&str>) -> Result<T> {
+        let mut request = self.request(Method::POST, path, pdf, Some("application/pdf"))?;
         let header = |v: &str| http::HeaderValue::from_str(v).map_err(|e| ApiError::Transport(e.to_string()));
         request.headers_mut().insert("X-Filename", header(&segment(file_name))?);
         if let Some(course) = course_id {
@@ -258,6 +263,36 @@ impl Client {
     /// The lecture with everything made from it (409 while it is converted, its digest made or a session answering).
     pub fn delete_doc(&self, doc_id: &str) -> Result<()> {
         self.send_empty(Method::DELETE, &format!("/api/docs/{}", segment(doc_id)))
+    }
+
+    // 새 버전 올리기 (DESIGN §28).
+
+    /// A new version of a lecture's PDF: stored and converted (poll next_version). 400 not a PDF, 409 the lecture is
+    /// not ready. A pending new version is replaced.
+    pub fn upload_next_version(&self, doc_id: &str, pdf: Vec<u8>, file_name: &str) -> Result<NextVersionInfo> {
+        self.upload_pdf(&format!("/api/docs/{}/versions", segment(doc_id)), pdf, file_name, None)
+    }
+
+    /// The uploaded new version (404 when there is none).
+    pub fn next_version(&self, doc_id: &str) -> Result<NextVersionInfo> {
+        self.get_json(&format!("/api/docs/{}/versions/next", segment(doc_id)))
+    }
+
+    /// Drops the uploaded new version (idempotent).
+    pub fn drop_next_version(&self, doc_id: &str) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/api/docs/{}/versions/next", segment(doc_id)))
+    }
+
+    /// The new version replaces the deck → the lecture. 409 (with the reason) when busy, stale or not ready.
+    pub fn apply_next_version(&self, doc_id: &str) -> Result<DocMeta> {
+        self.send_empty(Method::POST, &format!("/api/docs/{}/versions/next/apply", segment(doc_id)))
+    }
+
+    /// The deck the last new version replaced comes back → the lecture. `from_rev`: the deck seen here (409 when it
+    /// changed since, or there is nothing to undo).
+    pub fn undo_last_version(&self, doc_id: &str, from_rev: u32) -> Result<DocMeta> {
+        let body = UndoVersionRequest { from_rev: Some(from_rev) };
+        self.send_json(Method::POST, &format!("/api/docs/{}/versions/undo", segment(doc_id)), &body)
     }
 
     pub fn math(&self, items: Vec<MathRequestItem>) -> Result<Vec<MathResult>> {
@@ -351,6 +386,11 @@ pub mod slide_path {
     /// The 240 px thumbnail.
     pub fn thumb(doc_id: &str, deck_rev: u32, slide: u32) -> String {
         versioned(format!("/api/docs/{}/thumbs/{slide}.webp", segment(doc_id)), deck_rev)
+    }
+
+    /// A thumbnail of the pending new version; `created_at` (NextVersionInfo) tells two uploads apart.
+    pub fn next_thumb(doc_id: &str, slide: u32, created_at: &str) -> String {
+        format!("/api/docs/{}/versions/next/thumbs/{slide}.webp?t={}", segment(doc_id), segment(created_at))
     }
 }
 

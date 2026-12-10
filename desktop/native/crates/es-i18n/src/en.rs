@@ -183,6 +183,57 @@ pub static TEXTS: Texts = Texts {
         add_pdf: "Add PDF",
         add_pdf_to: |course| format!("Add PDF ({course})"),
     },
+    versions: Versions {
+        menu: "Upload new version",
+        pick_pdf: "Choose the new version's PDF",
+        title: "New version",
+        uploading: "Uploading…",
+        analyzing: "Analyzing the PDF…",
+        converting: |done, total| format!("Converting slides {done} / {total}"),
+        same: |n| format!("Same {n}"),
+        changed: |n| format!("Changed {n}"),
+        added: |n| format!("New {n}"),
+        removed: |n| format!("Removed {n}"),
+        unchanged: "No slide changed",
+        changed_heading: "Changed slides",
+        added_heading: "New slides",
+        removed_heading: "Removed slides",
+        moved: "Moved",
+        page: |n| format!("p.{n}"),
+        kept_on_removed: |items, memos| {
+            let plural = |n: u32, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+            let mut parts = Vec::new();
+            if items > 0 {
+                parts.push(plural(items, "annotation", "annotations"));
+            }
+            if memos > 0 {
+                parts.push(plural(memos, "memo", "memos"));
+            }
+            format!("{} on the removed slides will be kept in Memos › Removed slides", parts.join(" and "))
+        },
+        questions_moved: |n| format!("{n} {} to the nearest slide", if n == 1 { "question moves" } else { "questions move" }),
+        unrelated: "This is very different from the lecture. Make sure it is not another lecture’s PDF.",
+        apply: "Switch to the new version",
+        applying: "Switching…",
+        gone: "The new version is gone. Upload it again.",
+        failed: |m| format!("Could not prepare the new version: {m}"),
+        applied: |t| format!("‘{t}’ now uses the new version"),
+        banner_applied: "Switched to the new version",
+        banner_undone: "Back to the previous version",
+        banner_changed: |n| format!("{n} changed"),
+        banner_added: |n| format!("{n} new"),
+        banner_removed: |n| format!("{n} removed"),
+        prev: "Previous changed slide",
+        next: "Next changed slide",
+        undo: "Undo",
+        dismiss: "Close",
+        undo_confirm_title: "Go back to the version before the upload?",
+        undo_confirm_message: "Annotations and chats made since then move along.",
+        undone_toast: "Back to the previous version",
+        undo_failed: |m| format!("Could not undo: {m}"),
+        badge_changed: "Changed",
+        badge_added: "New",
+    },
     organize: Organize {
         add_course: "＋ Course",
         add_group: "＋ Group",
