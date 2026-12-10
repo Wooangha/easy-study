@@ -704,6 +704,13 @@ pub struct Attach {
     pub region_failed: fn(&str) -> String,
     pub annotation_failed: fn(&str) -> String,
     pub already_attached: &'static str,
+    pub some_already_attached: fn(usize) -> String,
+    /// 이 부분 설명해줘 while an answer runs: the region waits in the composer.
+    pub region_attached_busy: &'static str,
+    /// 📎 첨부 of the item menu (one item, several, a memo).
+    pub item_attach_title: &'static str,
+    pub item_attach_many_title: &'static str,
+    pub memo_attach_title: &'static str,
     pub open_region_title: fn(&str) -> String,
     pub open_image_title: fn(&str) -> String,
     pub cropping: &'static str,

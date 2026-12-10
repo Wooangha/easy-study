@@ -548,11 +548,18 @@ impl Workspace {
                 this.ui.layout_mut().pens = *pens;
                 this.ui.save();
             }
-            crate::viewer::ViewerEvent::Region { slide, rect, ask } => {
+            crate::viewer::ViewerEvent::Region { slide, rect, ask, ink } => {
                 let Some(chat) = this.chat.clone() else { return };
                 this.ui.layout_mut().side_tab = SideTab::Chat;
                 this.ui.save();
-                chat.update(cx, |c, cx| c.attach_region(*slide, *rect, *ask, window, cx));
+                chat.update(cx, |c, cx| c.attach_region(*slide, *rect, None, Vec::new(), *ask, *ink, window, cx));
+                cx.notify();
+            }
+            crate::viewer::ViewerEvent::AttachItems { slide, items, ink } => {
+                let Some(chat) = this.chat.clone() else { return };
+                this.ui.layout_mut().side_tab = SideTab::Chat;
+                this.ui.save();
+                chat.update(cx, |c, cx| c.attach_items(*slide, items, *ink, window, cx));
                 cx.notify();
             }
         })

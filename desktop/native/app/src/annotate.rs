@@ -1339,7 +1339,7 @@ impl Viewer {
     /// The region goes to the chat: attached, or asked about at once.
     pub fn use_region(&mut self, slide: u32, rect: RegionRect, ask: bool, cx: &mut Context<Self>) {
         self.region = None;
-        cx.emit(ViewerEvent::Region { slide, rect, ask });
+        cx.emit(ViewerEvent::Region { slide, rect, ask, ink: !self.pens.hidden });
         cx.notify();
     }
 
@@ -1490,7 +1490,24 @@ impl Viewer {
                 _ => {}
             }
         }
+        let attach_title = match single.map(|it| &it.kind) {
+            Some(ItemKind::Memo { .. }) => es_i18n::msg().attach.memo_attach_title,
+            Some(_) => es_i18n::msg().attach.item_attach_title,
+            None => es_i18n::msg().attach.item_attach_many_title,
+        };
+        let attached: Vec<AnnotationItem> = items.iter().map(|it| (*it).clone()).collect();
         row = row
+            .child(
+                Button::new("menu-attach")
+                    .xsmall()
+                    .ghost()
+                    .icon(IconName::Paperclip)
+                    .label(es_i18n::msg().attach.menu_attach)
+                    .tooltip(attach_title)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.emit(ViewerEvent::AttachItems { slide, items: attached.clone(), ink: !this.pens.hidden });
+                    })),
+            )
             .child(
                 Button::new("menu-delete")
                     .xsmall()

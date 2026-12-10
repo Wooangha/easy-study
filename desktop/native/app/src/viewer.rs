@@ -88,7 +88,9 @@ pub enum ViewerEvent {
     /// A memo's link to another lecture was followed.
     OpenLecture { doc_id: String, slide: Option<u32> },
     /// A region selected on a slide goes to the chat (`ask`: asked about at once).
-    Region { slide: u32, rect: es_api::RegionRect, ask: bool },
+    Region { slide: u32, rect: es_api::RegionRect, ask: bool, ink: bool },
+    /// 📎 첨부 of the item menu: these 필기 items of a slide go to the chat (`ink`: 펜 strokes drawn into crops).
+    AttachItems { slide: u32, items: Vec<es_api::AnnotationItem>, ink: bool },
 }
 
 pub struct Viewer {

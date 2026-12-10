@@ -15,9 +15,10 @@ use es_core::chat::{
 use es_api::Client;
 use es_core::attachments::{
     AttachmentLabel, AttachmentTitle, Chip, ChipAction, ChipHint, ChipState, DefaultQuestion, MAX_ATTACHMENT_MB, RegionWhat, SUPPORTED_IMAGE_FORMATS,
-    chip_hint, chip_label, default_question, free_slots, is_uploading, ready_attachments, region_request,
+    annotation_attach_plan, chip_hint, chip_label, default_question, free_slots, is_uploading, ready_attachments, region_request,
 };
-use es_core::types::{Attachment, AttachmentKind, LlmSwitch, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, Recovery, RegionRect};
+use es_core::annotations::{item_bounds, union_rects};
+use es_core::types::{AnnotationItem, Attachment, AttachmentKind, LlmSwitch, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, Recovery, RegionRect};
 use es_core::usage::{
     LimitItemKind, LimitLevel, LimitsNote, UsageHeading, UsageTitleLine, WindowLength, WindowName, limits_title, session_usage_summary, unrecorded_answers,
     usage_bar, usage_bar_redraw_at, usage_line, usage_title,
@@ -318,29 +319,45 @@ impl ChatPanel {
 
     /// A region of slide `slide` for the next question (its chip shows while the server crops it); `ask`: then asked
     /// about at once (the region menu's 이 부분 설명해줘).
-    pub fn attach_region(&mut self, slide: u32, rect: RegionRect, ask: bool, window: &mut Window, cx: &mut Context<Self>) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn attach_region(
+        &mut self,
+        slide: u32,
+        rect: RegionRect,
+        item: Option<&AnnotationItem>,
+        members: Vec<String>,
+        ask: bool,
+        ink: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.chip_seq += 1;
-        let chip = Chip::region(self.chip_seq, slide, rect, None, Vec::new());
+        let chip = Chip::region(self.chip_seq, slide, rect, item, members);
         let key = chip.key.clone();
         if !self.add_chip(chip, window, cx) {
             return;
         }
         let chat = self.chat.read(cx);
         let (client, doc, rev) = (chat.client().clone(), chat.doc_id.clone(), chat.deck_rev);
-        let request = region_request(slide, rect, None, true);
+        let request = region_request(slide, rect, item, ink);
+        let from_item = item.is_some();
         cx.spawn_in(window, async move |this, cx| {
             let result = cx.background_executor().spawn(async move { client.create_region(&doc, rev, &request) }).await;
             let _ = this.update_in(cx, |p, window, cx| {
                 match result {
                     Ok(attachment) => {
                         p.chips.apply(ChipAction::Ready { key, attachment });
-                        if ask && !p.chat.read(cx).running() {
+                        if ask && p.chat.read(cx).running() {
+                            window.push_notification(Notification::info(es_i18n::msg().attach.region_attached_busy), cx);
+                        } else if ask {
                             p.send(Some(es_i18n::msg().attach.explain_region), window, cx);
                         }
                     }
                     Err(e) => {
                         p.chips.apply(ChipAction::Remove { keys: vec![key] });
-                        window.push_notification(Notification::error((es_i18n::msg().attach.region_failed)(&e.to_string())), cx);
+                        let a = &es_i18n::msg().attach;
+                        let failed = if from_item { a.annotation_failed } else { a.region_failed };
+                        window.push_notification(Notification::error(failed(&e.to_string())), cx);
                     }
                 }
                 cx.notify();
@@ -349,7 +366,38 @@ impl ChatPanel {
         .detach();
     }
 
+    /// 📎 첨부 of 필기: a region of each item not in the composer yet (every 펜 stroke together as one), as many as fit.
+    pub fn attach_items(&mut self, slide: u32, items: &[AnnotationItem], ink: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let refs: Vec<&AnnotationItem> = items.iter().collect();
+        let plan = annotation_attach_plan(&self.chips.items, &refs);
+        let a = &es_i18n::msg().attach;
+        if plan.refused > 0 {
+            window.push_notification(Notification::warning((a.limit)(MAX_ATTACHMENTS, plan.refused)), cx);
+        } else if plan.attached > 0 {
+            let text = if plan.attached == items.len() { a.already_attached.to_string() } else { (a.some_already_attached)(plan.attached) };
+            window.push_notification(Notification::info(text), cx);
+        }
+        let units: Vec<(AnnotationItem, RegionRect, Vec<String>)> = plan
+            .take
+            .iter()
+            .map(|u| {
+                let rect = if u.members.len() == 1 { item_bounds(u.item) } else { union_rects(&u.members.iter().map(|m| item_bounds(m)).collect::<Vec<_>>()) };
+                let members = if u.members.len() == 1 { Vec::new() } else { u.members.iter().map(|m| m.id.clone()).collect() };
+                (u.item.clone(), rect, members)
+            })
+            .collect();
+        for (item, rect, members) in units {
+            self.attach_region(slide, rect, Some(&item), members, false, ink, window, cx);
+        }
+    }
+
     fn remove_chip(&mut self, key: String, cx: &mut Context<Self>) {
+        // Best effort: the server keeps an unused attachment for 24 h anyway.
+        if let Some(a) = self.chips.items.iter().find(|c| c.key == key).and_then(|c| c.attachment.clone()) {
+            let chat = self.chat.read(cx);
+            let (client, doc) = (chat.client().clone(), chat.doc_id.clone());
+            cx.background_executor().spawn(async move { client.delete_attachment(&doc, &a.id) }).detach();
+        }
         self.chips.apply(ChipAction::Remove { keys: vec![key] });
         cx.notify();
     }

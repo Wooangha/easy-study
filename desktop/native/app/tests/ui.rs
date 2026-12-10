@@ -885,6 +885,33 @@ fn annotations(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity
         })
     });
 
+    // 📎 첨부 of the 필기 of p.1: every 펜 stroke as one region, the rest one each; again: all attached already.
+    let panel = cx.update(|cx| ws.read(cx).chat.clone().expect("a lecture is open"));
+    let items = saved(cx);
+    let strokes = items.iter().filter(|it| it.kind.name() == "ink").count();
+    let expected = (items.len() - strokes + usize::from(strokes > 0)).min(es_core::types::MAX_ATTACHMENTS);
+    let attach = |cx: &mut HeadlessAppContext, items: Vec<es_api::AnnotationItem>| {
+        cx.update(|cx| viewer.update(cx, |_, cx| cx.emit(easy_study::viewer::ViewerEvent::AttachItems { slide: 1, items, ink: true })));
+    };
+    attach(cx, items.clone());
+    settle(cx, window, |cx| panel.read(cx).chips.items.len() == expected && panel.read(cx).chips.items.iter().all(|c| c.ready()));
+    cx.update(|cx| {
+        let chips = &panel.read(cx).chips.items;
+        assert!(chips.iter().all(|c| c.attachment.as_ref().is_some_and(|a| a.annotation.is_some() && a.slide == Some(1))));
+        assert_eq!(ws.read(cx).ui.layout().side_tab, easy_study::state::SideTab::Chat);
+    });
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "annotation-chips");
+    attach(cx, items);
+    draw(cx, window);
+    cx.update(|cx| assert_eq!(panel.read(cx).chips.items.len(), expected, "attached already"));
+    cx.update(|cx| {
+        panel.update(cx, |p, cx| {
+            p.chips.items.clear();
+            cx.notify();
+        })
+    });
+
     // The pen's ink is kept per device.
     cx.update(|cx| viewer.update(cx, |v: &mut Viewer, cx| v.set_pens(easy_study::state::Pens { ink_color: AnnotationColor::Red, ..v.pens }, cx)));
     settle(cx, window, |cx| ws.read(cx).ui.layout().pens.ink_color == AnnotationColor::Red);
