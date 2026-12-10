@@ -486,6 +486,24 @@ pub static TEXTS: Texts = Texts {
         tip_pin: "고정하면 스크롤해도 같은 슬라이드에 대해 계속 질문해요",
         tip_notes: "모든 Q&A는 파일로 저장되고 ‘노트’ 탭에서 슬라이드별로 다시 볼 수 있어요",
         tip_digest: "‘정리본’ 탭에서 LLM이 슬라이드를 옮겨 적고 설명한 정리본을 슬라이드별로 읽을 수 있어요",
+        course_opens_files: " 필요하면 이전 강의 파일(정리본·슬라이드)도 열어 봐요.",
+        course_first: |c, i| format!("{c}의 {i}강이에요."),
+        course_all_summaries: |c, i, t| format!("{c}의 {i}강이라서 이전 강의 {t}개의 요약도 함께 전달해요."),
+        course_no_summaries: |c, i, t, r| {
+            let running = if r > 0 { format!(" ({r}개는 정리본을 만드는 중)") } else { String::new() };
+            format!("{c}의 {i}강 — 이전 강의 {t}개 중 요약이 있는 강의가 아직 없어서 제목만 전달해요{running}.")
+        },
+        course_some_summaries: |c, i, t, w, r| {
+            let running = if r > 0 { format!(" ({r}개는 정리본을 만드는 중)") } else { String::new() };
+            format!("{c}의 {i}강 — 이전 강의 {t}개 중 요약이 있는 {w}개만 요약을 전달하고, 나머지는 제목만 전달해요{running}.")
+        },
+        course_summaries_later: " 강의 요약은 그 강의의 정리본이 완성되면 생겨요.",
+        digest_earlier: |n| format!("이전 강의 {n}개 정리본 만들기"),
+        digest_confirm_title: |n, who| format!("강의 {n}개의 정리본을 {who}(으)로 만들까요?"),
+        digest_confirm_note: "LLM이 강의마다 모든 슬라이드를 읽어서 시간이 걸리고 사용량이 들어요. 완성된 강의의 요약은 같은 과목의 뒤 강의를 공부할 때 LLM에게 함께 전달돼요.",
+        digest_confirm_label: "정리본 만들기",
+        digests_started: |n| format!("정리본 만들기를 시작했어요 ({n}개). 진행 상황은 강의 목록의 배지에서 볼 수 있어요."),
+        digests_failed: |lines| format!("정리본을 시작하지 못했어요:\n{lines}"),
         loading_session: "대화를 불러오는 중…",
         not_primed: "이 대화는 아직 슬라이드를 전달받지 않았어요.",
         prime_all: "전체 슬라이드 전달하기",

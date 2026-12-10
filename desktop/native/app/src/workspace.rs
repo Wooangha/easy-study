@@ -175,6 +175,7 @@ impl Workspace {
                 // Taken now unless changes are on their way (then loaded again after them).
                 this.organizer.loaded(courses.map_err(|e| e.to_string()), layout.map_err(|e| e.to_string()));
                 this.sync_library();
+                this.update_course_info(cx);
                 this.run_queue(window, cx);
                 if first {
                     this.choose_remembered_shelf();
@@ -315,6 +316,80 @@ impl Workspace {
     }
 
     /// 설정 › 공부 (and the chat's 새 대화): kept for this server; the open 정리본 uses it from now on.
+    /// The open chat's course context, after the library changed (a digest finished, a lecture moved).
+    fn update_course_info(&mut self, cx: &mut Context<Self>) {
+        let Some(panel) = self.chat.clone() else { return };
+        let Some(doc_id) = self.open_doc_id(cx) else { return };
+        let course = crate::chat_panel::CourseInfo::of(&doc_id, self.courses(), self.docs());
+        panel.update(cx, |p, cx| {
+            if p.course != course {
+                p.course = course;
+                cx.notify();
+            }
+        });
+    }
+
+    /// 이전 강의 정리본 만들기: asked first, then each started with the LLM chosen for new chats.
+    fn digest_lectures(&mut self, targets: Vec<(String, String)>, window: &mut Window, cx: &mut Context<Self>) {
+        let m = &es_i18n::msg().chat;
+        let Some(choice) = self.llm_choice() else {
+            window.push_notification(Notification::error(es_i18n::msg().llm.no_llm), cx);
+            return;
+        };
+        let who = crate::digest::llm_label(&self.health.providers, &choice.provider, &choice.model, &choice.effort);
+        let list = targets.iter().map(|(_, t)| format!("• {t}")).collect::<Vec<_>>().join("\n");
+        let message = format!("{list}\n{}", m.digest_confirm_note);
+        let (title, ws, client) = ((m.digest_confirm_title)(targets.len(), &who), cx.entity().downgrade(), self.client.clone());
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let (ws, client, targets, choice) = (ws.clone(), client.clone(), targets.clone(), choice.clone());
+            alert
+                .title(title.clone())
+                .description(message.clone())
+                .show_cancel(true)
+                .cancel_text(es_i18n::msg().common.cancel)
+                .ok_text(es_i18n::msg().chat.digest_confirm_label)
+                .on_ok(move |_, window, cx| {
+                    let (client, targets, choice) = (client.clone(), targets.clone(), choice.clone());
+                    let _ = ws.update(cx, |_, cx| {
+                        cx.spawn_in(window, async move |this, cx| {
+                            let (started, failed) = cx
+                                .background_executor()
+                                .spawn(async move {
+                                    let (mut started, mut failed) = (0usize, Vec::new());
+                                    for (id, title) in &targets {
+                                        let request = es_api::StartDigestRequest {
+                                            provider: choice.provider.clone(),
+                                            model: Some(choice.model.clone()).filter(|m| !m.is_empty()),
+                                            effort: Some(choice.effort.clone()).filter(|e| !e.is_empty()),
+                                            force: None,
+                                        };
+                                        match client.start_digest(id, &request) {
+                                            // 409: running already.
+                                            Ok(_) | Err(es_api::ApiError::Status { status: 409, .. }) => started += 1,
+                                            Err(e) => failed.push(format!("{title}: {e}")),
+                                        }
+                                    }
+                                    (started, failed)
+                                })
+                                .await;
+                            let _ = this.update_in(cx, |this, window, cx| {
+                                let m = &es_i18n::msg().chat;
+                                if started > 0 {
+                                    window.push_notification(Notification::success((m.digests_started)(started)), cx);
+                                }
+                                if !failed.is_empty() {
+                                    window.push_notification(Notification::error((m.digests_failed)(&failed.join("\n"))), cx);
+                                }
+                                this.reload(false, window, cx);
+                            });
+                        })
+                        .detach();
+                    });
+                    true
+                })
+        });
+    }
+
     /// The slides sent with a question (±n), as the chat's 앞뒤 ±N.
     pub fn set_neighbors(&mut self, n: u32, cx: &mut Context<Self>) {
         self.ui.layout_mut().neighbors = Some(n);
@@ -385,9 +460,11 @@ impl Workspace {
         let layout = self.ui.layout().clone();
         let neighbors = layout.neighbors.unwrap_or(crate::chat::DEFAULT_NEIGHBORS);
         let (providers, choice) = (self.health.providers.clone(), self.llm_choice());
+        let course = crate::chat_panel::CourseInfo::of(&doc.id, self.courses(), self.docs());
         let panel = cx.new(|cx| {
             let mut p = crate::chat_panel::ChatPanel::new(chat, start, neighbors, providers, choice, window, cx);
             p.memos_to_tutor = layout.memos_to_tutor.unwrap_or(true);
+            p.course = course;
             p
         });
         cx.observe(digest, {
@@ -431,6 +508,7 @@ impl Workspace {
                         notes.update(cx, |n, cx| n.refresh(cx));
                     }
                 }
+                ChatPanelEvent::DigestLectures(targets) => this.digest_lectures(targets.clone(), window, cx),
             }
         })
         .detach();

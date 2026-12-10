@@ -934,6 +934,34 @@ fn chat(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Worksp
         assert_eq!(chat.read(cx).sessions.as_ref().map(Vec::len), Some(0));
         assert!(panel.read(cx).choice.is_some(), "the fake claude is there");
     });
+    // The course context: the first lecture of its course; the next one gets the first one's summary or title.
+    let shown = cx.update(|cx| {
+        use easy_study::chat_panel::CourseInfo;
+        let w = ws.read(cx);
+        let doc = chat.read(cx).doc_id.clone();
+        let course = panel.read(cx).course.clone().expect("the lecture is in a course");
+        assert_eq!((course.index, course.earlier_total), (1, 0));
+        let next = w.courses().iter().find(|c| c.doc_ids.contains(&doc)).unwrap().doc_ids[1].clone();
+        let info = CourseInfo::of(&next, w.courses(), w.docs()).unwrap();
+        assert_eq!((info.index, info.earlier_total), (2, 1));
+        assert_eq!(info.with_summary + info.running + info.missing.len(), 1);
+        assert!(info.sentence(true).contains(&course.title));
+        (course, info)
+    });
+    // How the next lecture's chat would say it (drawn here only).
+    cx.update(|cx| {
+        panel.update(cx, |p, cx| {
+            p.course = Some(shown.1.clone());
+            cx.notify();
+        })
+    });
+    snapshot(cx, window, out, "chat-course");
+    cx.update(|cx| {
+        panel.update(cx, |p, cx| {
+            p.course = Some(shown.0.clone());
+            cx.notify();
+        })
+    });
     snapshot(cx, window, out, "chat-intro");
 
     let answered = |cx: &App, n: usize| {

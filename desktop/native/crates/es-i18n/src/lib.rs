@@ -746,6 +746,25 @@ pub struct Chat {
     pub tip_pin: &'static str,
     pub tip_notes: &'static str,
     pub tip_digest: &'static str,
+    // The course of the lecture (chat.course): what the LLM gets about the earlier lectures.
+    /// Appended when the provider can open files.
+    pub course_opens_files: &'static str,
+    /// Course, index.
+    pub course_first: fn(&str, usize) -> String,
+    /// Course, index, total.
+    pub course_all_summaries: fn(&str, usize, usize) -> String,
+    /// Course, index, total, running.
+    pub course_no_summaries: fn(&str, usize, usize, usize) -> String,
+    /// Course, index, total, with summary, running.
+    pub course_some_summaries: fn(&str, usize, usize, usize, usize) -> String,
+    pub course_summaries_later: &'static str,
+    pub digest_earlier: fn(usize) -> String,
+    /// Count, the LLM.
+    pub digest_confirm_title: fn(usize, &str) -> String,
+    pub digest_confirm_note: &'static str,
+    pub digest_confirm_label: &'static str,
+    pub digests_started: fn(usize) -> String,
+    pub digests_failed: fn(&str) -> String,
     pub loading_session: &'static str,
     pub not_primed: &'static str,
     pub prime_all: &'static str,

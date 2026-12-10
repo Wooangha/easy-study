@@ -509,6 +509,34 @@ pub static TEXTS: Texts = Texts {
         tip_pin: "Pin a slide to keep asking about it while you scroll",
         tip_notes: "Every Q&A is saved to a file; the ‘Notes’ tab shows them again by slide",
         tip_digest: "The ‘Digest’ tab has the LLM's transcription and explanation of each slide",
+        course_opens_files: " When needed, it also opens the earlier lectures' files (digests, slides).",
+        course_first: |c, i| format!("Lecture {i} of {c}."),
+        course_all_summaries: |c, i, t| {
+            if t == 1 {
+                format!("Lecture {i} of {c}, so the summary of the earlier lecture is sent too.")
+            } else {
+                format!("Lecture {i} of {c}, so the summaries of the {t} earlier lectures are sent too.")
+            }
+        },
+        course_no_summaries: |c, i, t, r| {
+            if t == 1 {
+                format!("Lecture {i} of {c} — the earlier lecture has no summary yet, so only its title is sent{}.", running(r))
+            } else {
+                format!("Lecture {i} of {c} — none of the {t} earlier lectures has a summary yet, so only their titles are sent{}.", running(r))
+            }
+        },
+        course_some_summaries: |c, i, t, w, r| {
+            let sent = if w == 1 { format!("1 of the {} has a summary, which is sent", lectures(t)) } else { format!("{w} of the {} have summaries, which are sent", lectures(t)) };
+            let rest = if t - w == 1 { "for the other one only the title is sent" } else { "for the others only the titles are sent" };
+            format!("Lecture {i} of {c} — {sent}; {rest}{}.", running(r))
+        },
+        course_summaries_later: " A lecture gets its summary once its digest is finished.",
+        digest_earlier: |n| format!("Make digests of {}", lectures(n)),
+        digest_confirm_title: |n, who| if n == 1 { format!("Make the digest of 1 lecture with {who}?") } else { format!("Make the digests of {n} lectures with {who}?") },
+        digest_confirm_note: "The LLM reads every slide of each lecture, which takes time and uses your LLM quota. Once a digest is done, the lecture's summary goes to the LLM when you study the later lectures of the same course.",
+        digest_confirm_label: "Make digests",
+        digests_started: |n| format!("Started making digests ({n}). You can follow them in the badges of the lecture list."),
+        digests_failed: |lines| format!("Couldn't start the digest:\n{lines}"),
         loading_session: "Loading the chat…",
         not_primed: "This chat hasn't received the slides yet.",
         prime_all: "Send all slides",
@@ -846,4 +874,16 @@ const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Au
 fn clock(h: i8, m: i8) -> String {
     let h12 = if h % 12 == 0 { 12 } else { h % 12 };
     format!("{h12}:{m:02} {}", if h < 12 { "AM" } else { "PM" })
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    if n == 1 { format!("1 {one}") } else { format!("{n} {many}") }
+}
+
+fn lectures(n: usize) -> String {
+    plural(n, "earlier lecture", "earlier lectures")
+}
+
+fn running(n: usize) -> String {
+    if n > 0 { format!(" ({} in progress)", plural(n, "digest", "digests")) } else { String::new() }
 }

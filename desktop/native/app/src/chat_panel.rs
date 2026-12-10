@@ -18,6 +18,7 @@ use es_core::attachments::{
     annotation_attach_plan, chip_hint, chip_label, default_question, free_slots, is_uploading, ready_attachments, region_request,
 };
 use es_core::annotations::{item_bounds, union_rects};
+use es_core::course_context::{CourseSentence, can_open_files};
 use es_core::types::{AnnotationItem, Attachment, AttachmentKind, LlmSwitch, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, Recovery, RegionRect};
 use es_core::usage::{
     LimitItemKind, LimitLevel, LimitsNote, UsageHeading, UsageTitleLine, WindowLength, WindowName, limits_title, session_usage_summary, unrecorded_answers,
@@ -43,6 +44,8 @@ use crate::markdown;
 const STICK_PX: f32 = 80.;
 
 pub enum ChatPanelEvent {
+    /// 이전 강의 정리본 만들기: these lectures (id, title).
+    DigestLectures(Vec<(String, String)>),
     GoTo(u32),
     /// The pinned slide (None: the viewed one).
     Pinned(Option<u32>),
@@ -74,6 +77,8 @@ pub struct ChatPanel {
     /// The notice after the chat's LLM changed: the chat it belongs to and the new LLM.
     switched: Option<(String, String)>,
     was_running: bool,
+    /// The lecture's course: what the LLM gets about the earlier lectures (None: in no course).
+    pub course: Option<CourseInfo>,
     /// The attachments waiting for the next question.
     pub chips: ChipState,
     chip_seq: u64,
@@ -138,6 +143,7 @@ impl ChatPanel {
             window: (None, CHAT_WINDOW),
             redraw: None,
             chips: ChipState { doc_id: Some(chat_doc), items: Vec::new() },
+            course: None,
             chip_seq: 0,
             placeholder: (m.placeholder)(focused),
             _subs: subs,
@@ -989,6 +995,32 @@ impl ChatPanel {
                 div().text_lg().font_weight(FontWeight::SEMIBOLD).child(m.empty_title).into_any_element(),
                 muted((m.empty_intro)(&llm, chat.page_count, self.digest_ready, self.neighbors)),
             ];
+            if let Some(course) = self.course.as_ref().filter(|c| c.earlier_total > 0) {
+                let opens_files = self.choice.as_ref().is_some_and(|c| can_open_files(&self.providers, &c.provider));
+                items.push(
+                    h_flex()
+                        .w_full()
+                        .gap_1p5()
+                        .items_start()
+                        .text_sm()
+                        .text_color(theme.muted_foreground)
+                        .child(Icon::new(IconName::Folder).small().flex_none().mt_0p5())
+                        .child(div().flex_1().min_w_0().text_left().child(course.sentence(opens_files)))
+                        .into_any_element(),
+                );
+                if !course.missing.is_empty() && self.choice.is_some() {
+                    let missing = course.missing.clone();
+                    items.push(
+                        Button::new("chat-digest-earlier")
+                            .small()
+                            .ghost()
+                            .icon(IconName::NotebookPen)
+                            .label((m.digest_earlier)(missing.len()))
+                            .on_click(cx.listener(move |_, _, _, cx| cx.emit(ChatPanelEvent::DigestLectures(missing.clone()))))
+                            .into_any_element(),
+                    );
+                }
+            }
             items.push(match &self.choice {
                 Some(_) => Button::new("chat-start").primary().small().label(m.start_session).on_click(cx.listener(|this, _, _, cx| this.new_session(cx))).into_any_element(),
                 None => h_flex().gap_1p5().text_sm().text_color(theme.warning).child(Icon::new(IconName::TriangleAlert).small()).child(es_i18n::msg().llm.no_llm).into_any_element(),
@@ -1407,4 +1439,50 @@ pub fn attachment_thumbs(client: &Client, doc: &str, attachments: &[Attachment],
                 .when_some(slide, move |c, slide| c.cursor(CursorStyle::PointingHand).on_click(move |_, _, cx| go(slide, cx)))
         }))
         .into_any_element()
+}
+
+/// The lecture's course and what the LLM gets about the earlier lectures (es_core::course_context, owned).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CourseInfo {
+    pub title: String,
+    /// The lecture's place in the course (1-based).
+    pub index: usize,
+    pub earlier_total: usize,
+    pub with_summary: usize,
+    pub running: usize,
+    /// Earlier ready lectures without a finished digest (id, title).
+    pub missing: Vec<(String, String)>,
+}
+
+impl CourseInfo {
+    /// The course of `doc_id` (the first one made that lists it), if any.
+    pub fn of(doc_id: &str, courses: &[es_core::types::Course], docs: &[es_core::types::DocMeta]) -> Option<CourseInfo> {
+        let course = courses.iter().find(|c| c.doc_ids.iter().any(|d| d == doc_id))?;
+        let index = course.doc_ids.iter().position(|d| d == doc_id)? + 1;
+        let earlier = es_core::course_context::earlier_lectures(course, index, docs);
+        Some(CourseInfo {
+            title: course.title.clone(),
+            index,
+            earlier_total: earlier.total,
+            with_summary: earlier.with_summary,
+            running: earlier.running,
+            missing: earlier.missing.iter().map(|d| (d.id.clone(), d.title.clone())).collect(),
+        })
+    }
+
+    /// The sentence of the chat's empty state.
+    pub fn sentence(&self, opens_files: bool) -> String {
+        let m = &es_i18n::msg().chat;
+        let earlier = es_core::course_context::EarlierLectures { total: self.earlier_total, with_summary: self.with_summary, running: self.running, missing: Vec::new() };
+        let (title, index) = (self.title.as_str(), self.index);
+        let files = if opens_files { m.course_opens_files } else { "" };
+        match es_core::course_context::course_sentence(&earlier, opens_files) {
+            CourseSentence::First => (m.course_first)(title, index),
+            CourseSentence::AllSummaries { total, .. } => format!("{}{files}", (m.course_all_summaries)(title, index, total)),
+            CourseSentence::NoSummaries { total, running, .. } => format!("{}{}{files}", (m.course_no_summaries)(title, index, total, running), m.course_summaries_later),
+            CourseSentence::SomeSummaries { total, with_summary, running, .. } => {
+                format!("{}{}{files}", (m.course_some_summaries)(title, index, total, with_summary, running), m.course_summaries_later)
+            }
+        }
+    }
 }
