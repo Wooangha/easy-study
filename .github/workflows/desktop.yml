@@ -626,9 +626,10 @@ jobs:
       # The updater end to end (desktop/scripts/native-update-e2e.mjs): two e2e builds with a throwaway key and an
       # endpoint on 127.0.0.1; the older one updates itself and the new copy reports; a wrong signature is refused.
       # --from-tauri: the older one is the Tauri app, whose updater installs the native app (the switch release).
-      # After the uploads: both apps are rebuilt with the e2e settings. Windows (NSIS) not yet.
+      # After the uploads: both apps are rebuilt with the e2e settings. Windows: the NSIS installers, installed
+      # into the job's temp folder.
       - name: Native app — update e2e
-        if: matrix.smoke && runner.os != 'Windows'
+        if: matrix.smoke
         shell: bash
         env:
           MACOSX_DEPLOYMENT_TARGET: '13.5'

@@ -618,7 +618,8 @@ fn install(kind: Kind, target: Option<&std::path::Path>, downloaded: &Downloaded
         #[cfg(windows)]
         Kind::Nsis => {
             let _ = target;
-            es_update::install::run_installer(downloaded, es_update::install::InstallMode::Passive, &[])
+            let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+            es_update::install::run_installer(downloaded, es_update::install::InstallMode::Passive, &args)
         }
         _ => {
             let _ = (target, downloaded);

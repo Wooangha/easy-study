@@ -51,8 +51,7 @@ fn sign(args: &[String]) {
     println!("{} (key {key_id})", sig_file.display());
 }
 
-/// The installed app's identifier (desktop/src-tauri/tauri.conf.json); builds without ES_IDENTIFIER are the trial app.
-const RELEASE_IDENTIFIER: &str = "dev.easystudy.desktop";
+/// The identifier of builds without ES_IDENTIFIER (the installed app's is dev.easystudy.desktop, tauri.conf.json).
 const TRIAL_IDENTIFIER: &str = "dev.easystudy.desktop.next";
 
 /// The folders of desktop/resources the app runs (server.rs, paths.rs resource_dir), as the Tauri bundles carry them.
@@ -195,7 +194,9 @@ fn main() {
     });
     let linux = triple.contains("linux");
     // Linux keeps the name: it is the package's and /usr/lib/<name> is where paths.rs finds the resources.
-    let product_name = if identifier == RELEASE_IDENTIFIER || linux { "easy-study" } else { "easy-study next" };
+    // The trial app's name keeps it apart from the installed app; an e2e build's identifier has folders of its own
+    // and keeps the name, so it installs where the Tauri e2e app is.
+    let product_name = if identifier == TRIAL_IDENTIFIER && !linux { "easy-study next" } else { "easy-study" };
     let type_list = arg(&args, "--types").unwrap_or_else(|| "app".into());
     let with_appimage = type_list.split(',').any(|t| t == "appimage");
     let types = type_list

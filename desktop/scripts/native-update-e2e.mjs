@@ -10,6 +10,8 @@
 // whose updater installs the native app — the switch release's path; the native copy reads the updatedFrom the
 // Tauri app wrote.
 //   macOS: the .app.tar.gz. Linux: the AppImage, run with APPIMAGE_EXTRACT_AND_RUN=1 (no FUSE; xvfb-run in CI).
+//   Windows: the NSIS installer, installed silently into the work folder first (/S /D=…); the update runs it as the
+//   app does and it starts the new version. It leaves the installer's uninstall entry and shortcuts: CI only.
 //   node desktop/scripts/native-update-e2e.mjs [--from-tauri] [--target <triple>] [--port 8778] [--work <dir>]
 //     [--keep] [--appimage-runtime <file>] (Linux)
 import { spawn, spawnSync } from 'node:child_process';
@@ -25,6 +27,12 @@ const IDENTIFIER = 'dev.easystudy.desktop.e2e';
 const TAURI_CLI = path.join(DESKTOP_DIR, 'node_modules', '@tauri-apps', 'cli', 'tauri.js');
 const mac = process.platform === 'darwin';
 const linux = process.platform === 'linux';
+const win = process.platform === 'win32';
+const EXE = win ? 'easy-study.exe' : 'easy-study';
+/** The bundle each OS updates from: xtask's / build.mjs's type, its folder under bundle/, the file's ending. */
+const KIND = mac ? { types: 'app', dir: 'macos', ext: '.app' } : win ? { types: 'nsis', dir: 'nsis', ext: '-setup.exe' } : { types: 'appimage', dir: 'appimage', ext: '.AppImage' };
+
+const sha256 = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 
 function run(cmd, args, opts = {}) {
   console.log(`$ ${cmd} ${args.join(' ')}`);
@@ -43,16 +51,15 @@ function build({ version, pubkey, endpoint, target, work, runtime }) {
   const env = { ...process.env, ES_VERSION: version, ES_IDENTIFIER: IDENTIFIER, ES_UPDATER_ENDPOINT: endpoint, ES_UPDATER_PUBKEY: pubkey };
   const targetArgs = target ? ['--target', target] : [];
   run('cargo', ['build', '--release', '-p', 'easy-study', ...targetArgs], { cwd: NATIVE_DIR, env });
-  const exe = path.join(NATIVE_DIR, 'target', ...(target ? [target] : []), 'release', 'easy-study');
+  const exe = path.join(NATIVE_DIR, 'target', ...(target ? [target] : []), 'release', EXE);
   const binDir = path.join(work, version);
   fs.mkdirSync(binDir, { recursive: true });
-  fs.copyFileSync(exe, path.join(binDir, 'easy-study'));
-  fs.chmodSync(path.join(binDir, 'easy-study'), 0o755);
-  const types = mac ? 'app' : 'appimage';
+  fs.copyFileSync(exe, path.join(binDir, EXE));
+  fs.chmodSync(path.join(binDir, EXE), 0o755);
   const extra = linux ? ['--appimage-runtime', runtime] : [];
-  run('cargo', ['run', '-q', '-p', 'xtask', '--', 'package', '--bin-dir', binDir, '--version', version, '--identifier', IDENTIFIER, '--types', types, '--resources', placeholders(work, target), ...targetArgs, ...extra], { cwd: NATIVE_DIR });
-  const dir = path.join(binDir, 'bundle', mac ? 'macos' : 'appimage');
-  const found = fs.readdirSync(dir).filter((n) => n.endsWith(mac ? '.app' : '.AppImage'));
+  run('cargo', ['run', '-q', '--release', '-p', 'xtask', '--', 'package', '--bin-dir', binDir, '--version', version, '--identifier', IDENTIFIER, '--types', KIND.types, '--resources', placeholders(work, target), ...targetArgs, ...extra], { cwd: NATIVE_DIR });
+  const dir = path.join(binDir, 'bundle', KIND.dir);
+  const found = fs.readdirSync(dir).filter((n) => n.endsWith(KIND.ext));
   if (found.length !== 1) throw new Error(`${dir}: expected one bundle, found ${found.join(', ') || 'none'}`);
   return path.join(dir, found[0]);
 }
@@ -62,9 +69,9 @@ function buildTauri({ version, pubkey, port, target, work }) {
   const overlay = path.join(work, `tauri-${version}.json`);
   fs.writeFileSync(overlay, `${JSON.stringify(e2eConfig({ version, pubkey, port }), null, 2)}\n`);
   const triple = target ?? hostTarget();
-  run(process.execPath, [path.join(DESKTOP_DIR, 'scripts', 'build.mjs'), '--target', triple, '--bundles', mac ? 'app' : 'appimage', '--skip-prepare', '--tauri-config', overlay]);
-  const dir = path.join(DESKTOP_DIR, 'src-tauri', 'target', triple, 'release', 'bundle', mac ? 'macos' : 'appimage');
-  const file = mac ? 'easy-study.app' : fs.readdirSync(dir).find((n) => n.includes(`_${version}_`) && n.endsWith('.AppImage'));
+  run(process.execPath, [path.join(DESKTOP_DIR, 'scripts', 'build.mjs'), '--target', triple, '--bundles', KIND.types, '--skip-prepare', '--tauri-config', overlay]);
+  const dir = path.join(DESKTOP_DIR, 'src-tauri', 'target', triple, 'release', 'bundle', KIND.dir);
+  const file = mac ? 'easy-study.app' : fs.readdirSync(dir).find((n) => n.includes(`_${version}_`) && n.endsWith(KIND.ext));
   if (!file || !fs.existsSync(path.join(dir, file))) throw new Error(`${dir}: no bundle of ${version}`);
   return path.join(dir, file);
 }
@@ -97,9 +104,21 @@ function copy(from, to) {
   }
 }
 
+/** Puts `bundle` where `installed` is: the .app, the AppImage file, or (Windows) the installer run into that folder. */
+function install(bundle, installed) {
+  if (!win) return copy(bundle, installed);
+  // NSIS reads /D= raw, as the last argument and unquoted.
+  const r = spawnSync(`"${bundle}" /S /D=${installed}`, { shell: true, stdio: 'inherit', windowsVerbatimArguments: true });
+  if (r.status !== 0) throw new Error(`the installer of ${path.basename(bundle)} failed (${r.status})`);
+}
+
+const exeOf = (installed) => (mac ? path.join(installed, 'Contents', 'MacOS', EXE) : win ? path.join(installed, EXE) : installed);
+
+/** What is installed: the .app's version, the AppImage's (by its digest), Windows: the program's digest. */
 function installedVersion(installed, versions) {
   if (mac) return spawnSync('plutil', ['-extract', 'CFBundleShortVersionString', 'raw', path.join(installed, 'Contents', 'Info.plist')], { encoding: 'utf8' }).stdout.trim();
-  const sum = crypto.createHash('sha256').update(fs.readFileSync(installed)).digest('hex');
+  const sum = sha256(exeOf(installed));
+  if (win) return sum.slice(0, 16);
   return Object.keys(versions).find((v) => versions[v] === sum) ?? `unknown (${sum.slice(0, 12)})`;
 }
 
@@ -108,7 +127,7 @@ async function runUpdate({ installed, home, expectRelaunch }) {
   fs.rmSync(home, { recursive: true, force: true });
   fs.mkdirSync(path.join(home, 'config'), { recursive: true });
   fs.writeFileSync(path.join(home, 'config', 'desktop.json'), '{"port":5391}\n');
-  const exe = mac ? path.join(installed, 'Contents', 'MacOS', 'easy-study') : installed;
+  const exe = exeOf(installed);
   const env = { ...process.env, EASY_STUDY_DESKTOP_SMOKE: 'update', EASY_STUDY_DESKTOP_HOME: home, EASY_STUDY_DESKTOP_SMOKE_TIMEOUT: '180' };
   if (linux) env.APPIMAGE_EXTRACT_AND_RUN = '1';
   const child = spawn(exe, [], { env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -117,18 +136,17 @@ async function runUpdate({ installed, home, expectRelaunch }) {
   child.stderr.on('data', (d) => (out += d));
   const code = await new Promise((resolve) => child.on('exit', (c, s) => resolve(c ?? s)));
   const log = path.join(home, 'logs', 'shell.log');
-  let verdict = null;
+  const find = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n') : []).find((l) => /smoke: (ok: updated|FAIL)/.test(l)) ?? null;
+  let verdict = find();
   const until = Date.now() + 120_000;
   while (expectRelaunch && !verdict && Date.now() < until) {
     await new Promise((r) => setTimeout(r, 500));
-    const lines = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n') : [];
-    verdict = lines.find((l) => /smoke: (ok: updated|FAIL)/.test(l)) ?? null;
+    verdict = find();
   }
   return { code, out, verdict, log: fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '' };
 }
 
 async function main() {
-  if (!mac && !linux) throw new Error('macOS and Linux only (Windows: the NSIS installer, not yet)');
   const port = Number(arg('port', '8778'));
   const target = typeof arg('target') === 'string' ? arg('target') : undefined;
   const runtime = linux ? path.resolve(String(arg('appimage-runtime', ''))) : undefined;
@@ -153,6 +171,9 @@ async function main() {
       const named = path.join(work, 'pack', 'easy-study.app');
       copy(newBundle, named);
       file = await packApp({ app: named, version: newer, outDir: srv });
+    } else if (win) {
+      file = path.join(srv, `easy-study_${newer}_x64-setup.exe`);
+      fs.copyFileSync(newBundle, file);
     } else {
       const arch = /aarch64|arm64/.test(target ?? process.arch) ? 'aarch64' : 'amd64';
       file = path.join(srv, `easy-study_${newer}_${arch}.AppImage`);
@@ -161,20 +182,22 @@ async function main() {
     await signE2e({ key, version: newer, file });
     writeLatest({ dir: srv, version: newer, port });
     server = await serveDir(srv, port, (line) => console.log(`  srv ${line}`));
-    const sums = linux ? Object.fromEntries([[older, oldBundle], [newer, newBundle]].map(([v, f]) => [v, crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex')])) : {};
+    const sums = linux ? Object.fromEntries([[older, oldBundle], [newer, newBundle]].map(([v, f]) => [v, sha256(f)])) : {};
 
-    const installed = path.join(work, 'installed', mac ? 'easy-study.app' : 'easy-study.AppImage');
+    const installed = path.join(work, 'installed', mac ? 'easy-study.app' : win ? 'easy-study' : 'easy-study.AppImage');
     fs.mkdirSync(path.dirname(installed), { recursive: true });
     const failures = [];
 
     // 1. The update installs and the new copy says so.
-    copy(oldBundle, installed);
+    install(oldBundle, installed);
+    const before = installedVersion(installed, sums);
     const ok = await runUpdate({ installed, home: path.join(work, 'home'), expectRelaunch: true });
     const now = installedVersion(installed, sums);
-    console.log(`update: first copy exit ${ok.code}; ${ok.verdict ?? 'no verdict from the new copy'}; installed ${now}`);
-    if (ok.code !== 0) failures.push(`the first copy exited ${ok.code}`);
+    console.log(`update: first copy exit ${ok.code}; ${ok.verdict ?? 'no verdict from the new copy'}; installed ${now} (was ${before})`);
+    // Windows: the installer may end the first copy itself (it closes a running app before it replaces it).
+    if (ok.code !== 0 && !win) failures.push(`the first copy exited ${ok.code}`);
     if (!ok.verdict?.includes(`ok: updated from ${older} to ${newer}`)) failures.push(`the new copy did not report the update (${ok.verdict ?? 'nothing'})`);
-    if (now !== newer) failures.push(`installed ${now}, expected ${newer}`);
+    if (win ? now === before : now !== newer) failures.push(`installed ${now}, expected ${win ? 'another program' : newer}`);
     if (failures.length) console.log(ok.out, '\n--- shell.log ---\n', ok.log);
 
     // 2. Another key's signature: refused, nothing installed.
@@ -182,14 +205,15 @@ async function main() {
     newKey(other);
     await signE2e({ key: other, version: newer, file });
     writeLatest({ dir: srv, version: newer, port });
-    copy(oldBundle, installed);
+    install(oldBundle, installed);
+    const reinstalled = installedVersion(installed, sums);
     const bad = await runUpdate({ installed, home: path.join(work, 'home-bad'), expectRelaunch: false });
     const still = installedVersion(installed, sums);
-    const said = bad.out.split('\n').find((l) => l.includes('EASY_STUDY_DESKTOP_SMOKE FAIL')) ?? '';
+    const said = bad.verdict ?? '';
     console.log(`wrong key: exit ${bad.code}; ${said}; installed ${still}`);
     if (bad.code !== 4) failures.push(`a wrong signature: exit ${bad.code}, expected 4`);
     if (!/서명|signature/.test(said)) failures.push(`a wrong signature: not refused for its signature (${said})`);
-    if (still !== older) failures.push(`a wrong signature: installed ${still}, expected ${older}`);
+    if (still !== reinstalled) failures.push(`a wrong signature: installed ${still}, expected ${reinstalled}`);
     if (bad.code !== 4) console.log(bad.out, '\n--- shell.log ---\n', bad.log);
 
     if (failures.length) throw new Error(failures.join('; '));
