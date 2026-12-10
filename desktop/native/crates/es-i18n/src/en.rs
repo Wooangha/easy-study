@@ -412,6 +412,10 @@ pub static TEXTS: Texts = Texts {
         unavailable_list: |names| format!("Unavailable: {names}"),
     },
     annot: Annot {
+        marker_no_text: "(Attachments only)",
+        marker_title: |n| if n == 1 { "1 question asked about this part".into() } else { format!("{n} questions asked about this part") },
+        marker_more: |n| format!("{n} more"),
+        marker_hint: "Click: go to this question · Right-click: remove this marker (the question and answer stay)",
         tools: ["Select", "Box select", "Pen", "Eraser", "Highlighter", "Text highlight", "Rectangle", "Circle", "Text", "Memo"],
         tool_titles: [
             "Select: click an annotation to move or delete it · Shift+click for several",
@@ -783,6 +787,8 @@ pub static TEXTS: Texts = Texts {
         annotations: "Annotations",
         memos_to_tutor: "Show your memos to the tutor",
         memos_to_tutor_hint: "Memos on the current and neighboring slides are sent with each question. You can also turn this off for a single memo with its eye button (Show to tutor).",
+        question_markers: "Show question markers on slides",
+        question_markers_hint: "When you attach part of a slide to a question, that part is lightly shaded and a blue bar and a Q mark stay on its left. Attached annotations get a blue dot on their corner. Click a marker to go to that question and its answer.",
         connection: "Connection",
         connected_local: "Connection: this computer",
         connected_remote: |origin| format!("Connection: another computer ({origin})"),

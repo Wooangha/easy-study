@@ -403,6 +403,19 @@ impl Workspace {
         cx.notify();
     }
 
+    /// 슬라이드에 질문 표시 보기.
+    pub fn set_question_markers(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.ui.layout_mut().question_markers = Some(on);
+        self.ui.save();
+        if let Screen::Lecture(viewer) = &self.screen {
+            viewer.update(cx, |v, cx| {
+                v.markers_shown = on;
+                cx.notify();
+            });
+        }
+        cx.notify();
+    }
+
     /// 학생의 메모를 튜터에게 보이기.
     pub fn set_memos_to_tutor(&mut self, on: bool, cx: &mut Context<Self>) {
         self.ui.layout_mut().memos_to_tutor = Some(on);
@@ -568,6 +581,21 @@ impl Workspace {
             let (client, remote, providers) = (self.client.clone(), self.remote.is_some(), self.health.providers.clone());
             cx.new(|cx| crate::notes::NotesPanel::new(client, doc.id.clone(), doc.deck_rev.unwrap_or(0), remote, providers, start, cx))
         };
+        // The Q&As go to the slides too: their 질문 표시.
+        cx.observe(&notes, {
+            let viewer = viewer.downgrade();
+            move |_, notes, cx| {
+                let qa = notes.read(cx).notes.clone();
+                let _ = viewer.update(cx, |v, cx| {
+                    if v.qa_notes.as_deref() != qa.as_ref() {
+                        v.qa_notes = qa.map(std::rc::Rc::new);
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+        viewer.update(cx, |v, _| v.markers_shown = self.ui.layout().question_markers.unwrap_or(true));
         cx.subscribe(&notes, {
             let viewer = viewer.downgrade();
             move |_, _, event: &crate::notes::NotesEvent, cx| match event {
@@ -631,6 +659,13 @@ impl Workspace {
                 this.ui.layout_mut().side_tab = SideTab::Chat;
                 this.ui.save();
                 chat.update(cx, |c, cx| c.attach_region(*slide, *rect, None, Vec::new(), *ask, *ink, window, cx));
+                cx.notify();
+            }
+            crate::viewer::ViewerEvent::OpenQa { session_id, message_id } => {
+                let Some(chat) = this.chat.clone() else { return };
+                this.ui.layout_mut().side_tab = SideTab::Chat;
+                this.ui.save();
+                chat.update(cx, |c, cx| c.reveal(session_id.clone(), message_id.clone(), cx));
                 cx.notify();
             }
             crate::viewer::ViewerEvent::AttachItems { slide, items, ink } => {

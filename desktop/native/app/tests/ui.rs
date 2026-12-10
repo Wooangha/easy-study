@@ -1106,6 +1106,30 @@ fn attachments(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity
     pointer(cx, window, PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: at(0.3, 0.3), modifiers: none, click_count: 1 }));
     draw(cx, window);
     cx.update(|cx| assert!(viewer.read(cx).region.is_none()));
+
+    // 질문 표시: the two regions asked about, from the notes; a click on a "Q" opens its question in the chat, a
+    // right-click hides it (kept with the slide's 필기).
+    use es_core::annotations::markers::derive_markers;
+    let markers = |cx: &App| {
+        let v = viewer.read(cx);
+        let doc = v.annotations.read(cx).slide(3).cloned();
+        derive_markers(v.qa_notes.as_deref(), |s| (s == 3).then_some(doc.as_ref()).flatten(), v.markers_shown).remove(&3).unwrap_or_default()
+    };
+    settle(cx, window, |cx| markers(cx).len() == 2 && viewer.read(cx).annotations.read(cx).slide(3).is_some());
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "question-markers");
+    let first = cx.update(|cx| markers(cx)[0].clone());
+    let label = at(first.rect.x as f32, first.rect.y as f32) - point(px(16.), px(-8.));
+    cx.update(|cx| chat.update(cx, |c, cx| c.select(None, cx)));
+    pointer(cx, window, PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: label, modifiers: none, click_count: 1, first_mouse: false }));
+    pointer(cx, window, PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: label, modifiers: none, click_count: 1 }));
+    settle(cx, window, |cx| chat.read(cx).session.as_ref().is_some_and(|s| s.summary.id == first.key.session_id));
+    draw(cx, window);
+    cx.update(|cx| assert!(viewer.read(cx).region.is_none(), "the click went to the marker, not the slide"));
+    pointer(cx, window, PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Right, position: label, modifiers: none, click_count: 1, first_mouse: false }));
+    pointer(cx, window, PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Right, position: label, modifiers: none, click_count: 1 }));
+    settle(cx, window, |cx| markers(cx).len() == 1 && !viewer.read(cx).annotations.read(cx).core.saving());
+    cx.update(|cx| assert_eq!(viewer.read(cx).annotations.read(cx).slide(3).unwrap().hidden_markers, first.questions.iter().map(|q| q.key.clone()).collect::<Vec<_>>()));
 }
 
 fn viewer_of_app(ws: &Entity<Workspace>, cx: &App) -> Option<Entity<easy_study::viewer::Viewer>> {

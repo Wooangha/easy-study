@@ -3,6 +3,8 @@
 //! anchor), an item's bounds, moving / resizing, the slide's caps and tags. Every geometry is normalised 0..1 to the
 //! slide image, rounded to 4 decimals.
 
+pub mod markers;
+
 use std::collections::HashSet;
 
 use serde_json::Value;

@@ -91,6 +91,8 @@ pub enum ViewerEvent {
     Region { slide: u32, rect: es_api::RegionRect, ask: bool, ink: bool },
     /// 📎 첨부 of the item menu: these 필기 items of a slide go to the chat (`ink`: 펜 strokes drawn into crops).
     AttachItems { slide: u32, items: Vec<es_api::AnnotationItem>, ink: bool },
+    /// A 질문 표시 was clicked: that Q&A in the chat.
+    OpenQa { session_id: String, message_id: String },
 }
 
 pub struct Viewer {
@@ -127,6 +129,9 @@ pub struct Viewer {
     pub pens: Pens,
     pub selection: Option<Selection>,
     pub drag: Option<Drag>,
+    /// The lecture's Q&As (the 노트 tab's): where the 질문 표시 go; and whether they show (설정 › 공부).
+    pub qa_notes: Option<std::rc::Rc<es_api::NotesResponse>>,
+    pub markers_shown: bool,
     /// A region selected with 선택·첨부, its menu shown.
     pub region: Option<(u32, es_api::RegionRect)>,
     pub editing: Option<Editing>,
@@ -181,6 +186,8 @@ impl Viewer {
             selection: None,
             drag: None,
             region: None,
+            qa_notes: None,
+            markers_shown: true,
             editing: None,
             item_boxes: Rc::default(),
             menu_size: Rc::new(std::cell::Cell::new(size(px(360.), px(36.)))),

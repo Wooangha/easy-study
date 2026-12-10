@@ -8,7 +8,7 @@
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
-use es_api::{AnnotationColor, AnnotationItem, AnnotationOp, ImagePoint, ItemKind, MemoLink, RegionRect, SlideAnnotations};
+use es_api::{AnnotationColor, AnnotationItem, AnnotationOp, ImagePoint, ItemKind, MarkerKey, MemoLink, RegionRect, SlideAnnotations};
 use es_core::annotation_text::{
     FontFamily, MEMO_LINE_HEIGHT, MEMO_UI_FONT_PX, MemoShown, TEXT_FONTS, TEXT_LINE_HEIGHT, clamp_pt, font_family_of, memo_font_px, memo_size_pt, pt_to_size, size_to_pt,
     text_font_px, text_size_of,
@@ -890,6 +890,7 @@ impl Viewer {
         }
         let Some(doc) = doc else { return out };
         let selected = self.selected_on(slide);
+        out.extend(self.question_markers(slide, &doc, &selected, width, height, cx));
         if !selected.is_empty() && self.drag.is_none() {
             out.extend(self.render_item_menu(slide, &doc, &selected, width, height, cx));
         }
@@ -1269,6 +1270,109 @@ impl Viewer {
     /// below them when the visible viewer has room, else above, inside the slide sideways. The colors (the inks and
     /// widths for 펜 strokes; none for strokes mixed with other items), a text box's size, font and bold, a memo's
     /// size, 튜터에게 보이기 and 접기, 삭제, ×.
+    /// 질문 표시 (DESIGN §25): a region asked about is tinted with a bar on its left and a "Q" label (with the count when
+    /// several questions share it); a drawn item asked about gets a dot at its top-right corner (not while selected:
+    /// its handles are there; not a memo). Hover lists the questions; a click opens the newest in the chat; a
+    /// right-click hides the marker (the Q&A stays).
+    fn question_markers(&self, slide: u32, doc: &SlideAnnotations, selected: &[String], width: Pixels, height: Pixels, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        use es_core::annotations::markers::{RegionLabelPlace, derive_markers, region_label_place, region_label_width};
+        let Some(notes) = self.qa_notes.as_deref().filter(|_| self.markers_shown) else { return Vec::new() };
+        let markers = derive_markers(Some(notes), |s| (s == slide).then_some(doc), true).remove(&slide).unwrap_or_default();
+        let (w, h) = (f32::from(width) as f64, f32::from(height) as f64);
+        let ink = hsla(229. / 360., 0.9, 0.63, 1.);
+        let strong = hsla(228. / 360., 0.73, 0.55, 1.);
+        let soft = hsla(230. / 360., 1., 0.97, 1.);
+        let a = &es_i18n::msg().annot;
+        let mut under = Vec::new();
+        let mut over = Vec::new();
+        for (i, m) in markers.iter().enumerate() {
+            if m.item_type == Some("memo") || m.item_id.as_ref().is_some_and(|id| selected.contains(id)) {
+                continue;
+            }
+            let mut tip = vec![(a.marker_title)(m.count())];
+            tip.extend(m.questions.iter().take(5).map(|q| format!("· {} ({})", q.label.as_deref().unwrap_or(a.marker_no_text), es_i18n::format_time(&q.created_at))));
+            if m.count() > 5 {
+                tip.push((a.marker_more)(m.count() - 5));
+            }
+            tip.push(a.marker_hint.to_string());
+            let tip = tip.join("\n");
+            let (sid, mid) = (m.key.session_id.clone(), m.key.message_id.clone());
+            let keys: Vec<MarkerKey> = m.questions.iter().map(|q| q.key.clone()).collect();
+            let r = m.rect;
+            let button = div()
+                .id(SharedString::from(format!("qa-{slide}-{i}")))
+                .absolute()
+                .cursor(CursorStyle::PointingHand)
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(ViewerEvent::OpenQa { session_id: sid.clone(), message_id: mid.clone() })))
+                .on_mouse_up(
+                    MouseButton::Right,
+                    cx.listener(move |this, _, _, cx| {
+                        let ops = keys.iter().map(|key| AnnotationOp::HideMarker { key: key.clone() }).collect();
+                        this.write(slide, ops, cx);
+                    }),
+                )
+                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx));
+            if m.item_id.is_some() {
+                // A dot centred on the item's top-right corner, in a 20 px target.
+                let (cx_, cy_) = ((r.x + r.w).min(0.99) * w, r.y.max(0.01) * h);
+                let mark = if m.count() > 1 {
+                    div().h(px(15.)).min_w(px(15.)).px(px(3.)).rounded_full().bg(ink).text_color(white()).text_size(px(10.)).font_weight(FontWeight::BOLD).flex().items_center().justify_center().child(m.count().to_string())
+                } else {
+                    div().size(px(8.)).rounded_full().bg(ink)
+                };
+                over.push(
+                    button
+                        .left(px((cx_ - 10.) as f32))
+                        .top(px((cy_ - 10.) as f32))
+                        .size(px(20.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(mark.border_2().border_color(white()).shadow_sm())
+                        .into_any_element(),
+                );
+                continue;
+            }
+            under.push(div().absolute().left(px((r.x * w) as f32)).top(px((r.y * h) as f32)).w(px((r.w * w) as f32)).h(px((r.h * h) as f32)).rounded(px(2.)).bg(ink.opacity(0.07)).into_any_element());
+            under.push(
+                div().absolute().left(px(((r.x * w) - 5.).max(0.) as f32)).top(px((r.y * h) as f32)).w(px(3.)).h(px((r.h * h) as f32)).rounded(px(2.)).bg(ink.opacity(0.8)).into_any_element(),
+            );
+            let label_w = region_label_width(m.count());
+            let (left, top) = match region_label_place(&r, m.count(), w, h) {
+                RegionLabelPlace::Left => (r.x * w - 8. - label_w, r.y * h),
+                RegionLabelPlace::Above => ((r.x * w - 5.).max(0.), r.y * h - 18.),
+                RegionLabelPlace::Inside => (r.x * w + 4., r.y * h + 3.),
+            };
+            over.push(
+                button
+                    .left(px(left as f32))
+                    .top(px(top as f32))
+                    .h(px(16.))
+                    .min_w(px(17.))
+                    .px(px(5.))
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .rounded_full()
+                    .bg(soft)
+                    .border_1()
+                    .border_color(ink.opacity(0.25))
+                    .text_color(strong)
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::BOLD)
+                    .hover(move |s| s.bg(strong).text_color(white()))
+                    .child("Q")
+                    .when(m.count() > 1, |b| b.child(div().font_weight(FontWeight::SEMIBOLD).child(m.count().to_string())))
+                    .into_any_element(),
+            );
+        }
+        under.extend(over);
+        under
+    }
+
     /// The selected region (dashed) and its menu: 첨부, 이 부분 설명해줘, 취소.
     fn region_menu(&self, slide: u32, rect: RegionRect, width: Pixels, height: Pixels, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();

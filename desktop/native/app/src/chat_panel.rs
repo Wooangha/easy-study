@@ -77,6 +77,9 @@ pub struct ChatPanel {
     /// The notice after the chat's LLM changed: the chat it belongs to and the new LLM.
     switched: Option<(String, String)>,
     was_running: bool,
+    /// A message to scroll to once its chat shows (a 질문 표시 was clicked), and the one lit for a moment.
+    reveal: Option<String>,
+    lit: Option<(String, Task<()>)>,
     /// The lecture's course: what the LLM gets about the earlier lectures (None: in no course).
     pub course: Option<CourseInfo>,
     /// The attachments waiting for the next question.
@@ -144,6 +147,8 @@ impl ChatPanel {
             redraw: None,
             chips: ChipState { doc_id: Some(chat_doc), items: Vec::new() },
             course: None,
+            reveal: None,
+            lit: None,
             chip_seq: 0,
             placeholder: (m.placeholder)(focused),
             _subs: subs,
@@ -395,6 +400,13 @@ impl ChatPanel {
         for (item, rect, members) in units {
             self.attach_region(slide, rect, Some(&item), members, false, ink, window, cx);
         }
+    }
+
+    /// A Q&A of the notes or a 질문 표시: its chat, scrolled to the question, lit for a moment.
+    pub fn reveal(&mut self, session_id: String, message_id: String, cx: &mut Context<Self>) {
+        self.chat.update(cx, |c, cx| c.select(Some(session_id), cx));
+        self.reveal = Some(message_id);
+        cx.notify();
     }
 
     fn remove_chip(&mut self, key: String, cx: &mut Context<Self>) {
@@ -697,7 +709,17 @@ impl ChatPanel {
                     .child(when),
             )
             .when(!message.attachments.is_empty(), |col| col.child(self.thumbs(&message.attachments, cx)))
-            .child(div().max_w(relative(0.85)).px_3().py_2().rounded_lg().bg(theme.secondary).text_sm().child(message.text.clone()))
+            .child(
+                div()
+                    .max_w(relative(0.85))
+                    .px_3()
+                    .py_2()
+                    .rounded_lg()
+                    .bg(theme.secondary)
+                    .text_sm()
+                    .when(self.lit.as_ref().is_some_and(|(id, _)| *id == message.id), |d| d.border_2().border_color(theme.ring))
+                    .child(message.text.clone()),
+            )
             .children(self.context_line(&message.id, describe_context(message.context.as_ref()), cx))
             .into_any_element()
     }
@@ -935,8 +957,13 @@ impl ChatPanel {
         if self.window.0 != sid {
             self.window = (sid, CHAT_WINDOW);
         }
+        // The message to reveal must be inside the window.
+        if let Some(at) = self.reveal.as_ref().and_then(|id| messages.iter().position(|m| &m.id == id)) {
+            self.window.1 = self.window.1.max(messages.len() - at);
+        }
         let window = ChatWindow::new(&messages, self.window.1);
         let mut out = Vec::new();
+        let mut revealed = None;
         if let Some(older) = window.older() {
             let len = messages.len();
             out.push(
@@ -964,7 +991,12 @@ impl ChatPanel {
                     let message = &messages[r.index];
                     match (message.role, message.kind) {
                         (MessageRole::User, MessageKind::Prime) => out.push(self.prime_card(message, r.pair_status, cx)),
-                        (MessageRole::User, MessageKind::Question) => out.push(self.user_bubble(message, cx)),
+                        (MessageRole::User, MessageKind::Question) => {
+                            if self.reveal.as_deref() == Some(message.id.as_str()) {
+                                revealed = Some(out.len());
+                            }
+                            out.push(self.user_bubble(message, cx))
+                        }
                         (MessageRole::Assistant, _) => {
                             let live = live_id.as_deref() == Some(message.id.as_str());
                             out.push(self.answer(message, live, r.retry.map(|u| &messages[u]), r.retry_prime, cx));
@@ -972,6 +1004,23 @@ impl ChatPanel {
                     }
                 }
             }
+        }
+        match revealed {
+            Some(ix) => {
+                self.scroll.scroll_to_top_of_item(ix);
+                let id = self.reveal.take().unwrap_or_default();
+                let clear = cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(std::time::Duration::from_millis(1600)).await;
+                    let _ = this.update(cx, |p, cx| {
+                        p.lit = None;
+                        cx.notify();
+                    });
+                });
+                self.lit = Some((id, clear));
+            }
+            // Its chat is there without it (deleted since): nothing to scroll to.
+            None if self.chat.read(cx).session.is_some() => self.reveal = None,
+            None => {}
         }
         out
     }
@@ -1229,7 +1278,10 @@ impl Render for ChatPanel {
         };
         if key != self.scroll_key || (near_bottom && self.chat.read(cx).live().is_some()) {
             self.scroll_key = key;
-            self.scroll.scroll_to_bottom();
+            // Not when a question is to be revealed (its row scrolls into view instead).
+            if self.reveal.is_none() {
+                self.scroll.scroll_to_bottom();
+            }
         }
         let sid = self.chat.read(cx).session_id.clone();
         let notice = self.switched.clone().filter(|(s, _)| Some(s) == sid.as_ref()).map(|(_, label)| {

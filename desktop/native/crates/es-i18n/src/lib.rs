@@ -520,6 +520,13 @@ pub struct Viewer {
 }
 
 pub struct Annot {
+    // 질문 표시 (viewer.markers).
+    /// A question sent with attachments only.
+    pub marker_no_text: &'static str,
+    pub marker_title: fn(usize) -> String,
+    pub marker_more: fn(usize) -> String,
+    /// The tooltip's last line: a click goes to the question, a right-click hides the marker.
+    pub marker_hint: &'static str,
     /// The tools, in es_core::annotations::Tool::ALL order (select, marquee, pen, eraser, highlight, textHighlight,
     /// rect, ellipse, text, memo).
     pub tools: [&'static str; 10],
@@ -949,6 +956,8 @@ pub struct Settings {
     pub annotations: &'static str,
     pub memos_to_tutor: &'static str,
     pub memos_to_tutor_hint: &'static str,
+    pub question_markers: &'static str,
+    pub question_markers_hint: &'static str,
     pub connection: &'static str,
     pub connected_local: &'static str,
     pub connected_remote: fn(&str) -> String,

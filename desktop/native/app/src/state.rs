@@ -89,6 +89,9 @@ pub struct Layout {
     /// 학생의 메모를 튜터에게 보이기 (None: on).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memos_to_tutor: Option<bool>,
+    /// 슬라이드에 질문 표시 보기 (None: on).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question_markers: Option<bool>,
 }
 
 /// The tabs of the side panel (the web's PanelTab; 녹음 comes with P6).

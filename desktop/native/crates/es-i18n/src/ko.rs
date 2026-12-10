@@ -394,6 +394,10 @@ pub static TEXTS: Texts = Texts {
         unavailable_list: |names| format!("사용할 수 없음: {names}"),
     },
     annot: Annot {
+        marker_no_text: "(첨부만 보냄)",
+        marker_title: |n| format!("이 부분으로 물어본 질문 {n}개"),
+        marker_more: |n| format!("외 {n}개"),
+        marker_hint: "클릭: 이 질문으로 이동 · 오른쪽 클릭: 이 표시 지우기 (질문과 답은 그대로예요)",
         tools: ["선택", "범위 선택", "펜", "지우개", "형광펜", "텍스트 형광", "사각형", "동그라미", "텍스트", "메모"],
         tool_titles: [
             "선택: 필기를 클릭해 옮기거나 지워요 · Shift+클릭으로 여러 개",
@@ -739,6 +743,8 @@ pub static TEXTS: Texts = Texts {
         annotations: "필기",
         memos_to_tutor: "학생의 메모를 튜터에게 보이기",
         memos_to_tutor_hint: "질문할 때 지금 슬라이드와 앞뒤 슬라이드에 붙인 메모를 함께 전달해요. 메모마다 눈 모양 버튼(튜터에게 보이기)으로 따로 끌 수도 있어요.",
+        question_markers: "슬라이드에 질문 표시 보기",
+        question_markers_hint: "슬라이드의 한 부분을 첨부해서 질문하면 그 부분이 옅게 칠해지고 왼쪽에 파란 줄과 Q 표시가 남아요. 필기를 첨부했으면 그 모서리에 파란 점이 붙어요. 표시를 클릭하면 그 질문과 답으로 가요.",
         connection: "연결",
         connected_local: "연결: 이 컴퓨터",
         connected_remote: |origin| format!("연결: 다른 컴퓨터 ({origin})"),

@@ -174,9 +174,9 @@ impl SettingsView {
         };
         let mut body = v_flex().gap_4().child(field(m.llm, Some(m.llm_hint), picker, cx));
         if let Some(ws) = &ws {
-            let (neighbors, memos) = {
+            let (neighbors, memos, markers) = {
                 let layout = ws.read(cx).ui.layout();
-                (layout.neighbors.unwrap_or(crate::chat::DEFAULT_NEIGHBORS), layout.memos_to_tutor.unwrap_or(true))
+                (layout.neighbors.unwrap_or(crate::chat::DEFAULT_NEIGHBORS), layout.memos_to_tutor.unwrap_or(true), layout.question_markers.unwrap_or(true))
             };
             let options = (0..=3u32).map(|n| {
                 let target = ws.downgrade();
@@ -192,9 +192,15 @@ impl SettingsView {
                 let on = *on;
                 let _ = target.update(cx, |w, cx| w.set_memos_to_tutor(on, cx));
             });
+            let target = ws.downgrade();
+            let markers = Checkbox::new("settings-question-markers").label(m.question_markers).checked(markers).on_click(move |on: &bool, _, cx| {
+                let on = *on;
+                let _ = target.update(cx, |w, cx| w.set_question_markers(on, cx));
+            });
             body = body
                 .child(field(m.neighbors, Some(m.neighbors_hint), h_flex().gap_4().flex_wrap().children(options), cx))
-                .child(field(m.annotations, Some(m.memos_to_tutor_hint), memos, cx));
+                .child(field(m.annotations, Some(m.memos_to_tutor_hint), memos, cx))
+                .child(v_flex().gap_1().child(markers).child(hint(m.question_markers_hint, cx)));
         }
         body.into_any_element()
     }
