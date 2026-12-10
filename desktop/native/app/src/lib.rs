@@ -113,7 +113,9 @@ pub fn run() {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(840.)), cx))),
             window_min_size: Some(size(px(480.), px(400.))),
             titlebar: Some(TitlebarOptions { title: Some("easy-study".into()), ..Default::default() }),
-            app_id: Some(IDENTIFIER.into()),
+            // Linux: the Wayland app id and X11 WM_CLASS, matched against the installed easy-study.desktop (its file
+            // name and StartupWMClass), which gives the window its icon and name in the dock.
+            app_id: Some("easy-study".into()),
             ..Default::default()
         };
         let dirs = dirs.clone();

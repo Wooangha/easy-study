@@ -490,6 +490,124 @@ jobs:
           Get-Content "$env:RUNNER_TEMP\probe.txt", "$env:RUNNER_TEMP\probe-out.txt"
           if ($probe.ExitCode -notin 0, 3) { throw "GPU probe exited with $($probe.ExitCode)" }
 
+      # ---- The native (GPUI) app, desktop/native: not released yet (the plan's P8 switches the updater to it) ----
+      # Built with its own Rust (desktop/native/rust-toolchain.toml) from the same prepared resources, packaged by
+      # xtask (tauri-bundler as a library: the Tauri bundles' layouts and names; the AppImage its own) and smoke-tested
+      # like the Tauri app (EASY_STUDY_DESKTOP_SMOKE, app/src/smoke.rs: the same variables and exit codes). Without
+      # ES_IDENTIFIER these are trial builds (dev.easystudy.desktop.next, "easy-study next" on macOS and Windows).
+      - name: Native app — Linux build dependencies (GPUI, cpal) and AppImage's runtime
+        if: runner.os == 'Linux'
+        env:
+          # github.com/AppImage/type2-runtime, release 20251108 (the digests GitHub lists for its assets).
+          RUNTIME_X86_64: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+          RUNTIME_AARCH64: 00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
+        run: |
+          sudo apt-get install -y pkg-config clang libasound2-dev libfontconfig-dev libfreetype-dev libwayland-dev \
+            libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev libvulkan-dev libvulkan1 mesa-vulkan-drivers libzstd-dev
+          case "${{ matrix.target }}" in x86_64-*) a=x86_64 sum=$RUNTIME_X86_64 ;; *) a=aarch64 sum=$RUNTIME_AARCH64 ;; esac
+          curl -fsSL -o "$RUNNER_TEMP/appimage-runtime" \
+            "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-$a"
+          echo "$sum  $RUNNER_TEMP/appimage-runtime" | sha256sum -c -
+      - name: Native app — Rust toolchain
+        working-directory: desktop/native
+        shell: bash
+        run: |
+          t=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$t" --profile minimal
+          rustup target add ${{ matrix.target }} --toolchain "$t"
+          cargo --version
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: desktop/native -> target
+          key: native-${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Native app — build and package
+        working-directory: desktop/native
+        shell: bash
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '13.5'
+        run: |
+          v=$(node -p "require('../../package.json').version")
+          cargo build --release -p easy-study --target ${{ matrix.target }}
+          case "${{ runner.os }}" in
+            macOS) types=app,dmg ;;
+            Windows) types=nsis ;;
+            *) types=deb,rpm,appimage ;;
+          esac
+          cargo run --release -p xtask -- package --bin-dir target/${{ matrix.target }}/release --version "$v" \
+            --target ${{ matrix.target }} --types "$types" --appimage-runtime "$RUNNER_TEMP/appimage-runtime"
+          if [ "${{ runner.os }}" = Linux ]; then ldd target/${{ matrix.target }}/release/easy-study; fi
+      - name: Native app — what the bundle carries (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          app="desktop/native/target/${{ matrix.target }}/release/bundle/macos/easy-study next.app"
+          plutil -extract NSMicrophoneUsageDescription raw "$app/Contents/Info.plist"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = dev.easystudy.desktop.next
+          codesign -d --entitlements - "$app" | grep com.apple.security.device.audio-input
+          test -x "$app/Contents/Resources/node/bin/node"
+          test -f "$app/Contents/Resources/server/dist-server/server/index.js"
+          test -x "$app/Contents/Resources/whisper/whisper-cli"
+          test -x "$app/Contents/Resources/ffmpeg/ffmpeg"
+      - name: Native app — smoke test (macOS)
+        if: matrix.smoke && runner.os == 'macOS'
+        run: |
+          app="desktop/native/target/${{ matrix.target }}/release/bundle/macos/easy-study next.app/Contents/MacOS/easy-study"
+          export EASY_STUDY_DESKTOP_HOME="$RUNNER_TEMP/es-native" EASY_STUDY_DESKTOP_LIBRARY="$RUNNER_TEMP/.es-native/library"
+          EASY_STUDY_DESKTOP_SMOKE=chooser-local EASY_STUDY_DESKTOP_SMOKE_TIMEOUT=180 "$app"
+          EASY_STUDY_DESKTOP_SMOKE=1 EASY_STUDY_DESKTOP_SMOKE_TIMEOUT=180 "$app"
+          sleep 1
+          if pgrep -f 'dist-server/server/index.js'; then exit 1; fi
+      # The native .deb replaces the Tauri one installed above (the same package name, as the switch will).
+      - name: Native app — smoke test (Linux, installed .deb)
+        if: matrix.smoke && runner.os == 'Linux'
+        run: |
+          sudo dpkg -i desktop/native/target/${{ matrix.target }}/release/bundle/deb/*.deb
+          dpkg -s easy-study | grep -E '^(Version|Depends|Recommends):'
+          if dpkg -s easy-study | grep -E '^Depends:.*webkit'; then exit 1; fi
+          export EASY_STUDY_DESKTOP_HOME="$RUNNER_TEMP/es-native" EASY_STUDY_DESKTOP_LIBRARY="$RUNNER_TEMP/.es-native/library"
+          EASY_STUDY_DESKTOP_SMOKE=chooser-local EASY_STUDY_DESKTOP_SMOKE_TIMEOUT=180 xvfb-run -a easy-study
+          EASY_STUDY_DESKTOP_SMOKE=1 EASY_STUDY_DESKTOP_SMOKE_TIMEOUT=180 xvfb-run -a easy-study
+          sleep 1
+          if pgrep -af 'dist-server/server/index.js'; then exit 1; fi
+      - name: Native app — smoke test (Linux, AppImage from a dot folder)
+        if: matrix.smoke && runner.os == 'Linux'
+        run: |
+          appimage=$(find "$GITHUB_WORKSPACE/desktop/native/target/${{ matrix.target }}/release/bundle/appimage" -name '*.AppImage' | head -n 1)
+          mkdir -p "$RUNNER_TEMP/.mount_native" && cd "$RUNNER_TEMP/.mount_native"
+          "$appimage" --appimage-extract >/dev/null
+          test -x squashfs-root/usr/bin/es-node
+          test -f squashfs-root/usr/lib/easy-study/server/dist-server/server/index.js
+          export EASY_STUDY_DESKTOP_HOME="$RUNNER_TEMP/es-native-appimage" EASY_STUDY_DESKTOP_LIBRARY="$RUNNER_TEMP/.es-native-appimage/library"
+          EASY_STUDY_DESKTOP_SMOKE=1 EASY_STUDY_DESKTOP_SMOKE_TIMEOUT=180 xvfb-run -a ./squashfs-root/AppRun
+          sleep 1
+          if pgrep -af 'dist-server/server/index.js'; then exit 1; fi
+      # From cargo's target folder, the app finds desktop/resources itself (es-shell paths.rs).
+      - name: Native app — smoke test (Windows)
+        if: matrix.smoke && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = "desktop\native\target\${{ matrix.target }}\release\easy-study.exe"
+          $env:EASY_STUDY_DESKTOP_HOME = "$env:RUNNER_TEMP\es-native"
+          $env:EASY_STUDY_DESKTOP_LIBRARY = "$env:RUNNER_TEMP\.es-native\library"
+          foreach ($mode in @('chooser-local', '1')) {
+            $env:EASY_STUDY_DESKTOP_SMOKE = $mode
+            $env:EASY_STUDY_DESKTOP_SMOKE_TIMEOUT = '180'
+            $p = Start-Process -FilePath $exe -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "native smoke ($mode) exited with $($p.ExitCode)" }
+          }
+          Get-ChildItem "desktop\native\target\${{ matrix.target }}\release\bundle\nsis\*.exe"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: easy-study-native-${{ matrix.name }}
+          path: |
+            desktop/native/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+            desktop/native/target/${{ matrix.target }}/release/bundle/nsis/*.exe
+            desktop/native/target/${{ matrix.target }}/release/bundle/deb/*.deb
+            desktop/native/target/${{ matrix.target }}/release/bundle/rpm/*.rpm
+            desktop/native/target/${{ matrix.target }}/release/bundle/appimage/*.AppImage
+          if-no-files-found: error
+          retention-days: 14
+
   # The Linux bundles are built on Ubuntu 22.04, where the libraries inside the AppImage are the system's own. On a
   # rolling distribution they meet a newer Mesa, Wayland… (v0.2.1's AppImage opened a blank window on Arch:
   # appimage.mjs). So this build's x86_64 AppImage runs here on current Arch Linux (--appimage-extract-and-run: no

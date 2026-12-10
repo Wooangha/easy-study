@@ -9,5 +9,7 @@ publish.workspace = true
 # The bundler of the Tauri CLI the app ships with today (desktop/package.json @tauri-apps/cli 2.11.x): the same
 # .app/.dmg/NSIS/deb/rpm layouts, so installs and updates carry over.
 tauri-bundler = "=2.11.0"
+# The bundler's config types it does not re-export (the same version as its own).
+tauri-utils = "=2.11.0"
 minisign = "0.10"
 base64 = "0.22"
