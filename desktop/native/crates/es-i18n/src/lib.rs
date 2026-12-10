@@ -209,6 +209,8 @@ pub struct Texts {
     pub main: Main,
     /// The library: courses, groups, units (섹션) and lectures (DESIGN §18).
     pub org: Org,
+    /// Organising the library: new, rename, delete, move, upload.
+    pub organize: Organize,
     /// A lecture's slides.
     pub viewer: Viewer,
     /// Dates.
@@ -349,6 +351,82 @@ pub struct Org {
     pub back_to_library: &'static str,
 }
 
+pub struct Organize {
+    pub add_course: &'static str,
+    pub add_group: &'static str,
+    pub upload_pdf: &'static str,
+    pub add_lecture: &'static str,
+    pub create: &'static str,
+    pub new_course_name: &'static str,
+    pub new_group_name: &'static str,
+    pub new_unit_name: &'static str,
+    pub name_keys: &'static str,
+    pub group_add_course: &'static str,
+    pub group_add_group: &'static str,
+    pub rename: &'static str,
+    pub delete: &'static str,
+    pub delete_group: &'static str,
+    pub delete_course: &'static str,
+    pub add_unit: &'static str,
+    pub delete_unit: &'static str,
+    pub move_to_course: &'static str,
+    pub remove_from_course: &'static str,
+    pub move_to_unit: &'static str,
+    pub remove_from_unit: &'static str,
+    pub delete_course_title: fn(&str) -> String,
+    pub delete_course_kept: fn(usize) -> String,
+    pub delete_course_empty: &'static str,
+    pub delete_group_title: fn(&str) -> String,
+    /// Groups and courses that stay where the group was.
+    pub delete_group_kept: fn(usize, usize) -> String,
+    pub delete_group_empty: &'static str,
+    pub delete_unit_title: fn(&str) -> String,
+    /// Its lectures, and the section above that takes them (None: they go above the first section).
+    pub delete_unit_kept: fn(usize, Option<&str>) -> String,
+    pub delete_lecture_title: fn(&str) -> String,
+    pub delete_lecture_message: &'static str,
+    /// A change refused because it was made from stale data, still after the lists were loaded again.
+    pub conflict: &'static str,
+    /// What failed ("과목을 옮기지 못해 원래대로 되돌렸어요") and why.
+    pub failed: fn(&str, &str) -> String,
+    pub fail: OrganizeFailed,
+    pub gone: OrganizeGone,
+    pub uploading: fn(&str) -> String,
+    pub upload_failed: fn(&str, &str) -> String,
+    pub not_pdf: fn(&str) -> String,
+    pub pick_pdfs: &'static str,
+    pub drop_here: fn(&str) -> String,
+}
+
+/// web/src/i18n shell.organizer.failed, and the lecture's own.
+pub struct OrganizeFailed {
+    pub uncategorize_lecture: &'static str,
+    pub move_lecture: &'static str,
+    pub move_course: &'static str,
+    pub move_group: &'static str,
+    pub rename_course: &'static str,
+    pub rename_group: &'static str,
+    pub delete_course: &'static str,
+    pub delete_group: &'static str,
+    pub create_course: &'static str,
+    pub create_group: &'static str,
+    pub move_unit: &'static str,
+    pub create_unit: &'static str,
+    pub rename_unit: &'static str,
+    pub delete_unit: &'static str,
+    pub refresh: &'static str,
+    pub rename_lecture: &'static str,
+    pub delete_lecture: &'static str,
+}
+
+pub struct OrganizeGone {
+    pub target_course: &'static str,
+    pub course: &'static str,
+    pub target_group: &'static str,
+    pub group: &'static str,
+    pub unit: &'static str,
+}
+
 pub struct Viewer {
     /// The zoom button at "fit width".
     pub fit: &'static str,
@@ -357,6 +435,27 @@ pub struct Viewer {
 pub struct Format {
     /// "2026.9.21" (year, month 1-12, day).
     pub date: fn(i16, i8, i8) -> String,
+}
+
+/// `word` and the Korean particle that fits its last sound (web/src/lib/korean.ts withParticle): with_particle("강의",
+/// "을", "를") → "강의를", "‘Lecture 7’" → "‘Lecture 7’을"; an ending it cannot tell (Latin letters) gets both, "OS을(를)".
+pub fn with_particle(word: &str, after_consonant: &str, after_vowel: &str) -> String {
+    let trimmed = word.trim().trim_end_matches(|c: char| c.is_whitespace() || "’'\"”)]}.!?".contains(c));
+    let consonant = trimmed.chars().last().and_then(|c| {
+        let code = c as u32;
+        if (0xac00..=0xd7a3).contains(&code) {
+            Some(!(code - 0xac00).is_multiple_of(28))
+        } else if c.is_ascii_digit() {
+            Some("013678".contains(c))
+        } else {
+            None
+        }
+    });
+    match consonant {
+        Some(true) => format!("{word}{after_consonant}"),
+        Some(false) => format!("{word}{after_vowel}"),
+        None => format!("{word}{after_consonant}({after_vowel})"),
+    }
 }
 
 /// The local date of an ISO 8601 timestamp ("2026-09-21T03:00:00.000Z"), "" when it is not one.
@@ -369,6 +468,15 @@ pub fn format_date(iso: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn korean_particles() {
+        assert_eq!(with_particle("강의", "을", "를"), "강의를");
+        assert_eq!(with_particle("과목", "을", "를"), "과목을");
+        assert_eq!(with_particle("‘Lecture 7’", "을", "를"), "‘Lecture 7’을");
+        assert_eq!(with_particle("‘OS’", "을", "를"), "‘OS’을(를)");
+        assert_eq!(with_particle("‘운영체제’", "을", "를"), "‘운영체제’를");
+    }
 
     #[test]
     fn dates_in_each_language() {

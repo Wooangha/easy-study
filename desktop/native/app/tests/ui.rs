@@ -12,7 +12,9 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use easy_study::images::ServerImages;
+use easy_study::organize::Act;
 use easy_study::workspace::{Screen, Shelf, Workspace};
+use es_core::organizer::Op;
 use es_api::{Auth, Client, CourseUnit, CreateCourseRequest, CreateGroupRequest, UpdateCourseRequest};
 use es_shell::server::{Event, LocalServer, StartOptions};
 use gpui_kit::*;
@@ -27,6 +29,7 @@ fn main() {
     let _ = std::fs::remove_dir_all(&home);
     let (server, url) = start_server(resources, &home);
     let client = Client::new(url::Url::parse(&url).unwrap(), Auth::None, "test");
+    let check = Client::new(url::Url::parse(&url).unwrap(), Auth::None, "test");
     let seeded = seed(&client);
     let health = client.health().unwrap();
 
@@ -99,11 +102,138 @@ fn main() {
     settle(&mut cx, window, |cx| matches!(ws.read(cx).screen, Screen::Library));
     cx.update(|cx| assert_eq!(ws.read(cx).shelf, Shelf::Course(seeded.os.clone())));
 
+    organise(&mut cx, window, &ws, &check, &seeded, &home, out.as_ref());
+
     drop(cx);
     let how = server.stop().expect("it was running");
     assert!(how.contains("종료 코드 0") || how.contains("exit code 0"), "{how}");
     std::fs::remove_dir_all(&home).unwrap();
     eprintln!("ui: ok");
+}
+
+/// The library's own changes, as its menus make them: a new course (its name field), a lecture moved into it, a PDF
+/// uploaded into it, a section, a lecture renamed, the question before a deletion, a refused change.
+fn organise(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    ws: &Entity<Workspace>,
+    check: &Client,
+    seeded: &Seeded,
+    home: &std::path::Path,
+    out: Option<&PathBuf>,
+) {
+    let act = |cx: &mut HeadlessAppContext, act: Act| {
+        cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.act(act, window, cx))).unwrap();
+    };
+    let name = |cx: &mut HeadlessAppContext, text: &str| {
+        cx.update_window(window, |_, window, cx| {
+            let input = ws.read(cx).naming.as_ref().expect("a name field is open").input.clone();
+            input.update(cx, |state, cx| state.set_value(text.to_string(), window, cx));
+        })
+        .unwrap();
+    };
+    let commit = |cx: &mut HeadlessAppContext| {
+        cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.commit_naming(window, cx))).unwrap();
+    };
+    let idle = |cx: &App| {
+        let w = ws.read(cx);
+        w.organizer.is_idle() && w.uploading.is_empty()
+    };
+    let course_named = |cx: &App, title: &str| ws.read(cx).courses().iter().find(|c| c.title == title).cloned();
+
+    // A new course: its name field at the end of the tree; once made it is the course on the shelf.
+    act(cx, Act::NewCourse(None));
+    name(cx, "자료구조");
+    settle(cx, window, |_| true);
+    snapshot(cx, window, out, "new-course");
+    commit(cx);
+    settle(cx, window, |cx| idle(cx) && course_named(cx, "자료구조").is_some());
+    let made = cx.update(|cx| course_named(cx, "자료구조").unwrap());
+    cx.update(|cx| assert_eq!(ws.read(cx).shelf, Shelf::Course(made.id.clone())));
+
+    // 참고 자료 (미분류) into it, then a PDF uploaded into it.
+    let reference = seeded.lectures[6].clone();
+    act(cx, Act::MoveLecture { doc_id: reference.clone(), course_id: Some(made.id.clone()), unit: es_core::layout::UnitTarget::Auto });
+    settle(cx, window, |cx| idle(cx));
+    assert_eq!(check.courses().unwrap().iter().find(|c| c.id == made.id).unwrap().doc_ids, std::slice::from_ref(&reference));
+    let pdf = home.join("자료구조 1강 - 배열.pdf");
+    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../samples/sample-lecture.pdf"), &pdf).unwrap();
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.upload_files(vec![pdf, home.join("notes.txt")], Some(made.id.clone()), window, cx)))
+        .unwrap();
+    settle(cx, window, |cx| idle(cx) && ws.read(cx).docs().iter().any(|d| d.title.starts_with("자료구조 1강") && d.status == "ready"));
+    let uploaded = cx.update(|cx| ws.read(cx).docs().iter().find(|d| d.title.starts_with("자료구조 1강")).unwrap().id.clone());
+    // The server files it by title; the app shows that once it loads the lists again (when the conversion ends).
+    assert_eq!(check.courses().unwrap().iter().find(|c| c.id == made.id).unwrap().doc_ids, [uploaded.clone(), reference.clone()]);
+    settle(cx, window, |cx| course_named(cx, "자료구조").is_some_and(|c| c.doc_ids == [uploaded.clone(), reference.clone()]));
+
+    // A section (the first takes the course's lectures), a lecture renamed.
+    act(cx, Act::NewUnit(made.id.clone()));
+    name(cx, "1주차");
+    commit(cx);
+    settle(cx, window, |cx| idle(cx));
+    let units = check.courses().unwrap().into_iter().find(|c| c.id == made.id).unwrap().units;
+    assert_eq!(units.iter().map(|u| (u.title.as_str(), u.doc_ids.len())).collect::<Vec<_>>(), [("1주차", 2)]);
+    act(cx, Act::RenameLecture(uploaded.clone()));
+    name(cx, "자료구조 1강 - 배열과 리스트");
+    commit(cx);
+    settle(cx, window, |cx| ws.read(cx).doc(&uploaded).is_some_and(|d| d.title == "자료구조 1강 - 배열과 리스트"));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while check.doc(&uploaded).unwrap().title != "자료구조 1강 - 배열과 리스트" {
+        assert!(Instant::now() < deadline, "the server did not get the new name");
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "organised");
+
+    // The pointer on the first lecture shows its ⋯; a right click opens its menu (to look at: where the rows are
+    // depends on the layout).
+    let on_row = point(px(1000.), px(212.));
+    pointer(cx, window, PlatformInput::MouseMove(MouseMoveEvent { position: on_row, pressed_button: None, modifiers: Modifiers::default() }));
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "hover");
+    for down in [true, false] {
+        let event = if down {
+            PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Right, position: on_row, modifiers: Modifiers::default(), click_count: 1, first_mouse: false })
+        } else {
+            PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Right, position: on_row, modifiers: Modifiers::default(), click_count: 1 })
+        };
+        pointer(cx, window, event);
+    }
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "lecture-menu");
+    cx.update_window(window, |_, window, cx| window.dispatch_keystroke(Keystroke::parse("escape").unwrap(), cx)).unwrap();
+
+    // The question before a course is deleted (its lectures go to 미분류).
+    act(cx, Act::DeleteCourse(made.id.clone()));
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "confirm-delete");
+    cx.update_window(window, |_, window, cx| {
+        use gpui_kit::component::WindowExt;
+        assert!(window.has_active_dialog(cx));
+        window.close_all_dialogs(cx);
+        ws.update(cx, |w, cx| w.organize(Op::DeleteCourse { course_id: made.id.clone() }, window, cx));
+    })
+    .unwrap();
+    settle(cx, window, |cx| idle(cx) && course_named(cx, "자료구조").is_none());
+    assert!(check.courses().unwrap().iter().all(|c| c.id != made.id));
+
+    // A change the server refuses (the group was deleted elsewhere): undone, with a message.
+    let empty = check.layout().unwrap().groups.into_iter().find(|g| g.title == "빈 그룹").unwrap();
+    check.delete_group(&empty.id).unwrap();
+    cx.update_window(window, |_, window, cx| {
+        ws.update(cx, |w, cx| w.organize(Op::RenameGroup { group_id: empty.id.clone(), title: "새 이름".into() }, window, cx))
+    })
+    .unwrap();
+    settle(cx, window, |cx| idle(cx));
+    cx.update(|cx| assert!(es_core::layout::find_group(&ws.read(cx).lib.layout, &empty.id).is_none(), "loaded again: the group is gone"));
+    let notes = cx.update_window(window, |_, window, cx| {
+        use gpui_kit::component::WindowExt;
+        window.notifications(cx).len()
+    });
+    assert!(notes.unwrap() >= 2, "not a PDF, and the refused rename");
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "refused");
 }
 
 fn start_server(resources: PathBuf, home: &std::path::Path) -> (LocalServer, String) {
@@ -142,7 +272,7 @@ struct Seeded {
 fn seed(client: &Client) -> Seeded {
     let pdf = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../samples/sample-lecture.pdf")).unwrap();
     let names = ["운영체제 1강 - 프로세스", "운영체제 2강 - 스레드", "운영체제 3강 - 스케줄링", "운영체제 4강 - 동기화", "컴파일러 1강", "선형대수 1강 - 벡터", "참고 자료"];
-    let ids: Vec<String> = names.iter().map(|n| client.upload_doc(pdf.clone(), &format!("{n}.pdf")).unwrap().id).collect();
+    let ids: Vec<String> = names.iter().map(|n| client.upload_doc(pdf.clone(), &format!("{n}.pdf"), None).unwrap().id).collect();
     let course = |title: &str| client.create_course(&CreateCourseRequest { title: title.into(), group_id: None }).unwrap();
     let (os, cc, la) = (course("운영체제"), course("컴파일러"), course("선형대수"));
     let unit = |id: &str, title: &str, docs: &[String]| CourseUnit { id: id.into(), title: title.into(), doc_ids: docs.to_vec() };
@@ -189,9 +319,12 @@ fn seed(client: &Client) -> Seeded {
 }
 
 /// Runs the app's tasks (and the requests they wait for) until `done`, drawing the window.
+#[track_caller]
 fn settle(cx: &mut HeadlessAppContext, window: AnyWindowHandle, done: impl Fn(&App) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
+        // The test dispatcher's clock: timers (the lecture conversion polling) fire only when it moves.
+        cx.advance_clock(Duration::from_millis(50));
         cx.run_until_parked();
         draw(cx, window);
         if cx.update(|cx| done(cx)) {
@@ -199,7 +332,7 @@ fn settle(cx: &mut HeadlessAppContext, window: AnyWindowHandle, done: impl Fn(&A
             draw(cx, window);
             return;
         }
-        assert!(Instant::now() < deadline, "the app did not get there in time");
+        assert!(Instant::now() < deadline, "the app did not get there in time ({})", std::panic::Location::caller());
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -211,6 +344,8 @@ fn wait_for_images(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
     let deadline = Instant::now() + Duration::from_secs(20);
     while same < 5 && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(60));
+        // Animations (a dialog fading in, a toast sliding in) run on the test dispatcher's clock.
+        cx.advance_clock(Duration::from_millis(100));
         cx.run_until_parked();
         draw(cx, window);
         let image = cx.capture_screenshot(window).ok().map(|i| {
@@ -226,6 +361,14 @@ fn wait_for_images(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
         }
         last = image;
     }
+}
+
+fn pointer(cx: &mut HeadlessAppContext, window: AnyWindowHandle, event: PlatformInput) {
+    cx.update_window(window, |_, window, cx| {
+        window.dispatch_event(event, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
 }
 
 fn draw(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {

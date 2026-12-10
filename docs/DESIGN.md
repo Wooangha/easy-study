@@ -3012,6 +3012,13 @@ The server adds:
   `crates/es-core/tests/golden/library.json`; `crates/es-core/tests/golden.rs` checks the Rust against it (about 2,700
   answers), and tests/native-golden.test.ts fails when the file is not what the script writes now (after a change to
   the TypeScript: `node scripts/native-golden.ts --write`, then make the Rust agree).
+- Organising the library goes through `crates/es-core/src/organizer.rs`, the web client's store (web/src/lib/organizer.ts)
+  without its timing: one queue, changes shown at once, a refused one undone with a message and the lists loaded again,
+  a 409 move made once more on top of what the server has. The app runs each queued change on the background executor
+  (app/src/organize.rs); `crates/es-core/tests/organizer.rs` replays the web tests' cases against an in-memory server
+  with the same request lines. Every row of the library has a menu (its ⋯, or a right click); names are typed in place
+  (Enter saves once a Korean syllable is composed, Esc cancels); deletions ask first; PDFs are uploaded with a picker or
+  dropped on a course, on 미분류 or on the shelf.
 - Slide images go through GPUI's own image loading (`img(url)`): the app's HTTP client (app/src/images.rs) fetches only
   URLs of the server it is connected to, with its credentials, and refuses any other. The viewer keeps the last 12
   decoded slides (the P1 spike's bounded cache); the library's thumbnails stay cached.

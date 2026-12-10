@@ -3,6 +3,7 @@
 //! (tests/golden, written by scripts/native-golden.ts).
 
 pub mod layout;
+pub mod organizer;
 pub mod revision;
 pub mod types;
 pub mod units;

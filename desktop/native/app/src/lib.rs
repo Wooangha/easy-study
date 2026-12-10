@@ -7,6 +7,7 @@ pub mod app;
 pub mod chooser;
 pub mod images;
 pub mod library;
+pub mod organize;
 pub mod state;
 pub mod viewer;
 pub mod workspace;

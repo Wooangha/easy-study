@@ -5,13 +5,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use es_api::{Client, Course, DocMeta, HealthResponse, LibraryLayout};
-use es_core::layout::{layout_entries, normalize_layout};
+use es_core::layout::layout_entries;
+use es_core::organizer::Organizer;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Sizable, h_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::images::ServerImages;
+use crate::organize::Naming;
 use crate::state::{self, UiState};
 use crate::viewer::Viewer;
 use crate::{ChangeConnection, VERSION};
@@ -34,7 +36,8 @@ impl<T> Load<T> {
     }
 }
 
-/// The library as the server has it.
+/// The library as it shows: the lectures as the server has them, the courses and their arrangement as the organizer
+/// shows them (with the changes still being saved).
 pub struct LibraryData {
     pub docs: Load<Vec<DocMeta>>,
     pub courses: Load<Vec<Course>>,
@@ -42,6 +45,8 @@ pub struct LibraryData {
     /// shown in the order they were made).
     pub layout: LibraryLayout,
     pub layout_error: Option<String>,
+    /// Changes waiting for or being saved to the server.
+    pub pending: usize,
 }
 
 /// What the library shows on the right.
@@ -65,6 +70,12 @@ pub struct Workspace {
     pub shelf: Shelf,
     pub screen: Screen,
     pub ui: UiState,
+    /// Courses, groups and sections: what the server confirmed and the changes on their way (organize.rs).
+    pub organizer: Organizer,
+    /// The name field open in the library.
+    pub naming: Option<Naming>,
+    /// The names of the PDFs being uploaded.
+    pub uploading: Vec<String>,
     /// The library request the answers belong to.
     generation: u64,
     polling: bool,
@@ -87,10 +98,13 @@ impl Workspace {
             client,
             health,
             remote,
-            lib: LibraryData { docs: Load::Loading, courses: Load::Loading, layout: LibraryLayout::default(), layout_error: None },
+            lib: LibraryData { docs: Load::Loading, courses: Load::Loading, layout: LibraryLayout::default(), layout_error: None, pending: 0 },
             shelf: Shelf::Uncategorized,
             screen: Screen::Library,
             ui,
+            organizer: Organizer::default(),
+            naming: None,
+            uploading: Vec::new(),
             generation: 0,
             polling: false,
         };
@@ -116,32 +130,42 @@ impl Workspace {
                     Ok(d) => Load::Ready(d),
                     Err(e) => Load::Failed(e.to_string()),
                 };
-                let (courses, failed) = match courses {
-                    Ok(c) => (c, None),
-                    Err(e) => (Vec::new(), Some(e.to_string())),
-                };
-                this.lib.layout_error = layout.as_ref().err().map(|e| e.to_string());
-                this.lib.layout = normalize_layout(layout.ok().as_ref(), &courses);
-                this.lib.courses = match failed {
-                    Some(e) => Load::Failed(e),
-                    None => Load::Ready(courses),
-                };
+                // Taken now unless changes are on their way (then loaded again after them).
+                this.organizer.loaded(courses.map_err(|e| e.to_string()), layout.map_err(|e| e.to_string()));
+                this.sync_library();
+                this.run_queue(window, cx);
                 if first {
                     this.choose_remembered_shelf();
                     // Where one was: the lecture open last (as the web client reopened it).
                     if let Some(doc_id) = this.ui.get().last_doc {
                         this.open_lecture(&doc_id, window, cx);
                     }
-                } else if let Shelf::Course(id) = &this.shelf
-                    && !this.courses().iter().any(|c| &c.id == id)
-                {
-                    this.shelf = this.first_shelf();
                 }
                 this.poll_processing(window, cx);
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// The courses and their arrangement as the organizer shows them now; a chosen course that is gone gives way to
+    /// the first one.
+    pub(crate) fn sync_library(&mut self) {
+        let shown = self.organizer.snapshot();
+        self.lib.layout = shown.layout;
+        self.lib.layout_error = shown.layout_error;
+        self.lib.pending = shown.pending;
+        self.lib.courses = match (shown.courses, shown.courses_error) {
+            (None, _) => Load::Loading,
+            (Some(c), Some(e)) if c.is_empty() => Load::Failed(e),
+            (Some(c), _) => Load::Ready(c),
+        };
+        if let Shelf::Course(id) = &self.shelf
+            && self.lib.courses.ready().is_some()
+            && !self.courses().iter().any(|c| &c.id == id)
+        {
+            self.shelf = self.first_shelf();
+        }
     }
 
     pub fn courses(&self) -> &[Course] {
@@ -195,7 +219,7 @@ impl Workspace {
     }
 
     /// While a lecture is being converted, its progress is asked for every POLL; the list is read again when it ends.
-    fn poll_processing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn poll_processing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.polling || !self.docs().iter().any(|d| d.status == "processing") {
             return;
         }

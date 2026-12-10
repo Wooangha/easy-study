@@ -163,6 +163,90 @@ pub static TEXTS: Texts = Texts {
         layout_failed: |e| format!("Couldn't load the arrangement of the courses (groups, order), so they're shown in the order they were made: {e}"),
         back_to_library: "Library",
     },
+    organize: Organize {
+        add_course: "＋ Course",
+        add_group: "＋ Group",
+        upload_pdf: "Upload PDF",
+        add_lecture: "＋ Add lecture",
+        create: "Create",
+        new_course_name: "New course name",
+        new_group_name: "New group name",
+        new_unit_name: "Name of the new section",
+        name_keys: "Enter to save · Esc to cancel",
+        group_add_course: "New course inside",
+        group_add_group: "New group inside",
+        rename: "Rename",
+        delete: "Delete",
+        delete_group: "Delete group",
+        delete_course: "Delete course",
+        add_unit: "Add section",
+        delete_unit: "Delete section",
+        move_to_course: "Move to course",
+        remove_from_course: "Remove from course",
+        move_to_unit: "Move to section",
+        remove_from_unit: "Take out of the section",
+        delete_course_title: |t| format!("Delete the course ‘{t}’?"),
+        delete_course_kept: |n| {
+            if n == 1 { "Its lecture isn't deleted; it moves to ‘Uncategorized’.".to_string() } else { format!("Its {n} lectures aren't deleted; they move to ‘Uncategorized’.") }
+        },
+        delete_course_empty: "This course is empty.",
+        delete_group_title: |t| format!("Delete the group ‘{t}’?"),
+        delete_group_kept: |groups, courses| {
+            let plural = |n: usize, one: &str, many: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {many}") };
+            if groups > 0 {
+                let and = if courses > 0 { format!(" and {}", plural(courses, "course", "courses")) } else { String::new() };
+                format!("The {}{and} in it aren't deleted; they stay where the group was.", plural(groups, "group", "groups"))
+            } else if courses == 1 {
+                "The course in it and its lectures aren't deleted; they stay where the group was.".to_string()
+            } else {
+                format!("The {courses} courses in it and their lectures aren't deleted; they stay where the group was.")
+            }
+        },
+        delete_group_empty: "This group is empty.",
+        delete_unit_title: |t| format!("Delete the section ‘{t}’?"),
+        delete_unit_kept: |n, into| {
+            let lectures = if n == 1 { "1 lecture".to_string() } else { format!("{n} lectures") };
+            match into {
+                None => format!("Its {lectures} stay, outside any section (at the top of the course)."),
+                Some(u) => format!("Its {lectures} stay and join the section above, ‘{u}’."),
+            }
+        },
+        delete_lecture_title: |t| format!("Delete ‘{t}’?"),
+        delete_lecture_message: "The uploaded PDF and every file made from it (slide images, conversations, notes, digest, annotations, recordings) will be deleted, and it will be removed from its course.",
+        conflict: "Another tab or device changed this first. The lists are reloaded, so try again",
+        failed: |what, e| format!("{what}: {e}"),
+        fail: crate::OrganizeFailed {
+            uncategorize_lecture: "Couldn't take the lecture out of its course, so it was put back",
+            move_lecture: "Couldn't move the lecture, so it was put back",
+            move_course: "Couldn't move the course, so it was put back",
+            move_group: "Couldn't move the group, so it was put back",
+            rename_course: "Couldn't rename the course",
+            rename_group: "Couldn't rename the group",
+            delete_course: "Couldn't delete the course",
+            delete_group: "Couldn't delete the group",
+            create_course: "Couldn't create the course",
+            create_group: "Couldn't create the group",
+            move_unit: "Couldn't move the section, so it was put back",
+            create_unit: "Couldn't create the section",
+            rename_unit: "Couldn't rename the section",
+            delete_unit: "Couldn't delete the section",
+            refresh: "Couldn't load the courses",
+            rename_lecture: "Couldn't rename the lecture",
+            delete_lecture: "Couldn't delete the lecture",
+        },
+        gone: crate::OrganizeGone {
+            target_course: "The course to move it to was deleted elsewhere",
+            course: "This course was deleted elsewhere",
+            target_group: "The group to move it to was deleted elsewhere",
+            group: "This group was deleted elsewhere",
+            unit: "This section was deleted elsewhere",
+        },
+        uploading: |name| format!("Uploading ‘{name}’…"),
+        upload_failed: |name, e| format!("Couldn't upload ‘{name}’: {e}"),
+        not_pdf: |name| format!("‘{name}’ isn't a PDF"),
+        pick_pdfs: "Lecture PDFs to upload",
+        drop_here: |place| format!("Drop to upload to ‘{place}’"),
+    },
     viewer: Viewer { fit: "Fit" },
     format: Format {
         date: |y, m, d| {

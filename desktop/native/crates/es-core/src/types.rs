@@ -253,6 +253,12 @@ pub struct CreateGroupRequest {
     pub parent_id: Option<String>,
 }
 
+/// PATCH /api/docs/:id.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RenameDocRequest {
+    pub title: String,
+}
+
 /// PATCH /api/groups/:id.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateGroupRequest {

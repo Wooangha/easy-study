@@ -231,10 +231,14 @@ impl Client {
 
     /// Uploads a lecture PDF (POST /api/docs, the raw bytes; its title comes from `file_name`): converted in the
     /// background, `status` "processing" until it is done.
-    pub fn upload_doc(&self, pdf: Vec<u8>, file_name: &str) -> Result<DocMeta> {
+    /// POST /api/docs: a lecture PDF, into `course_id` when given (X-Course-Id; uncategorized when that course is gone).
+    pub fn upload_doc(&self, pdf: Vec<u8>, file_name: &str, course_id: Option<&str>) -> Result<DocMeta> {
         let mut request = self.request(Method::POST, "/api/docs", pdf, Some("application/pdf"))?;
-        let name = http::HeaderValue::from_str(&segment(file_name)).map_err(|e| ApiError::Transport(e.to_string()))?;
-        request.headers_mut().insert("X-Filename", name);
+        let header = |v: &str| http::HeaderValue::from_str(v).map_err(|e| ApiError::Transport(e.to_string()));
+        request.headers_mut().insert("X-Filename", header(&segment(file_name))?);
+        if let Some(course) = course_id {
+            request.headers_mut().insert("X-Course-Id", header(course)?);
+        }
         let request = self.agent.configure_request(request).timeout_global(Some(UPLOAD_TIMEOUT)).build();
         let response = self.agent.run(request).map_err(|e| transport(&self.origin, e))?;
         let (parts, mut body) = response.into_parts();
@@ -245,6 +249,15 @@ impl Client {
 
     pub fn doc(&self, doc_id: &str) -> Result<DocMeta> {
         self.get_json(&format!("/api/docs/{}", segment(doc_id)))
+    }
+
+    pub fn rename_doc(&self, doc_id: &str, title: &str) -> Result<DocMeta> {
+        self.send_json(Method::PATCH, &format!("/api/docs/{}", segment(doc_id)), &RenameDocRequest { title: title.to_string() })
+    }
+
+    /// The lecture with everything made from it (409 while it is converted, its digest made or a session answering).
+    pub fn delete_doc(&self, doc_id: &str) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/api/docs/{}", segment(doc_id)))
     }
 
     pub fn math(&self, items: Vec<MathRequestItem>) -> Result<Vec<MathResult>> {
@@ -364,6 +377,42 @@ fn check_status(status: u16, body: &[u8]) -> Result<()> {
 /// A failed exchange, in the app's language where the cause is known (remote.rs tells TLS failures apart).
 fn transport(origin: &Url, err: ureq::Error) -> ApiError {
     ApiError::Transport(remote::describe_error(origin, &err))
+}
+
+/// The library organiser's routes (es_core::organizer), as the app runs its queue.
+impl es_core::organizer::OrganizerApi for Client {
+    type Error = ApiError;
+
+    fn is_conflict(error: &ApiError) -> bool {
+        matches!(error, ApiError::Status { status: 409, .. })
+    }
+    fn list_courses(&self) -> Result<Vec<Course>> {
+        self.courses()
+    }
+    fn get_layout(&self) -> Result<LibraryLayout> {
+        self.layout()
+    }
+    fn create_course(&self, body: &CreateCourseRequest) -> Result<Course> {
+        Client::create_course(self, body)
+    }
+    fn update_course(&self, course_id: &str, body: &UpdateCourseRequest) -> Result<Course> {
+        Client::update_course(self, course_id, body)
+    }
+    fn delete_course(&self, course_id: &str) -> Result<()> {
+        Client::delete_course(self, course_id)
+    }
+    fn put_layout(&self, body: &PutLayoutRequest) -> Result<LibraryLayout> {
+        Client::put_layout(self, body)
+    }
+    fn create_group(&self, body: &CreateGroupRequest) -> Result<CourseGroup> {
+        Client::create_group(self, body)
+    }
+    fn update_group(&self, group_id: &str, body: &UpdateGroupRequest) -> Result<CourseGroup> {
+        Client::update_group(self, group_id, body)
+    }
+    fn delete_group(&self, group_id: &str) -> Result<()> {
+        Client::delete_group(self, group_id)
+    }
 }
 
 #[cfg(test)]
