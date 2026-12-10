@@ -92,9 +92,29 @@ pub struct Layout {
     /// 슬라이드에 질문 표시 보기 (None: on).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question_markers: Option<bool>,
+    /// The recording settings (es_core::recording::settings::StoredRecordingSettings, as the web client stored them).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording: Option<serde_json::Value>,
+    /// The one-time notice about recording rules was confirmed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recording_consent: bool,
+    /// The 녹음 tab's transcript: "current" (the focused slide) or "all" (es_core::recording::panel::TranscriptMode).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript_mode: Option<String>,
+    /// The 녹음 tab's player: its speed (0.5–3), and whether the slides follow what is playing (default on).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playback_rate: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow_slides: Option<bool>,
+    /// 그때 필기 재생: while a recording plays, the slides show only the 필기 made up to that moment.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replay_ink: bool,
+    /// The live transcript under the bar shows its last line only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub live_strip_collapsed: bool,
 }
 
-/// The tabs of the side panel (the web's PanelTab; 녹음 comes with P6).
+/// The tabs of the side panel (the web's PanelTab).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SideTab {
@@ -103,6 +123,7 @@ pub enum SideTab {
     Digest,
     Notes,
     Memos,
+    Recordings,
 }
 
 impl SideTab {

@@ -188,8 +188,12 @@ impl Viewer {
         if self.doc.aspect_ratio > 0. { self.doc.aspect_ratio } else { 16. / 9. }
     }
 
-    fn seed(&self, color: AnnotationColor) -> ItemSeed {
-        ItemSeed { id: new_annotation_id(random_bytes()), color, created_at: now_iso(), recorded_at: None }
+    fn seed(&self, color: AnnotationColor, cx: &App) -> ItemSeed {
+        let recorded_at = self.recorder.as_ref().and_then(|r| {
+            let r = r.read(cx);
+            es_core::recording::recorder::recorded_at_for(&r.snapshot, r.clock(), &self.doc.id)
+        });
+        ItemSeed { id: new_annotation_id(random_bytes()), color, created_at: now_iso(), recorded_at }
     }
 
     fn selected_on(&self, slide: u32) -> Vec<String> {
@@ -393,7 +397,7 @@ impl Viewer {
                 let (width, color) = (self.pens.ink_width, self.pens.ink_color);
                 let ops = ink_pieces(&points, width, self.aspect())
                     .into_iter()
-                    .map(|(rect, pts)| AnnotationOp::Add { item: new_item(self.seed(color), ItemKind::Ink { rect, width, pts }) })
+                    .map(|(rect, pts)| AnnotationOp::Add { item: new_item(self.seed(color, cx), ItemKind::Ink { rect, width, pts }) })
                     .collect();
                 self.write(slide, ops, cx);
             }
@@ -443,8 +447,8 @@ impl Viewer {
             Tool::Ellipse => ItemKind::Ellipse { rect: rect_from_points(from, to, 0.01) },
             Tool::Text | Tool::Memo => {
                 let item = match tool {
-                    Tool::Text => new_text_box(self.seed(color), text_box_from_drag(from, to), String::new(), text_box_is_click(from, to)),
-                    _ => new_memo(self.seed(color), memo_at(to)),
+                    Tool::Text => new_text_box(self.seed(color, cx), text_box_from_drag(from, to), String::new(), text_box_is_click(from, to)),
+                    _ => new_memo(self.seed(color, cx), memo_at(to)),
                 };
                 let id = item.id.clone();
                 if self.write(slide, vec![AnnotationOp::Add { item }], cx) {
@@ -478,7 +482,7 @@ impl Viewer {
             }
             Tool::Select | Tool::Marquee | Tool::Pen | Tool::Eraser => return,
         };
-        self.write(slide, vec![AnnotationOp::Add { item: new_item(self.seed(color), kind) }], cx);
+        self.write(slide, vec![AnnotationOp::Add { item: new_item(self.seed(color, cx), kind) }], cx);
     }
 
     // ---- the selection --------------------------------------------------------------------------------------------
@@ -747,10 +751,7 @@ impl Viewer {
                 }
                 None => (m.deleted_lecture.to_string(), m.deleted_lecture.to_string(), false),
             },
-            MemoLink::Recording { t, .. } => {
-                let s = t.max(0.).floor() as u64;
-                (format!("{}:{:02}", s / 60, s % 60), m.recording_later.to_string(), false)
-            }
+            MemoLink::Recording { t, .. } => (es_core::recording::timeline::format_clock(*t), m.play_moment.to_string(), true),
         }
     }
 
@@ -761,7 +762,7 @@ impl Viewer {
                 self.go_to(slide, cx);
             }
             MemoLink::Doc { doc_id, slide } => cx.emit(ViewerEvent::OpenLecture { doc_id, slide }),
-            MemoLink::Recording { .. } => {}
+            MemoLink::Recording { rid, t } => cx.emit(ViewerEvent::PlayRecording { rid, t }),
         }
     }
 
@@ -849,7 +850,10 @@ impl Viewer {
         } else {
             self.overlay(slide, held, cx)
         };
-        let doc = if hidden { None } else { shown.or_else(|| held.cloned()) };
+        let mut doc = if hidden { None } else { shown.or_else(|| held.cloned()) };
+        if let (Some(d), Some((rid, t))) = (doc.as_mut(), &self.replay) {
+            d.items.retain(|it| es_core::annotations::replay_visible(it, Some((rid, *t))));
+        }
         let accent = cx.theme().ring;
         let aspect = self.aspect();
         let ink = self.ink.clone();
@@ -973,6 +977,7 @@ impl Viewer {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ItemKind::Memo { at, text, collapsed, size, tags, links, .. } = &item.kind else { unreachable!("a memo") };
+        let dot = self.memo_question_dot(slide, &item.id, cx);
         let theme = cx.theme().clone();
         let color = annot_color(item.color);
         let m = &es_i18n::msg().annot;
@@ -1003,7 +1008,11 @@ impl Viewer {
                 .shadow_sm()
                 .cursor(CursorStyle::PointingHand)
                 .on_mouse_down(MouseButton::Left, press)
-                .child(div().truncate().child(if preview.is_empty() { m.memo_fallback.to_string() } else { preview }))
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(div().min_w_0().truncate().child(if preview.is_empty() { m.memo_fallback.to_string() } else { preview }))
+                .children(dot)
                 .into_any_element();
         }
         let fold = cx.listener({
@@ -1038,6 +1047,7 @@ impl Viewer {
                     .text_xs()
                     .text_color(rgb(TEXT_INK))
                     .child(div().flex_1().child(m.memo_fallback))
+                    .children(dot)
                     .child(
                         Button::new(SharedString::from(format!("fold-{}", item.id)))
                             .xsmall()
@@ -1062,6 +1072,47 @@ impl Viewer {
             )
             .children(extras)
             .into_any_element()
+    }
+
+    /// The question marker of a memo asked about (in its header, or on its pill): a dot (the count when more than
+    /// one) that opens the last question; its tooltip lists them.
+    fn memo_question_dot(&self, slide: u32, id: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use es_core::annotations::markers::derive_markers;
+        let notes = self.qa_notes.as_deref().filter(|_| self.markers_shown)?;
+        let doc = self.slide_doc(slide, cx)?;
+        let marker = derive_markers(Some(notes), |s| (s == slide).then_some(&doc), true)
+            .remove(&slide)?
+            .into_iter()
+            .find(|m| m.item_id.as_deref() == Some(id))?;
+        let a = &es_i18n::msg().annot;
+        let mut tip = vec![(a.marker_title)(marker.count())];
+        tip.extend(marker.questions.iter().take(5).map(|q| format!("· {} ({})", q.label.as_deref().unwrap_or(a.marker_no_text), es_i18n::format_time(&q.created_at))));
+        if marker.count() > 5 {
+            tip.push((a.marker_more)(marker.count() - 5));
+        }
+        let tip = tip.join("\n");
+        let (sid, mid) = (marker.key.session_id.clone(), marker.key.message_id.clone());
+        let ink = hsla(229. / 360., 0.9, 0.63, 1.);
+        let mark = if marker.count() > 1 {
+            div().h(px(15.)).min_w(px(15.)).px(px(3.)).rounded_full().bg(ink).text_color(white()).text_size(px(10.)).font_weight(FontWeight::BOLD).flex().items_center().justify_center().child(marker.count().to_string())
+        } else {
+            div().size(px(8.)).rounded_full().bg(ink)
+        };
+        Some(
+            div()
+                .id(SharedString::from(format!("memo-qa-{id}")))
+                .flex_none()
+                .size(px(20.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor(CursorStyle::PointingHand)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(ViewerEvent::OpenQa { session_id: sid.clone(), message_id: mid.clone() })))
+                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+                .child(mark.border_1().border_color(white()))
+                .into_any_element(),
+        )
     }
 
     /// A memo's tags and links under its text (a link chip is followed by a click); while the memo is being edited,

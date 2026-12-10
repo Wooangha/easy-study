@@ -106,6 +106,21 @@ pub struct Workspace {
     pub notes: Option<Entity<crate::notes::NotesPanel>>,
     /// The open lecture's 채팅 tab.
     pub chat: Option<Entity<crate::chat_panel::ChatPanel>>,
+    /// The open lecture's 녹음 tab.
+    pub recordings: Option<Entity<crate::recordings_panel::RecordingsPanel>>,
+    /// The live recorder of this connection (recorder.rs) and the recordings' live views (feeds.rs).
+    pub recorder: Entity<crate::recorder::Recorder>,
+    pub feeds: Entity<crate::feeds::RecordingFeeds>,
+    /// Where the 녹음 tab's player keeps the audio it downloads (emptied at launch).
+    pub audio_cache: std::path::PathBuf,
+    /// Recording files being uploaded (recording_uploads.rs).
+    pub uploads: Entity<crate::recording_uploads::RecordingUploads>,
+    /// The recording whose feed the strip under the bar watches.
+    pub strip_feed: Option<(String, String)>,
+    /// A record button's action is under way.
+    pub rec_busy: bool,
+    /// When the composer's "최근 N분 포함" goes stale during a pause.
+    pub(crate) speech_expiry: Option<Task<()>>,
     /// Chats of lectures left while an answer was being written (they keep running; reopened with the lecture).
     chats: HashMap<String, Entity<crate::chat::Chat>>,
     /// The library request the answers belong to.
@@ -126,7 +141,33 @@ impl Workspace {
         let client = Arc::new(client);
         images.set_client(Some(client.clone()));
         crate::markdown::set_math_client(Some(client.clone()), cx);
+        // The recordings of this server not yet on it (one folder per server: they never go to another one).
+        let spool = ui_file.with_file_name("recording-spool").join(crate::recorder::spool_key(remote.as_deref()));
+        // The player's downloads of an earlier run (it deletes its own files; a crash leaves them).
+        let audio_cache = ui_file.with_file_name("audio-cache");
+        let _ = std::fs::remove_dir_all(&audio_cache);
         let ui = UiState::load(ui_file, remote.as_deref().unwrap_or(state::LOCAL));
+        let recorder = cx.new(|cx| crate::recorder::Recorder::new(client.clone(), spool, cx));
+        let feeds = cx.new(|cx| crate::feeds::RecordingFeeds::new(client.clone(), cx));
+        cx.subscribe_in(&recorder, window, |this, _, event, window, cx| this.on_recorder_event(event, window, cx)).detach();
+        cx.observe(&recorder, |this, _, cx| {
+            this.sync_strip_feed(cx);
+            this.sync_speech_chip(cx);
+            cx.notify();
+        })
+        .detach();
+        cx.observe(&feeds, |this, _, cx| {
+            this.sync_speech_chip(cx);
+            cx.notify();
+        })
+        .detach();
+        let uploads = cx.new(|_| crate::recording_uploads::RecordingUploads::new(client.clone()));
+        cx.subscribe(&uploads, |this, _, crate::recording_uploads::UploadsChanged(doc), cx| {
+            if let Some(panel) = this.recordings.clone().filter(|p| p.read(cx).doc.id == *doc) {
+                panel.update(cx, |p, cx| p.refresh(cx));
+            }
+        })
+        .detach();
         let mut this = Workspace {
             client,
             health,
@@ -145,6 +186,14 @@ impl Workspace {
             memos: None,
             chat: None,
             notes: None,
+            recordings: None,
+            recorder,
+            feeds,
+            uploads,
+            audio_cache,
+            strip_feed: None,
+            rec_busy: false,
+            speech_expiry: None,
             chats: HashMap::new(),
             generation: 0,
             polling: false,
@@ -526,6 +575,7 @@ impl Workspace {
         })
         .detach();
         self.chat = Some(panel);
+        self.sync_speech_chip(cx);
     }
 
 
@@ -554,7 +604,12 @@ impl Workspace {
         let pens = self.ui.layout().pens;
         let lectures = self.docs().iter().filter(|d| d.id != doc.id && d.status == "ready").map(|d| (d.id.clone(), d.title.clone())).collect();
         let viewer = cx.new(|cx| Viewer::new(doc.clone(), client, start, zoom, banner, pens, window, cx));
-        viewer.update(cx, |v, _| v.lectures = lectures);
+        let recorder = self.recorder.clone();
+        viewer.update(cx, |v, _| {
+            v.lectures = lectures;
+            v.recorder = Some(recorder);
+        });
+        self.recorder.update(cx, |r, cx| r.slide_viewed(Some(&doc.id), start, cx));
         cx.subscribe_in(&viewer.read(cx).annotations.clone(), window, |this, _, event: &crate::annotations::AnnotationsEvent, window, cx| match event {
             crate::annotations::AnnotationsEvent::Notice(text, error) => {
                 let note = if *error { Notification::error(text.clone()) } else { Notification::info(text.clone()) };
@@ -620,8 +675,10 @@ impl Workspace {
         })
         .detach();
         self.memos = Some(memos);
+        self.open_recordings(&doc, start, &viewer, window, cx);
         cx.subscribe_in(&viewer, window, |this, _, event: &crate::viewer::ViewerEvent, window, cx| match event {
             crate::viewer::ViewerEvent::SlideChanged { doc_id, slide, deck_rev } => {
+                this.recorder.update(cx, |r, cx| r.slide_viewed(Some(doc_id), *slide, cx));
                 this.ui.server().remember_slide(doc_id, *slide, *deck_rev);
                 this.ui.save();
                 if let Some(digest) = &this.digest {
@@ -635,6 +692,9 @@ impl Workspace {
                 }
                 if let Some(notes) = &this.notes {
                     notes.update(cx, |n, cx| n.set_focused(*slide, cx));
+                }
+                if let Some(recordings) = &this.recordings {
+                    recordings.update(cx, |r, cx| r.set_focused(*slide, cx));
                 }
             }
             crate::viewer::ViewerEvent::OpenLecture { doc_id, slide } => {
@@ -660,6 +720,12 @@ impl Workspace {
                 this.ui.save();
                 chat.update(cx, |c, cx| c.attach_region(*slide, *rect, None, Vec::new(), *ask, *ink, window, cx));
                 cx.notify();
+            }
+            crate::viewer::ViewerEvent::PlayRecording { rid, t } => {
+                this.show_recordings(cx);
+                if let Some(panel) = this.recordings.clone() {
+                    panel.update(cx, |p, cx| p.play_request(rid, *t, window, cx));
+                }
             }
             crate::viewer::ViewerEvent::OpenQa { session_id, message_id } => {
                 let Some(chat) = this.chat.clone() else { return };
@@ -706,9 +772,11 @@ impl Workspace {
             self.choose_shelf(course.map(Shelf::Course).unwrap_or(Shelf::Uncategorized), cx);
         }
         self.screen = Screen::Library;
+        self.recorder.update(cx, |r, cx| r.slide_viewed(None, 0, cx));
         self.digest = None;
         self.memos = None;
         self.notes = None;
+        self.close_recordings(cx);
         self.park_chat(cx);
         window.focus(&self.focus, cx);
         self.ui.server().last_doc = None;
@@ -722,6 +790,7 @@ impl Workspace {
         let layout = self.ui.layout_mut();
         layout.side_hidden = !layout.side_hidden;
         self.ui.save();
+        self.sync_recordings_shown(cx);
         cx.notify();
     }
 
@@ -765,10 +834,12 @@ impl Workspace {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.ui.layout_mut().side_tab = which;
                     this.ui.save();
+                    this.sync_recordings_shown(cx);
                     cx.notify();
                 }))
         };
         let content: AnyElement = match (tab, &self.memos, &self.chat, &self.notes) {
+            (SideTab::Recordings, _, _, _) if self.recordings.is_some() => self.recordings.clone().expect("the tab").into_any_element(),
             (SideTab::Memos, Some(memos), _, _) => memos.clone().into_any_element(),
             (SideTab::Chat, _, Some(chat), _) => chat.clone().into_any_element(),
             (SideTab::Notes, _, _, Some(notes)) => notes.clone().into_any_element(),
@@ -795,6 +866,11 @@ impl Workspace {
                         tab_button("tab-memos", SideTab::Memos, m.memos.tab)
                             .when_some(memo_count.filter(|n| *n > 0), |t, n| t.child(div().text_xs().text_color(theme.muted_foreground).child(n.to_string())))
                             .tooltip(|window, cx| Tooltip::new(es_i18n::msg().memos.tab_title).build(window, cx)),
+                    )
+                    .child(
+                        tab_button("tab-recordings", SideTab::Recordings, m.chat.recordings_tab)
+                            .children(self.recordings_badge(cx))
+                            .tooltip(|window, cx| Tooltip::new(es_i18n::msg().chat.recordings_tab_title).build(window, cx)),
                     ),
             )
             .child(div().flex_1().min_h_0().child(content));
@@ -847,6 +923,7 @@ impl Workspace {
             })
             .child(picker)
             .child(div().flex_1())
+            .children(self.render_record_control(cx))
             .when(in_lecture, |bar| {
                 let hidden = self.ui.layout().side_hidden;
                 bar.child(
@@ -891,6 +968,7 @@ impl Render for Workspace {
                 }),
             )
             .child(self.render_top_bar(window, cx))
+            .children(self.render_recording_strip(cx))
             .child(div().flex_1().min_h_0().child(body))
     }
 }

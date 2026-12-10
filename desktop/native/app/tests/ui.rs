@@ -40,6 +40,19 @@ fn main() {
         std::env::set_var("EASY_STUDY_AUTO_DIGEST", "0");
         std::env::remove_var("ANTHROPIC_API_KEY");
         std::env::remove_var("OPENAI_API_KEY");
+        // Recording: a tone instead of the microphone (never the real one), the fake whisper instead of the engine.
+        std::env::set_var("EASY_STUDY_FAKE_MIC", "1");
+        std::env::set_var("EASY_STUDY_WHISPER", fixtures.join("fake-whisper.mjs"));
+        // Uploaded files: the fake ffmpeg copies a 16 kHz WAV's samples.
+        std::env::set_var("EASY_STUDY_FFMPEG", fixtures.join("fake-ffmpeg.mjs"));
+        // The 녹음 tab's player plays to no device (never the speakers).
+        std::env::set_var("EASY_STUDY_FAKE_AUDIO_OUT", "1");
+    }
+    // The models count as installed (sparse files of the catalog's sizes, server/recordings/models.ts): the fake whisper
+    // needs none, and nothing is downloaded.
+    std::fs::create_dir_all(home.join("models")).unwrap();
+    for (file, size) in [("ggml-large-v3-turbo-q5_0.bin", 574_041_195), ("ggml-small-q5_1.bin", 190_085_487), ("ggml-silero-v6.2.0.bin", 885_098)] {
+        std::fs::File::create(home.join("models").join(file)).unwrap().set_len(size).unwrap();
     }
     let (server, url) = start_server(resources, &home);
     let client = Client::new(url::Url::parse(&url).unwrap(), Auth::None, "test");
@@ -118,6 +131,7 @@ fn main() {
     attachments(&mut cx, window, &ws, out.as_ref());
     annotations(&mut cx, window, &ws, &check, out.as_ref());
     settings(&mut cx, window, &ws, out.as_ref());
+    recording(&mut cx, window, &ws, &check, &home, out.as_ref());
 
     // Back to the library: the lecture's course is chosen, and the next launch reopens it there.
     cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.back_to_library(window, cx))).unwrap();
@@ -1145,6 +1159,228 @@ fn attachments(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity
     pointer(cx, window, PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Right, position: label, modifiers: none, click_count: 1 }));
     settle(cx, window, |cx| markers(cx).len() == 1 && !viewer.read(cx).annotations.read(cx).core.saving());
     cx.update(|cx| assert_eq!(viewer.read(cx).annotations.read(cx).slide(3).unwrap().hidden_markers, first.questions.iter().map(|q| q.key.clone()).collect::<Vec<_>>()));
+}
+
+/// 녹음 (DESIGN §22) with a 440 Hz tone instead of the microphone and the fake whisper: the one-time notice, then the
+/// running recording in the bar (clock, meter, pause / 계속 / stop) and the strip under it. The slide moved to while
+/// recording is stamped with the recording's clock; a pause keeps the clock; the stop uploads the rest, the server
+/// transcribes it ("tone-440"), and nothing is left in the spool.
+fn recording(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Workspace>, check: &Client, home: &std::path::Path, out: Option<&PathBuf>) {
+    use es_core::recording::recorder::RecorderPhase;
+    use gpui_kit::component::WindowExt;
+    let phase = |cx: &App| ws.read(cx).recorder.read(cx).snapshot.phase;
+    let seconds = |cx: &App| ws.read(cx).recorder.read(cx).snapshot.seconds;
+    let viewer = cx.update(|cx| viewer_of_app(ws, cx)).unwrap();
+    let doc = cx.update(|cx| viewer.read(cx).doc.id.clone());
+    cx.update(|cx| viewer.update(cx, |v, cx| v.go_to(1, cx)));
+    settle(cx, window, |_| true);
+
+    // The record button asks once about recording rules; then the tone is recorded.
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.start_recording(window, cx))).unwrap();
+    settle(cx, window, |_| true);
+    let asked = cx.update_window(window, |_, window, cx| window.has_active_dialog(cx)).unwrap();
+    assert!(asked, "the notice about recording rules");
+    snapshot(cx, window, out, "recording-consent");
+    press(cx, window, "enter");
+    settle(cx, window, |cx| phase(cx) == RecorderPhase::Recording);
+    cx.update(|cx| assert!(ws.read(cx).ui.layout().recording_consent, "asked once"));
+    settle(cx, window, |cx| seconds(cx) >= 1.);
+    cx.update(|cx| viewer.update(cx, |v, cx| v.go_to(2, cx)));
+    settle(cx, window, |cx| seconds(cx) >= 3. && ws.read(cx).recorder.read(cx).level > 0.);
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "recording");
+
+    // A pause keeps the clock (the device is released), 계속 goes on.
+    cx.update(|cx| ws.update(cx, |w, cx| w.recorder.update(cx, |r, cx| r.pause(cx)).detach()));
+    settle(cx, window, |cx| phase(cx) == RecorderPhase::Paused && ws.read(cx).recorder.read(cx).level == 0.);
+    let at = cx.update(|cx| ws.read(cx).recorder.read(cx).clock());
+    std::thread::sleep(Duration::from_millis(400));
+    settle(cx, window, |_| true);
+    cx.update(|cx| assert_eq!(ws.read(cx).recorder.read(cx).clock(), at, "the clock stands still during a pause"));
+
+    // 필기 made meanwhile carries the recording's moment (그때 필기 재생).
+    {
+        use es_core::annotations::Tool;
+        let rid = cx.update(|cx| ws.read(cx).recorder.read(cx).snapshot.recording_id.clone()).expect("the recording's id");
+        settle(cx, window, |cx| viewer.read(cx).bounds.borrow().contains_key(&2) && viewer.read(cx).annotations.read(cx).slide(2).is_some());
+        let bounds = cx.update(|cx| viewer.read(cx).bounds.borrow()[&2]);
+        let at_slide = |x: f32, y: f32| point(bounds.origin.x + bounds.size.width * x, bounds.origin.y + bounds.size.height * y);
+        let none = Modifiers::default();
+        cx.update_window(window, |_, window, cx| viewer.update(cx, |v, cx| v.set_tool(Tool::Rect, window, cx))).unwrap();
+        let (from, to) = (at_slide(0.7, 0.3), at_slide(0.85, 0.45));
+        pointer(cx, window, PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: from, modifiers: none, click_count: 1, first_mouse: false }));
+        pointer(cx, window, PlatformInput::MouseMove(MouseMoveEvent { position: to, pressed_button: Some(MouseButton::Left), modifiers: none }));
+        pointer(cx, window, PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: to, modifiers: none, click_count: 1 }));
+        settle(cx, window, |cx| !viewer.read(cx).annotations.read(cx).core.saving());
+        let items = check.slide_annotations(&doc, 2).unwrap().items;
+        let stamps: Vec<_> = items.iter().filter_map(|it| it.recorded_at.clone()).collect();
+        assert_eq!(stamps.len(), 1, "{items:?}");
+        assert_eq!(stamps[0].rid, rid);
+        assert!((stamps[0].t - (at * 1000.).round() / 1000.).abs() < 1e-9, "stamped at {} (the clock stood at {at})", stamps[0].t);
+        cx.update_window(window, |_, window, cx| viewer.update(cx, |v, cx| v.set_tool(Tool::Select, window, cx))).unwrap();
+    }
+    snapshot(cx, window, out, "recording-paused");
+    cx.update(|cx| ws.update(cx, |w, cx| w.recorder.update(cx, |r, cx| r.resume(cx)))).unwrap();
+    settle(cx, window, |cx| phase(cx) == RecorderPhase::Recording && seconds(cx) >= at.floor() + 1.);
+
+    // 정지: the rest is uploaded and the server finishes the recording.
+    cx.update(|cx| ws.update(cx, |w, cx| w.recorder.update(cx, |r, cx| r.stop(cx)).detach()));
+    settle(cx, window, |cx| phase(cx) == RecorderPhase::Idle);
+    snapshot(cx, window, out, "recording-saved");
+    let recordings = check.recordings(&doc).unwrap();
+    assert_eq!(recordings.len(), 1, "{recordings:?}");
+    let rec = &recordings[0];
+    assert!((3.5..30.).contains(&rec.duration_sec), "{rec:?}");
+    assert!(!es_core::recording::labels::is_live(rec.status), "{rec:?}");
+    let spool = home.join("recording-spool").join("local");
+    assert_eq!(std::fs::read_dir(&spool).map_or(0, |d| d.count()), 0, "the spool is empty again");
+    // The slides viewed, on the recording's clock: slide 1 from the start, slide 2 after about a second.
+    let timeline = find_file(&home.join("library"), &rec.id, "timeline.json").expect("the slide-view events");
+    let events: Vec<es_core::types::SlideViewEvent> = serde_json::from_slice(&std::fs::read(timeline).unwrap()).unwrap();
+    assert_eq!((events[0].t, events[0].slide), (0., 1), "{events:?}");
+    assert!(events.iter().any(|e| e.slide == 2 && (0.8..3.).contains(&e.t)), "{events:?}");
+
+    // The 녹음 tab: the recording, and its transcript once the server has it (the fake whisper names the tone).
+    cx.update(|cx| ws.update(cx, |w, cx| w.show_recordings(cx)));
+    let panel = cx.update(|cx| ws.read(cx).recordings.clone()).expect("the 녹음 tab");
+    let segments = |cx: &App| segments_of(ws, &doc, &rec.id, cx);
+    let deadline = Instant::now() + Duration::from_secs(90);
+    loop {
+        settle(cx, window, |_| true);
+        if cx.update(|cx| segments(cx).iter().any(|s| s.text.contains("tone-440"))) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "no transcript: {:?} {:?}", check.transcript(&doc, &rec.id), check.recording(&doc, &rec.id));
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    cx.update(|cx| assert_eq!(panel.read(cx).list.list().map(|l| l.len()), Some(1)));
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "recordings-tab");
+
+    // "여기부터 p.2" on the first line: the server keeps the marker and re-aligns the transcript.
+    let first = cx.update(|cx| segments(cx)[0].start);
+    cx.update_window(window, |_, window, cx| {
+        panel.update(cx, |p, cx| p.mark(es_core::recording::markers::MarkerAction::Add { t: first, slide: Some(2) }, window, cx))
+    })
+    .unwrap();
+    settle(cx, window, |cx| {
+        let (markers, pending) = panel.read(cx).markers();
+        !pending && markers.len() == 1
+    });
+    settle(cx, window, |cx| segments(cx).first().is_some_and(|s| s.slide == Some(2)));
+    let kept = check.transcript(&doc, &rec.id).unwrap().markers.unwrap_or_default();
+    assert_eq!(kept.iter().map(|m| (m.t, m.slide)).collect::<Vec<_>>(), vec![(first, Some(2))]);
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "recordings-marker");
+
+    // 이름 바꾸기: typed, then Enter.
+    cx.update_window(window, |_, window, cx| panel.update(cx, |p, cx| p.start_rename(&rec.title, window, cx))).unwrap();
+    let input = cx.update(|cx| panel.read(cx).rename_input().cloned()).expect("the title field");
+    cx.update_window(window, |_, window, cx| input.update(cx, |s, cx| s.set_value("1주차 녹음", window, cx))).unwrap();
+    press(cx, window, "enter");
+    settle(cx, window, |cx| panel.read(cx).selected(cx).is_some_and(|r| r.title == "1주차 녹음"));
+    assert_eq!(check.recording(&doc, &rec.id).unwrap().title, "1주차 녹음");
+
+    // A memo's link plays the recording from its moment; 슬라이드 따라가기 brings the slide being discussed (p.2, by
+    // the marker), 그때 필기 재생 shows the 필기 made up to the playhead (not the rectangle drawn later).
+    cx.update(|cx| viewer.update(cx, |v, cx| v.go_to(1, cx)));
+    settle(cx, window, |cx| viewer.read(cx).focused == 1);
+    cx.update_window(window, |_, window, cx| panel.update(cx, |p, cx| p.play_request(&rec.id, 0.5, window, cx))).unwrap();
+    let player = |cx: &App| panel.read(cx).player().map(|p| (p.read(cx).playing(), p.read(cx).time()));
+    settle(cx, window, |cx| player(cx).is_some_and(|(playing, t)| playing && t >= 0.7));
+    settle(cx, window, |cx| viewer.read(cx).focused == 2);
+    cx.update(|cx| panel.update(cx, |p, cx| p.set_replay(true, cx)));
+    settle(cx, window, |cx| viewer.read(cx).replay.as_ref().is_some_and(|(rid, t)| *rid == rec.id && *t >= 0.5));
+    cx.update(|cx| {
+        let v = viewer.read(cx);
+        let (rid, t) = v.replay.clone().unwrap();
+        let items = v.annotations.read(cx).slide(2).map(|d| d.items.clone()).unwrap_or_default();
+        let stamped = items.iter().find(|it| it.recorded_at.is_some()).expect("the rectangle drawn while recording");
+        assert!(!es_core::annotations::replay_visible(stamped, Some((&rid, t))), "drawn at {:?}, the playhead at {t}", stamped.recorded_at);
+    });
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "recordings-playing");
+    cx.update(|cx| panel.update(cx, |p, cx| p.set_replay(false, cx)));
+    settle(cx, window, |cx| viewer.read(cx).replay.is_none());
+    cx.update(|cx| panel.read(cx).player().cloned().unwrap().update(cx, |p, cx| p.pause(cx)));
+    settle(cx, window, |cx| player(cx).is_some_and(|(playing, _)| !playing));
+
+    // 녹음 파일 올리기: a WAV of a 660 Hz tone joins the list and is transcribed.
+    let wav = home.join("upload-660.wav");
+    write_tone_wav(&wav, 660., 3.);
+    let settings = es_core::recording::uploads::UploadSettings { language: es_core::types::RecordingLanguage::Ko, model: None };
+    let title = cx.update(|cx| panel.read(cx).doc.title.clone());
+    cx.update_window(window, |_, window, cx| {
+        let uploads = ws.read(cx).uploads.clone();
+        uploads.update(cx, |u, cx| u.upload(&doc, &title, vec![wav.clone()], settings, window, cx));
+    })
+    .unwrap();
+    settle(cx, window, |cx| {
+        ws.read(cx).uploads.read(cx).list.uploads().is_empty() && panel.read(cx).list.list().is_some_and(|l| l.len() == 2)
+    });
+    let uploaded = check.recordings(&doc).unwrap().into_iter().find(|r| r.id != rec.id).expect("the uploaded recording");
+    let deadline = Instant::now() + Duration::from_secs(90);
+    while !check.transcript(&doc, &uploaded.id).unwrap().segments.iter().any(|s| s.text.contains("tone-660")) {
+        assert!(Instant::now() < deadline, "the upload was not transcribed: {:?}", check.recording(&doc, &uploaded.id));
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    cx.update(|cx| panel.update(cx, |p, cx| p.pick(uploaded.id.clone(), cx)));
+    settle(cx, window, |cx| segments_of(ws, &doc, &uploaded.id, cx).iter().any(|s| s.text.contains("tone-660")));
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "recordings-uploaded");
+
+    // 지우기 asks first; then the recording is gone from the server and the list.
+    let info = cx.update(|cx| panel.read(cx).selected(cx)).expect("the uploaded recording");
+    cx.update_window(window, |_, window, cx| panel.update(cx, |p, cx| p.delete(info, window, cx))).unwrap();
+    assert!(cx.update_window(window, |_, window, cx| window.has_active_dialog(cx)).unwrap());
+    press(cx, window, "enter");
+    settle(cx, window, |cx| panel.read(cx).list.list().is_some_and(|l| l.len() == 1));
+    assert_eq!(check.recordings(&doc).unwrap().iter().map(|r| r.id.clone()).collect::<Vec<_>>(), vec![rec.id.clone()]);
+}
+
+/// The lines of a recording as its feed has them.
+fn segments_of(ws: &Entity<Workspace>, doc: &str, rid: &str, cx: &App) -> Vec<es_core::types::TranscriptSegment> {
+    ws.read(cx).feeds.read(cx).snapshot(doc, rid).map(|f| f.segments.clone()).unwrap_or_default()
+}
+
+/// A 16 kHz mono 16-bit WAV of a sine tone (what the fake ffmpeg takes).
+fn write_tone_wav(path: &std::path::Path, hz: f64, seconds: f64) {
+    let n = (16_000. * seconds) as u32;
+    let mut bytes = Vec::with_capacity(44 + n as usize * 2);
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + n * 2).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&16_000u32.to_le_bytes());
+    bytes.extend_from_slice(&32_000u32.to_le_bytes());
+    bytes.extend_from_slice(&2u16.to_le_bytes());
+    bytes.extend_from_slice(&16u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&(n * 2).to_le_bytes());
+    for i in 0..n {
+        let v = (i as f64 / 16_000. * hz * std::f64::consts::TAU).sin() * 0.4 * i16::MAX as f64;
+        bytes.extend_from_slice(&(v as i16).to_le_bytes());
+    }
+    std::fs::write(path, bytes).unwrap();
+}
+
+/// The file `name` in a folder `dir_name` somewhere under `root`.
+fn find_file(root: &std::path::Path, dir_name: &str, name: &str) -> Option<PathBuf> {
+    for entry in std::fs::read_dir(root).ok()?.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        if path.file_name().is_some_and(|n| n == dir_name) && path.join(name).is_file() {
+            return Some(path.join(name));
+        }
+        if let Some(found) = find_file(&path, dir_name, name) {
+            return Some(found);
+        }
+    }
+    None
 }
 
 fn viewer_of_app(ws: &Entity<Workspace>, cx: &App) -> Option<Entity<easy_study::viewer::Viewer>> {

@@ -2460,6 +2460,7 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "es-api",
+ "es-audio",
  "es-core",
  "es-i18n",
  "es-shell",

@@ -93,6 +93,8 @@ pub enum ViewerEvent {
     AttachItems { slide: u32, items: Vec<es_api::AnnotationItem>, ink: bool },
     /// A 질문 표시 was clicked: that Q&A in the chat.
     OpenQa { session_id: String, message_id: String },
+    /// A memo's link to a moment of a recording: the 녹음 tab plays it from there.
+    PlayRecording { rid: String, t: f64 },
 }
 
 pub struct Viewer {
@@ -142,6 +144,11 @@ pub struct Viewer {
     pub(crate) opening: Option<(u32, String)>,
     /// The other ready lectures of the library (id, title): a memo's 연결 offers them and names its links.
     pub lectures: Vec<(String, String)>,
+    /// The recorder: 필기 made while this lecture is recorded here carries the recording's moment.
+    pub recorder: Option<Entity<crate::recorder::Recorder>>,
+    /// 그때 필기 재생: a recording of this lecture playing in the 녹음 tab (its id and the playhead in seconds); only the
+    /// 필기 made up to that moment shows.
+    pub replay: Option<(String, f64)>,
 }
 
 impl EventEmitter<ViewerEvent> for Viewer {}
@@ -193,6 +200,8 @@ impl Viewer {
             menu_size: Rc::new(std::cell::Cell::new(size(px(360.), px(36.)))),
             opening: None,
             lectures: Vec::new(),
+            recorder: None,
+            replay: None,
         }
     }
 

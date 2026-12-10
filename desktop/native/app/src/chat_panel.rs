@@ -84,6 +84,8 @@ pub struct ChatPanel {
     pub course: Option<CourseInfo>,
     /// The attachments waiting for the next question.
     pub chips: ChipState,
+    /// "최근 N분 포함": the lecture is being recorded and its questions carry the recent speech (set by the workspace).
+    pub speech: Option<es_core::recording::recorder::SpeechChip>,
     chip_seq: u64,
     /// The usage bar draws itself again then (a limit window resets, …).
     redraw: Option<(u64, Task<()>)>,
@@ -146,6 +148,7 @@ impl ChatPanel {
             window: (None, CHAT_WINDOW),
             redraw: None,
             chips: ChipState { doc_id: Some(chat_doc), items: Vec::new() },
+            speech: None,
             course: None,
             reveal: None,
             lit: None,
@@ -1219,6 +1222,23 @@ impl ChatPanel {
             .border_color(theme.border)
             .children(quick)
             .children(chips)
+            .children(self.speech.map(|chip| {
+                let s = &es_i18n::msg().recording.speech;
+                let text = format!("{}{}", (s.recent_minutes)(chip.minutes.max(1)), if chip.paused { format!(" · {}", s.recording_paused) } else { String::new() });
+                h_flex().child(
+                    h_flex()
+                        .id("chat-speech")
+                        .gap_1()
+                        .px_1p5()
+                        .py_0p5()
+                        .rounded_sm()
+                        .text_xs()
+                        .bg(theme.secondary)
+                        .child(Icon::new(IconName::Mic).xsmall())
+                        .child(text)
+                        .tooltip(|window, cx| Tooltip::new(es_i18n::msg().recording.speech.chip_title).build(window, cx)),
+                )
+            }))
             .child(
                 div()
                     .px_2()
