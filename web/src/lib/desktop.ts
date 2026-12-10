@@ -12,8 +12,8 @@
 //            Only desktopAction() navigates there: it notes the action first, and the shell asks the page through
 //            __easyStudyAskedAction(name) before acting — a link to that path (in an answer, say) is not the page
 //            asking (on macOS a target=_blank link reaches the shell like a navigation, DESIGN §19).
-//   hooks    functions the shell calls with eval: __easyStudyAskedAction (main.tsx installs it, before anything
-//            renders), __easyStudyBusy, __easyStudyOpenSettings, __easyStudyAllowLeave (App.tsx).
+//   hooks    functions the shell calls with eval: __easyStudyAskedAction and __easyStudyExport (main.tsx installs
+//            them, before anything renders), __easyStudyBusy, __easyStudyOpenSettings, __easyStudyAllowLeave (App.tsx).
 //
 // Pure helpers and a tiny store; no React state of the app and no recorder (they are passed in), so the tests can run
 // it in Node.
@@ -123,17 +123,34 @@ export interface PageBusy {
 
 export const NOT_BUSY: PageBusy = { recording: false, unsentSeconds: 0, finishing: 0, recordingUploads: 0, uploads: 0, answering: false };
 
+/**
+ * What the next desktop app takes over from this page (`window.__easyStudyExport()`, DESIGN §24): the shell saves it
+ * right before an update is installed and when it leaves this page for another server, and does not install while
+ * recorded audio is still only here (the next app cannot read this page's IndexedDB).
+ */
+export interface PageExport {
+  v: 1;
+  /** This app's localStorage items, names without the prefix → the stored strings (lib/storage.ts exportedItems). */
+  items: Record<string, string>;
+  /** Recordings whose audio the server does not have yet (recording/idbStore.ts unsentRecordings); -1: not known. */
+  unsentRecordings: number;
+}
+
 /** Sections of the settings dialog (`__easyStudyOpenSettings(section)`). */
 export type SettingsSection = 'display' | 'study' | 'recording' | 'desktop' | 'about';
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = ['display', 'study', 'recording', 'desktop', 'about'];
 
-/** Functions the shell calls on the page (main.tsx installs __easyStudyAskedAction, App.tsx the others while the app is shown). */
+/**
+ * Functions the shell calls on the page (main.tsx installs __easyStudyAskedAction and __easyStudyExport, App.tsx the
+ * others while the app is shown).
+ */
 export interface PageHooks {
   /** Whether the page's own code asked for this action just now (takeAskedAction): the shell acts only then. */
   __easyStudyAskedAction: (action: unknown) => boolean;
   __easyStudyBusy: () => PageBusy;
   __easyStudyOpenSettings: (section?: unknown) => boolean;
   __easyStudyAllowLeave: () => boolean;
+  __easyStudyExport: () => PageExport;
 }
 
 interface DesktopWindow extends Partial<PageHooks> {

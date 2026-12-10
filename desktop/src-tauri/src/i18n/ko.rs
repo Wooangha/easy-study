@@ -203,5 +203,6 @@ pub static TEXTS: Texts = Texts {
         later: "나중에",
         open_download: "다운로드 페이지 열기",
         kept_download: |msg| format!("{msg}\n\n새 버전은 받아 두었어요. 녹음이 끝나면 다시 설치해 주세요."),
+        unsent_recordings: "보내지 못한 녹음이 있어 업데이트를 미뤘어요. 녹음을 보낸 뒤 다시 시도해 주세요.",
     },
 };

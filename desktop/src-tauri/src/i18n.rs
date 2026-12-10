@@ -467,6 +467,9 @@ pub struct Update {
     pub open_download: &'static str,
     /// (why it waits) The download is kept for later.
     pub kept_download: fn(&str) -> String,
+    /// The page still holds recorded audio its server does not have (or cannot tell): the next app could not send it
+    /// (export.rs).
+    pub unsent_recordings: &'static str,
 }
 
 #[cfg(test)]

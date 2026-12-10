@@ -104,6 +104,53 @@ export function writeStorage(key: string, value: unknown): void {
   }
 }
 
+/** At most this many items, and this many bytes (UTF-8, names and values), in exportedItems. */
+export const EXPORT_MAX_ITEMS = 2000;
+export const EXPORT_MAX_BYTES = 1024 * 1024;
+/** Longest item name exportedItems keeps (bytes, without the prefix). */
+export const EXPORT_MAX_NAME_BYTES = 512;
+
+const utf8 = new TextEncoder();
+/** Control characters (what the shell refuses in a name) and lone surrogates (JSON the shell cannot read). */
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+const LONE_SURROGATE = /\p{Cs}/u;
+
+/**
+ * Every item of this app in `storage` — names without the prefix → the stored strings — for the desktop app's export
+ * (window.__easyStudyExport, DESIGN §24). In name order, at most EXPORT_MAX_ITEMS items and EXPORT_MAX_BYTES; an item
+ * that does not fit, or that the shell would refuse (a name that is empty, too long or has control characters, a lone
+ * surrogate anywhere), is left out. Never throws: storage unavailable → what could be read.
+ */
+export function exportedItems(given?: Pick<Storage, 'length' | 'key' | 'getItem'>): Record<string, string> {
+  const items: Array<[string, string]> = [];
+  try {
+    const storage = given ?? (typeof window === 'undefined' ? null : window.localStorage);
+    if (!storage) return {};
+    const names: string[] = [];
+    for (let i = 0; i < storage.length; i++) {
+      const name = storage.key(i);
+      if (name !== null && name.startsWith(PREFIX)) names.push(name);
+    }
+    names.sort();
+    let bytes = 0;
+    for (const name of names) {
+      if (items.length >= EXPORT_MAX_ITEMS) break;
+      const key = name.slice(PREFIX.length);
+      const value = storage.getItem(name);
+      if (value === null || CONTROL.test(key) || LONE_SURROGATE.test(key) || LONE_SURROGATE.test(value)) continue;
+      const keyBytes = utf8.encode(key).byteLength;
+      const size = keyBytes + utf8.encode(value).byteLength;
+      if (keyBytes === 0 || keyBytes > EXPORT_MAX_NAME_BYTES || bytes + size > EXPORT_MAX_BYTES) continue;
+      items.push([key, value]);
+      bytes += size;
+    }
+  } catch {
+    /* storage unavailable — what was read so far */
+  }
+  // (fromEntries: a name like "__proto__" stays an item.)
+  return Object.fromEntries(items);
+}
+
 export const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 export const isString = (v: unknown): v is string => typeof v === 'string';
 export const isBoolean = (v: unknown): v is boolean => typeof v === 'boolean';

@@ -10,6 +10,7 @@
 
 mod bridge;
 mod config;
+mod export;
 mod i18n;
 mod media;
 mod pathenv;
@@ -751,7 +752,11 @@ fn leave_page(app: &AppHandle, how: Leave) {
         }
     }
     match how {
-        Leave::Choose => show_chooser(app),
+        // Leaving the page for another connection: its settings are saved for the next app first (export.rs).
+        Leave::Choose => {
+            export::export_page(app);
+            show_chooser(app)
+        }
         Leave::Reload => {
             if let Some(w) = main_window(app) {
                 let _ = w.eval("location.reload()");

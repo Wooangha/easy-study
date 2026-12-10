@@ -230,8 +230,12 @@ pub fn on_action(app: &AppHandle, action: Action, origin: String) {
         }
     }
     match action {
-        // Like the menu. The page asked about its own work before (it is the only one that can lose anything).
-        Action::Choose => crate::show_chooser(app),
+        // Like the menu (the page's settings are saved for the next app first, export.rs). The page asked about its
+        // own work before (it is the only one that can lose anything).
+        Action::Choose => {
+            crate::export::export_page(app);
+            crate::show_chooser(app)
+        }
         Action::ForgetChoice => forget_choice(app),
         Action::CheckUpdate => {
             update::check(app, update::How::Manual);
@@ -757,7 +761,7 @@ pub fn decide_for(page: &PageAnswer, server: &ServerAnswer, page_asked: bool, re
 }
 
 /// The main window shows a page of the allowed origin (not the chooser).
-fn shows_page(app: &AppHandle) -> bool {
+pub fn shows_page(app: &AppHandle) -> bool {
     crate::main_window(app)
         .and_then(|w| w.url().ok())
         .is_some_and(|u| matches!(u.scheme(), "http" | "https") && crate::is_allowed_page(app, &u))

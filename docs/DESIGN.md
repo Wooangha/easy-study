@@ -482,7 +482,8 @@ session's when there is no answer; a session whose LLM changed (§5 "LLM switch"
     in every mode, so an action that is not intercepted leaves the page where it is.
   - Hooks for the shell (in browsers too, unused there): `__easyStudyAskedAction(name)` → whether this page's own
     `desktopAction(name)` ran within the last 5 s (installed by main.tsx before anything renders; each ask answers once,
-    the shell acts only on a yes, §24); the rest installed by App.tsx: `__easyStudyBusy()` → `{recording,
+    the shell acts only on a yes, §24); `__easyStudyExport()` → `{v: 1, items, unsentRecordings}` (main.tsx too, the
+    login screen included; §24 "Export for the next app"); the rest installed by App.tsx: `__easyStudyBusy()` → `{recording,
     unsentSeconds, finishing, recordingUploads, uploads, answering}` read live from the recorder, the recording uploads
     and the app's state (`recording` is any recorder phase but idle, paused included); `__easyStudyOpenSettings(section?)`
     → true (under the login screen the dialog opens after the login); `__easyStudyAllowLeave()` → true, allowing 3 s for
@@ -1562,7 +1563,7 @@ chooser included). The web half (settings dialog, theme, banner, hooks) is in §
   on it): `__easyStudyAskedAction(name)` (before every page action; the name is one of Action's own, JSON-quoted),
   `__easyStudyBusy()`, `__easyStudyOpenSettings()` (only `true` counts as handled; otherwise the chooser opens
   with its 앱 설정), `__easyStudyAllowLeave()` (before show_chooser, reload and the install navigation, only after the
-  user agreed in a native dialog, so beforeunload never asks twice).
+  user agreed in a native dialog, so beforeunload never asks twice), `__easyStudyExport()` (below).
 - **What a page can start** (PageDialogs, unit-tested): a remote page's dialogs at most one per 60 s, and after the user
   said no (or a Block) none from that origin for the rest of the session: state is still pushed and the banner, menu
   and chooser keep working. This computer's page (the trusted bundle) only a 3 s gap and never refused, so the user's
@@ -1594,6 +1595,33 @@ Warn is a native [설치하고 다시 시작] [취소]. A lying page can only hu
 the chooser, where no page is asked, still installs). Menu "연결 대상 바꾸기…" and "새로 고침" ask first
 ([바꾸기]/[다시 고침] [취소]) when the page holds audio; a page-started choose is not asked again (the page asked).
 
+### Export for the next app (desktop/src-tauri/src/export.rs, unit-tested)
+The native app that replaces this shell cannot read the WebView's storage: the page's settings (localStorage) and the
+recorder's IndexedDB spool. So the last Tauri release saves the one and does not install while the other holds audio.
+- **Hook**: `__easyStudyExport()` (web/src/main.tsx, before anything renders) → `{v: 1, items, unsentRecordings}`.
+  `items` = every localStorage item named `easy-study:*`, the name without the prefix → the stored string as is
+  (lib/storage.ts `exportedItems`, unit-tested): in name order, at most 2000 items and 1 MiB (UTF-8, names and values),
+  what does not fit is skipped; names that are empty, over 512 bytes or with control characters, and lone surrogates
+  anywhere, are left out; never throws. `unsentRecordings` = recordings of this origin whose `captured > acked` and not
+  `stopAcked` (the recorder's unsentSeconds, any lecture, interrupted and failed ones included); -1 = not known. eval
+  cannot wait for a promise, so inside the app (marker present) the count is kept from page load (recording/store.ts
+  `UnsentCount`, unit-tested): counted at load, after every write of idbStore.ts and after every read; -1 before the
+  first count, while a change is being counted, when IndexedDB cannot be read, and with the in-memory fallback.
+- **Shell**: `export_page` evals the hook (with `location.origin`; an answer of another origin, v ≠ 1 or no hook counts
+  as none) when the main window shows a page, checks it again (strings only, the same caps, names without control
+  characters; nothing a page said goes into shell.log) and merges it into `<config dir>/webview-export.json` (temp file +
+  rename): `{"v":1,"exports":{"<server>":{"origin","exportedAt" (RFC 3339 UTC),"appVersion","items"}}}`. `<server>` is
+  `local` for this computer's server, otherwise the remote server's URL in desktop.json `remoteUrl`'s form
+  (`http://192.168.0.10:5180/`; a relayed page is filed under the relay's target, not 127.0.0.1); a page the shell
+  cannot place is not saved. Other servers' entries stay; a broken or non-v1 file is started over.
+- **When**: in the install's gate (`install_gate`, steps 3 and 5 of the install flow: after busy_gate, which keeps its
+  own Block texts) and before the shell leaves a page for the chooser at the user's word (menu "연결 대상 바꾸기…",
+  the page's `choose`; failures that bring the chooser back are not exports).
+- **Refusal**: `unsentRecordings` > 0 or not a count (-1) → Block "보내지 못한 녹음이 있어 업데이트를 미뤘어요. 녹음을 보낸
+  뒤 다시 시도해 주세요." (Update texts, both languages), shown and logged like the busy gate's Blocks. A page without
+  the hook (an older remote UI) and the chooser give no export and the install goes on as before (nothing on the
+  chooser can be checked: a spool of the last page shown is not looked at then).
+
 ### Updater (desktop/src-tauri/src/update.rs; tauri-plugin-updater ~2.12, native-tls)
 - Config (tauri.conf.json `plugins.updater`, asserted exactly by desktop.test.mjs): the pubkey of
   `~/.tauri/easy-study-updater.key.pub` (key id 8428B81A03E58D53), the one endpoint
@@ -1618,8 +1646,8 @@ the chooser, where no page is asked, still installs). Menu "연결 대상 바꾸
 - Install flow (`request_install`, a worker thread, single-flight with an RAII flag released on every return path):
   1. check if nothing is held; not inApp → open releaseUrl (a page: once a minute) and stop;
   2. another computer's page → native confirm "easy-study {v} 버전을 설치하고 앱을 다시 시작할까요?";
-  3. busy gate; 4. download (phase downloading, progress pushed) unless the bytes are held; 5. busy gate again (Block:
-  stay "downloaded"; Warn: ask only if it differs from what was accepted);
+  3. busy gate, then the export (above); 4. download (phase downloading, progress pushed) unless the bytes are held;
+  5. both again (Block: stay "downloaded"; Warn: ask only if it differs from what was accepted);
   6. phase installing (the chooser shows the busy line from it), `__easyStudyAllowLeave`, show_chooser, desktop.json
   `updatedFrom = current`; 7. server::stop on every OS (Windows' install() exits without RunEvent::Exit);
   8. `update.install(bytes)` (macOS may ask for an administrator password on the main thread; hence the worker);

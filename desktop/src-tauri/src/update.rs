@@ -5,9 +5,10 @@
 //!   for this platform's file (the trusted comment's `file:`).
 //! - Checks: 15 s after launch, then every 6 hours, unless turned off (never in smoke runs or debug builds). A manual
 //!   check (chooser, menu, page) runs at most every 30 s. Automatic failures stay silent (lastError).
-//! - An install runs on a worker thread, never while a recording could lose audio (bridge::busy_gate), stops the
-//!   local server first, and the app cannot quit while its files are replaced. deb, rpm and Arch installs only
-//!   check (through the AppImage's key) and link to the release page.
+//! - An install runs on a worker thread, never while a recording could lose audio (bridge::busy_gate) or the page
+//!   holds recorded audio its server does not have (export.rs: it also saves the page's settings for the next app),
+//!   stops the local server first, and the app cannot quit while its files are replaced. deb, rpm and Arch installs
+//!   only check (through the AppImage's key) and link to the release page.
 //! - Every error a page or dialog shows is one of the fixed texts of i18n.rs (`Update`, in the shell's language): raw
 //!   errors (paths, user names) only go to shell.log.
 
@@ -27,7 +28,7 @@ use tauri_plugin_updater::{Error, Update, UpdaterExt};
 
 use crate::bridge::{self, Gate};
 use crate::config::{self, lock};
-use crate::{i18n, AppState};
+use crate::{export, i18n, AppState};
 
 pub const RELEASES_URL: &str = "https://github.com/Wooangha/easy-study-releases/releases";
 /// latest.json: the whole request.
@@ -182,7 +183,7 @@ fn updates(app: &AppHandle) -> &Updates {
     &app.state::<AppState>().inner().update
 }
 
-fn now_rfc3339() -> Option<String> {
+pub fn now_rfc3339() -> Option<String> {
     time::OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339).ok()
 }
 
@@ -798,10 +799,11 @@ pub fn request_install(app: &AppHandle, trigger: Trigger) {
         }
     }
 
-    // 3. Nothing that could lose audio, and the user knows what else stops.
+    // 3. Nothing that could lose audio, and the user knows what else stops. The page's settings are saved for the
+    // next app, and recorded audio only the page has blocks too (export.rs).
     let page_asked_itself = page.is_some();
     let mut accepted = None;
-    match bridge::busy_gate(app, page_asked_itself) {
+    match export::install_gate(app, page_asked_itself) {
         Gate::Block(msg) => {
             bridge::tell(app, &msg);
             asked(false);
@@ -854,8 +856,9 @@ pub fn request_install(app: &AppHandle, trigger: Trigger) {
     }
     set_phase(app, Phase::Downloaded, None);
 
-    // 5. A recording may have started during the download.
-    match bridge::busy_gate(app, page_asked_itself) {
+    // 5. A recording may have started during the download (and the settings are saved again, right before the
+    // install).
+    match export::install_gate(app, page_asked_itself) {
         Gate::Block(msg) => {
             if page.is_none() {
                 bridge::tell(app, &(m.update.kept_download)(&msg));

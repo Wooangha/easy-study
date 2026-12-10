@@ -204,5 +204,6 @@ pub static TEXTS: Texts = Texts {
         later: "Later",
         open_download: "Open download page",
         kept_download: |msg| format!("{msg}\n\nThe new version is downloaded. Install it after the recording ends."),
+        unsent_recordings: "Some recordings haven't been sent to the server yet, so the update was put off. Try again once they're sent.",
     },
 };

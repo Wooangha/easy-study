@@ -1,10 +1,12 @@
 // IndexedDB side of a live recording (DESIGN §22; the protocol spike's idb-store): one record per recording, its
 // audio in ~1 s blocks keyed [id, offset] and its pending slide-view events keyed [id, seq]. What is not yet
 // acknowledged by the server survives a reload, a crash or an app restart (same origin). Acknowledged blocks are
-// dropped except the last 60 s (KEEP_ACKED_BYTES). Falls back to memory when IndexedDB cannot be opened.
+// dropped except the last 60 s (KEEP_ACKED_BYTES). Falls back to memory when IndexedDB cannot be opened. Inside the
+// desktop app it also keeps count of the recordings whose audio only this device has (unsentRecordings, DESIGN §24).
 import type { SlideViewEvent } from '../../../../shared/types.ts';
 import {
   MemoryRecordingDb,
+  UnsentCount,
   keepBlock,
   newLocalRecording,
   readBlocks,
@@ -23,6 +25,9 @@ const EVENTS = 'events';
 const MAX_KEY = Number.MAX_SAFE_INTEGER;
 /** Largest audio block written (the recorder writes ~1 s = 32 000 B); bounds the key range of a read. */
 const MAX_BLOCK_BYTES = 1024 * 1024;
+
+/** Recordings of this origin whose audio the server does not have yet, for the desktop shell (unsentRecordings). */
+const unsent = new UnsentCount(recordingDb);
 
 function req<T>(r: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -67,6 +72,8 @@ class IdbRecordingStore implements RecordingStore {
   private serial<T>(fn: () => Promise<T>): Promise<T> {
     const next = this.chain.then(fn, fn);
     this.chain = next.catch(() => {});
+    // Every write may change what is unsent: counted again once it is done.
+    void this.chain.then(() => unsent.recount());
     return next;
   }
 
@@ -215,6 +222,7 @@ class IdbRecordingDb implements RecordingDb {
     const existing = await req<LocalRecording | undefined>(recs.get(init.id));
     if (!existing) recs.put(newLocalRecording(init, Date.now()));
     await done(tx);
+    void unsent.recount();
     return this.open(init.id);
   }
 
@@ -257,4 +265,20 @@ export function recordingDb(): Promise<RecordingDb> {
     }
   })();
   return dbPromise;
+}
+
+/** Starts keeping the count of unsentRecordings (main.tsx, inside the desktop app only). */
+export function watchUnsentRecordings(): void {
+  void unsent.watch();
+}
+
+/**
+ * How many recordings of this origin still hold audio only this device has (-1: not known, see UnsentCount.get), for
+ * window.__easyStudyExport (DESIGN §24). Synchronous: the count kept since watchUnsentRecordings, counted again for the
+ * next ask (another window of this origin may have written meanwhile).
+ */
+export function unsentRecordings(): number {
+  const n = unsent.get();
+  void unsent.recount();
+  return n;
 }

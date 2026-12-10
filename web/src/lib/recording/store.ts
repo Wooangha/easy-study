@@ -96,6 +96,72 @@ export function newLocalRecording(init: LocalRecordingInit, now: number): LocalR
   };
 }
 
+/**
+ * Recordings that still hold audio the server does not have: captured past what it acknowledged (unsentSeconds of
+ * the recorder) and not stopped (a stopped one is dropped at the next recovery).
+ */
+export function countUnsent(recs: readonly LocalRecording[]): number {
+  return recs.filter((r) => !r.stopAcked && r.captured > r.acked).length;
+}
+
+/**
+ * countUnsent of this origin's store, for a reader that cannot wait for it: the desktop shell asks
+ * window.__easyStudyExport before an update (DESIGN §24), and its eval does not wait for a promise. Counted again
+ * after every write of the store (idbStore.ts) and every read; changes during a count are counted after it. Nothing
+ * is counted before watch() (browsers never are).
+ */
+export class UnsentCount {
+  private readonly source: () => Promise<Pick<RecordingDb, 'list' | 'persistent'>>;
+  private value = -1;
+  private watching = false;
+  private running: Promise<void> | null = null;
+  private again = false;
+
+  constructor(source: () => Promise<Pick<RecordingDb, 'list' | 'persistent'>>) {
+    this.source = source;
+  }
+
+  /**
+   * The count; -1 when it is not known: before the first count, while a change is being counted, and when the store
+   * cannot be read (also the in-memory fallback, which says nothing about what IndexedDB holds).
+   */
+  get(): number {
+    return this.running ? -1 : this.value;
+  }
+
+  /** Starts counting (and keeps counting after changes). */
+  watch(): Promise<void> {
+    this.watching = true;
+    return this.recount();
+  }
+
+  /** Counts again (a change, or a read); resolves when the count is up to date. */
+  recount(): Promise<void> {
+    if (!this.watching) return Promise.resolve();
+    if (this.running) {
+      this.again = true;
+      return this.running;
+    }
+    const run = async () => {
+      do {
+        this.again = false;
+        let next = -1;
+        try {
+          const db = await this.source();
+          if (db.persistent) next = countUnsent(await db.list());
+        } catch {
+          next = -1;
+        }
+        this.value = next;
+      } while (this.again);
+      // In the same step as the last look at `again`: a change from now on starts a new count.
+      this.running = null;
+    };
+    this.running = run();
+    return this.running;
+  }
+}
+
 interface Block {
   offset: number;
   bytes: Uint8Array;
