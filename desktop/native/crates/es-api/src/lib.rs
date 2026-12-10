@@ -178,7 +178,13 @@ impl Client {
     }
 
     fn request(&self, method: Method, path: &str, body: Vec<u8>, content_type: Option<&str>) -> Result<http::Request<Vec<u8>>> {
-        let mut builder = http::Request::builder().method(method).uri(self.url(path)).header("Accept", "application/json");
+        // X-Easy-Study-Lang: the server's texts (errors, status lines, a new chat's title, the tutor's fallback
+        // language) in the app's language (server/i18n.ts).
+        let mut builder = http::Request::builder()
+            .method(method)
+            .uri(self.url(path))
+            .header("Accept", "application/json")
+            .header("X-Easy-Study-Lang", es_i18n::lang().id());
         if let Some(ct) = content_type {
             builder = builder.header("Content-Type", ct);
         }
@@ -768,6 +774,13 @@ impl es_core::organizer::OrganizerApi for Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn requests_ask_for_the_apps_language() {
+        let client = Client::new(Url::parse("http://127.0.0.1:5399").unwrap(), Auth::None, "test");
+        let request = client.request(Method::GET, "/api/health", Vec::new(), None).unwrap();
+        assert_eq!(request.headers()["X-Easy-Study-Lang"], es_i18n::lang().id());
+    }
 
     #[test]
     fn slide_paths_and_what_may_be_fetched() {
