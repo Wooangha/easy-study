@@ -1348,7 +1348,10 @@ mod tests {
         }
     }
 
+    // It finds the controls by their debug selectors, which gpui keeps only with debug assertions: `cargo test` runs it,
+    // CI's `cargo test --release` skips it.
     #[gpui_kit::test]
+    #[cfg_attr(not(debug_assertions), ignore = "debug selectors are off in release builds")]
     fn the_speed_bubble_and_the_seek_bar(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let (client, _) = serve(wav(1.));
