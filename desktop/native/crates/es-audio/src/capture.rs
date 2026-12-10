@@ -66,12 +66,14 @@ fn to_i16(v: f32) -> i16 {
 pub enum MicEvent {
     /// 100 ms of 16 kHz mono s16le (the last of a pause or the stop may be shorter).
     Block(Vec<u8>),
+    /// Sent by `pause` after its last block: everything taken so far was sent.
+    Flushed,
     /// The device failed or went away (unplugged): the recording pauses.
     Error(String),
 }
 
 /// An open input device. Capture runs until dropped; `pause` stops taking audio (the recording clock stops) and hands
-/// what was held back as a last block.
+/// what was held back as a last block, then `Flushed`.
 pub struct Microphone {
     _stream: cpal::Stream,
     on: Arc<AtomicBool>,
@@ -117,6 +119,7 @@ impl Microphone {
         if let Some(b) = self.convert.lock().ok().and_then(|mut c| c.flush()) {
             let _ = self.tx.send(MicEvent::Block(b));
         }
+        let _ = self.tx.send(MicEvent::Flushed);
     }
 
     pub fn resume(&self) {

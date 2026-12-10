@@ -4,14 +4,16 @@
 //!
 //! `Renderer` is the pure part, tested without a device: blocks of output with the recording time they play, the
 //! stretcher's latency accounted for. `Player` runs one on a thread, keeps ~150 ms ahead of the device and says
-//! where the playback is (the time of the sample the device took last).
+//! where the playback is (the time of the sample the device took last). Its output is the default device, or a
+//! silent one (`Output::Silent`: the tests, with EASY_STUDY_FAKE_AUDIO_OUT set) that takes the samples in real time
+//! and drops them, so nothing is heard.
 
 use std::collections::VecDeque;
 use std::fs::File;
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
@@ -318,27 +320,83 @@ impl Shared {
         drop(s);
         self.wake.notify_one();
     }
+
+    fn quitting(&self) -> bool {
+        self.state.lock().map_or(true, |s| s.quit)
+    }
 }
 
-/// A recording playing on the default output device. It starts paused at 0; dropping it stops it.
+/// The environment variable that makes `Output::from_env` silent (set by the UI tests).
+pub const FAKE_OUTPUT_ENV: &str = "EASY_STUDY_FAKE_AUDIO_OUT";
+
+/// Where a player's audio goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Output {
+    /// The default output device.
+    Device,
+    /// No device: a thread takes `rate` samples a second, in real time, and drops them. The playback moves as it
+    /// would on a device (position, rate, end) and nothing is heard.
+    Silent { rate: u32 },
+}
+
+impl Output {
+    /// The sample rate of the silent output.
+    pub const SILENT_RATE: u32 = 48_000;
+
+    /// Silent when EASY_STUDY_FAKE_AUDIO_OUT is set (to anything), else the device.
+    pub fn from_env() -> Output {
+        match std::env::var_os(FAKE_OUTPUT_ENV) {
+            Some(_) => Output::Silent { rate: Output::SILENT_RATE },
+            None => Output::Device,
+        }
+    }
+}
+
+/// What takes the samples: the device's stream, or the silent output's thread.
+enum Sink {
+    Device { _stream: cpal::Stream },
+    Silent(Option<JoinHandle<()>>),
+}
+
+/// The silent output: every 10 ms, as many samples as the time since the start asks for.
+fn silent_sink(shared: Arc<Shared>, rate: u32) -> Result<JoinHandle<()>, String> {
+    thread::Builder::new()
+        .name("es-player-silent".into())
+        .spawn(move || {
+            let start = Instant::now();
+            let mut taken = 0u64;
+            let mut buf = Vec::new();
+            while !shared.quitting() {
+                thread::sleep(Duration::from_millis(10));
+                let due = (start.elapsed().as_secs_f64() * rate as f64) as u64;
+                // At most 100 ms at once (a thread that was not scheduled for long does not rush through the audio).
+                let n = (due - taken).min(rate as u64 / 10) as usize;
+                taken = due;
+                buf.resize(n, 0.);
+                shared.fill(&mut buf);
+            }
+        })
+        .map_err(|e| e.to_string())
+}
+
+/// A recording playing on an output (`Player::open`: the default device, silent with EASY_STUDY_FAKE_AUDIO_OUT). It
+/// starts paused at 0; dropping it stops it.
 pub struct Player {
     shared: Arc<Shared>,
-    _stream: cpal::Stream,
+    sink: Sink,
     worker: Option<JoinHandle<()>>,
     duration: Option<f64>,
     pub device: String,
 }
 
 impl Player {
+    /// On `Output::from_env()`: the default device, or the silent output in the tests.
     pub fn open(path: &Path) -> Result<Player, String> {
+        Player::open_with(path, Output::from_env())
+    }
+
+    pub fn open_with(path: &Path, output: Output) -> Result<Player, String> {
         let source = Source::open(path)?;
-        let host = cpal::default_host();
-        let device = host.default_output_device().ok_or("no output device")?;
-        let name = device.description().map(|d| d.name().to_string()).unwrap_or_default();
-        let config = device.default_output_config().map_err(|e| e.to_string())?;
-        let out_rate = config.sample_rate();
-        let mut renderer = Renderer::new(source, out_rate);
-        let duration = renderer.duration();
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 playing: false,
@@ -354,23 +412,35 @@ impl Player {
             }),
             wake: Condvar::new(),
         });
-        let stream_config = config.config();
-        let stream = match config.sample_format() {
-            SampleFormat::F32 => output_stream::<f32>(&device, &stream_config, shared.clone()),
-            SampleFormat::I16 => output_stream::<i16>(&device, &stream_config, shared.clone()),
-            SampleFormat::U16 => output_stream::<u16>(&device, &stream_config, shared.clone()),
-            SampleFormat::I32 => output_stream::<i32>(&device, &stream_config, shared.clone()),
-            SampleFormat::F64 => output_stream::<f64>(&device, &stream_config, shared.clone()),
-            other => return Err(format!("unsupported output format {other:?}")),
-        }?;
-        stream.play().map_err(|e| e.to_string())?;
+        let (sink, out_rate, name) = match output {
+            Output::Device => {
+                let (stream, out_rate, name) = device_stream(shared.clone())?;
+                (Sink::Device { _stream: stream }, out_rate, name)
+            }
+            Output::Silent { rate } => {
+                let rate = rate.max(8_000);
+                (Sink::Silent(Some(silent_sink(shared.clone(), rate)?)), rate, "silent".to_string())
+            }
+        };
+        let mut renderer = Renderer::new(source, out_rate);
+        let duration = renderer.duration();
         let ahead = (AHEAD_SECONDS * out_rate as f64) as usize;
         let worker_shared = shared.clone();
         let worker = thread::Builder::new()
             .name("es-player".into())
             .spawn(move || work(&worker_shared, &mut renderer, ahead))
-            .map_err(|e| e.to_string())?;
-        Ok(Player { shared, _stream: stream, worker: Some(worker), duration, device: name })
+            .map_err(|e| e.to_string());
+        let worker = match worker {
+            Ok(w) => w,
+            Err(e) => {
+                // The silent output's thread ends with the player that never was.
+                if let Ok(mut s) = shared.state.lock() {
+                    s.quit = true;
+                }
+                return Err(e);
+            }
+        };
+        Ok(Player { shared, sink, worker: Some(worker), duration, device: name })
     }
 
     fn with<R>(&self, f: impl FnOnce(&mut State) -> R) -> R {
@@ -445,7 +515,32 @@ impl Drop for Player {
         if let Some(w) = self.worker.take() {
             let _ = w.join();
         }
+        if let Sink::Silent(thread) = &mut self.sink
+            && let Some(t) = thread.take()
+        {
+            let _ = t.join();
+        }
     }
+}
+
+/// The default output device's stream (playing), its sample rate and the device's name.
+fn device_stream(shared: Arc<Shared>) -> Result<(cpal::Stream, u32, String), String> {
+    let host = cpal::default_host();
+    let device = host.default_output_device().ok_or("no output device")?;
+    let name = device.description().map(|d| d.name().to_string()).unwrap_or_default();
+    let config = device.default_output_config().map_err(|e| e.to_string())?;
+    let out_rate = config.sample_rate();
+    let stream_config = config.config();
+    let stream = match config.sample_format() {
+        SampleFormat::F32 => output_stream::<f32>(&device, &stream_config, shared),
+        SampleFormat::I16 => output_stream::<i16>(&device, &stream_config, shared),
+        SampleFormat::U16 => output_stream::<u16>(&device, &stream_config, shared),
+        SampleFormat::I32 => output_stream::<i32>(&device, &stream_config, shared),
+        SampleFormat::F64 => output_stream::<f64>(&device, &stream_config, shared),
+        other => return Err(format!("unsupported output format {other:?}")),
+    }?;
+    stream.play().map_err(|e| e.to_string())?;
+    Ok((stream, out_rate, name))
 }
 
 fn output_stream<T>(device: &cpal::Device, config: &cpal::StreamConfig, shared: Arc<Shared>) -> Result<cpal::Stream, String>
