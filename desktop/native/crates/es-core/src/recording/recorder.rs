@@ -8,7 +8,7 @@
 use serde_json::Value;
 
 use crate::ink::js_round;
-use crate::types::{LIVE_SPEECH_IDLE_MS, RecordingInfo, TranscriptSegment};
+use crate::types::{LIVE_SPEECH_IDLE_MS, RecordedAt, RecordingInfo, TranscriptSegment};
 
 use super::pcm::{BYTES_PER_SECOND, bytes_to_seconds, level_of, meter_fraction, samples_of};
 use super::store::LocalRecording;
@@ -508,6 +508,17 @@ pub fn speech_chip_expires_in(rec: &RecorderSnapshot, now: f64) -> Option<f64> {
     let paused_at = rec.paused_at.filter(|&p| rec.phase == RecorderPhase::Paused && p != 0.)?;
     let left = paused_at + LIVE_SPEECH_IDLE_MS as f64 - now;
     (left > 0.).then_some(left + 50.)
+}
+
+/// The `recordedAt` of a 필기 item made now on the lecture `doc_id` (recordedAtFor): while this device records it
+/// (or has it paused), the recording and its `clock` (seconds, 3 decimals); otherwise none (a recording on another
+/// device is stamped by the server).
+pub fn recorded_at_for(rec: &RecorderSnapshot, clock: f64, doc_id: &str) -> Option<RecordedAt> {
+    let rid = rec.recording_id.as_ref().filter(|_| rec.doc_id.as_deref() == Some(doc_id) && rec.is_live())?;
+    if !clock.is_finite() || clock < 0. {
+        return None;
+    }
+    Some(RecordedAt { rid: rid.clone(), t: js_round(clock * 1000.) / 1000. })
 }
 
 /// The 녹음 tab's badge (RecordingTabBadge).

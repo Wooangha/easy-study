@@ -21,7 +21,7 @@ use es_core::recording::panel::{
 };
 use es_core::recording::recorder::{
     BarTrouble, InterruptedRecording, LiveLine, RecordControl, RecorderPhase, RecorderSnapshot, TabBadge, busy_recording_of, record_control,
-    speech_chip, start_refusal, StartRefusal, strip_view, tab_badge,
+    speech_chip, start_refusal, StartRefusal, strip_view, tab_badge, recorded_at_for,
 };
 use es_core::recording::settings::{SettingsPatch, StoredRecordingSettings, parse_recording_settings};
 use es_core::recording::timeline::{
@@ -518,6 +518,22 @@ fn recording(doc: &str) -> RecorderSnapshot {
         seconds: 125.,
         ..RecorderSnapshot::default()
     }
+}
+
+#[test]
+fn a_new_item_carries_the_moment_of_this_devices_recording_of_its_lecture() {
+    use es_core::types::RecordedAt;
+    let rec = recording("doc-1");
+    assert_eq!(recorded_at_for(&rec, 12.34567, "doc-1"), Some(RecordedAt { rid: "rec-1".into(), t: 12.346 }));
+    let paused = RecorderSnapshot { phase: RecorderPhase::Paused, ..rec.clone() };
+    assert_eq!(recorded_at_for(&paused, 3., "doc-1").map(|r| r.t), Some(3.));
+    assert_eq!(recorded_at_for(&rec, 3., "doc-2"), None);
+    assert_eq!(recorded_at_for(&rec, f64::NAN, "doc-1"), None);
+    assert_eq!(recorded_at_for(&rec, -1., "doc-1"), None);
+    for phase in [RecorderPhase::Idle, RecorderPhase::Starting, RecorderPhase::Stopping] {
+        assert_eq!(recorded_at_for(&RecorderSnapshot { phase, ..rec.clone() }, 3., "doc-1"), None);
+    }
+    assert_eq!(recorded_at_for(&RecorderSnapshot { recording_id: None, ..rec }, 3., "doc-1"), None);
 }
 
 #[test]
