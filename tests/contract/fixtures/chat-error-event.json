@@ -1,0 +1,51 @@
+[
+  {
+    "type": "start",
+    "userMessage": {
+      "id": "<message-13>",
+      "role": "user",
+      "text": "마지막 질문",
+      "slide": 1,
+      "kind": "question",
+      "createdAt": "<createdAt>",
+      "status": "complete",
+      "context": {
+        "primed": true,
+        "rollover": false,
+        "attachedSlides": [
+          1,
+          2
+        ],
+        "reusedSlides": [],
+        "overviewImages": 0
+      }
+    },
+    "assistantMessage": {
+      "id": "<message-14>",
+      "role": "assistant",
+      "text": "",
+      "slide": 1,
+      "kind": "question",
+      "createdAt": "<createdAt>",
+      "status": "streaming",
+      "provider": "anthropic-api",
+      "model": "claude-sonnet"
+    }
+  },
+  {
+    "type": "delta",
+    "text": "답은 다 썼지만 기"
+  },
+  {
+    "type": "status",
+    "text": "슬라이드 2 이미지를 읽는 중"
+  },
+  {
+    "type": "delta",
+    "text": "록하지 못합니다."
+  },
+  {
+    "type": "error",
+    "message": "대화 기록을 저장하지 못했습니다"
+  }
+]

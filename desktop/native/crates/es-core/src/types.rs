@@ -790,3 +790,429 @@ pub enum AnnotationEvent {
     },
     Ping,
 }
+
+// ---------------------------------------------------------------------------
+// Chat (DESIGN §5, §21, §23): sessions and their messages, the SSE turns, the notes, the attachments of a question.
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MessageRole {
+    User,
+    Assistant,
+}
+
+/// An answer is `Streaming` while its turn runs; one stopped there by a server that went away is stored `Aborted`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MessageStatus {
+    Complete,
+    Streaming,
+    Error,
+    Aborted,
+}
+
+/// A question of the student, or the automatic turn that feeds the whole deck (`Prime`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MessageKind {
+    Question,
+    Prime,
+}
+
+/// Why a turn was retried in a new provider conversation (ContextInfo.recovered_from).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Recovery {
+    /// The provider lost the conversation (an expired CLI session, an unknown thread).
+    ResumeInvalid,
+    /// The conversation became too large.
+    ContextOverflow,
+}
+
+/// What was fed to the LLM for a turn (on user messages), shown so the student knows what the model saw.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextInfo {
+    /// This turn (re)started the provider conversation and fed the whole deck.
+    pub primed: bool,
+    /// Primed because the previous conversation hit its image budget.
+    pub rollover: bool,
+    /// Slides whose full-resolution image was attached.
+    pub attached_slides: Vec<u32>,
+    /// Slides whose image was not sent again (sent recently).
+    pub reused_slides: Vec<u32>,
+    /// Overview contact sheets attached (only when primed).
+    pub overview_images: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovered_from: Option<Recovery>,
+    /// A new conversation because the session's LLM was changed (PATCH …/sessions/:sid).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub switched: bool,
+    /// A new conversation because a new version of the deck replaced it (DESIGN §28).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deck_updated: bool,
+    /// Attachments sent with the question.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<u32>,
+    /// The student's memos given to the tutor (DESIGN §25 "학생의 메모").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memos: Option<u32>,
+}
+
+/// Where a message or a region attachment was when a new version of the deck dropped its slide (DESIGN §28).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemovedFrom {
+    /// DocMeta.deck_rev of the deck the slide was in.
+    pub rev: u32,
+    /// Its 1-based number in that deck.
+    pub slide: u32,
+}
+
+/// One message of a session.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatMessage {
+    pub id: String,
+    pub role: MessageRole,
+    /// Markdown; the user's is the question ('' for a prime turn).
+    pub text: String,
+    /// The 1-based slide the question was about (the focused one when sent).
+    pub slide: u32,
+    /// A new version of the deck dropped the slide: `slide` is then the nearest kept one, and this where it really was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed_from: Option<RemovedFrom>,
+    pub kind: MessageKind,
+    pub created_at: String,
+    pub status: MessageStatus,
+    /// Why an answer failed or stopped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// User messages: what the model was given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<ContextInfo>,
+    /// User messages: the attachments of the question, as they were sent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
+    /// Assistant messages: the LLM that answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// None = the CLI's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    /// Assistant messages whose provider reported tokens: every model call of the turn, a retry included.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<TokenUsage>,
+}
+
+/// The LLM a session runs on: the provider, its model ('' = the provider's default) and the reasoning effort.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LlmChoice {
+    pub provider: String,
+    pub model: String,
+    /// None = the CLI's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+}
+
+/// A change of a session's LLM: the answers up to `after_message_id` (None = none yet) were `from`'s; from `at` on,
+/// `to` answers, in a new provider conversation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LlmSwitch {
+    pub at: String,
+    pub after_message_id: Option<String>,
+    pub from: LlmChoice,
+    pub to: LlmChoice,
+}
+
+/// A chat session of a lecture without its messages (GET …/sessions).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSummary {
+    pub id: String,
+    pub doc_id: String,
+    pub title: String,
+    /// The LLM it runs on now (see `switches`).
+    pub provider: String,
+    pub model: String,
+    /// None = the CLI's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub message_count: u32,
+    /// The provider conversation has been fed the deck.
+    pub primed: bool,
+    /// None until a turn reported tokens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<SessionUsage>,
+    /// The subscription's limits as last reported in this session (subscription CLIs; dropped when the provider changes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<UsageLimits>,
+    /// The changes of its LLM, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub switches: Vec<LlmSwitch>,
+}
+
+/// A session with its messages: GET/POST/PATCH …/sessions(/:sid), and the session of a turn's `done`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Session {
+    #[serde(flatten)]
+    pub summary: SessionSummary,
+    pub messages: Vec<ChatMessage>,
+}
+
+/// POST /api/docs/:docId/sessions.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateSessionRequest {
+    pub provider: String,
+    /// None or '' = the provider's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// One of ProviderInfo.efforts the model supports; None or '' = the CLI's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// None = "세션 09/30 11:36" in the request's language.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+/// PATCH …/sessions/:sid: another LLM, checked like CreateSessionRequest. The next turn starts a new provider
+/// conversation on it (the deck fed again, the latest Q&A recapped). 409 while the session answers; the unchanged
+/// session when nothing differs.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateSessionRequest {
+    pub provider: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+}
+
+/// POST …/sessions/:sid/messages.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SendMessageRequest {
+    pub text: String,
+    /// The focused slide (1-based).
+    pub slide: u32,
+    /// Also feed the N slides before and after it (0–3); None = the server's default (1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neighbors: Option<u32>,
+    /// Ids of attachments of this lecture made beforehand (at most MAX_ATTACHMENTS).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<String>,
+    /// The student's memos on the focus window go to the tutor (설정 › 공부); None = true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memos: Option<bool>,
+}
+
+/// POST …/sessions/:sid/prime.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrimeRequest {
+    /// The slide the student is looking at (the first focus).
+    pub slide: u32,
+    /// As SendMessageRequest.neighbors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neighbors: Option<u32>,
+}
+
+/// Running token totals of a session (DESIGN §23).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionUsage {
+    /// Every turn: priming, questions, failed and aborted ones, automatic retries.
+    pub total: TokenUsage,
+    /// The priming turns alone (feeding the deck).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priming: Option<TokenUsage>,
+}
+
+/// One usage-limit window of a subscription (Claude's 5-hour and weekly limits, Codex's weekly one).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LimitWindow {
+    /// The window's length: 300 = 5 hours, 10080 = a week.
+    pub minutes: u32,
+    /// How much of its allowance is used, in percent (can exceed 100).
+    pub used_percent: f64,
+    /// When it starts over (ISO), when reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<String>,
+    /// A limit of one model family (e.g. 'Opus'), not the plan's general one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// The window the report's `Warning` / `Reached` is about, when the provider names it (Claude).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub binding: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LimitStatus {
+    Ok,
+    /// Close to a limit.
+    Warning,
+    /// A limit is reached: requests are refused until it resets.
+    Reached,
+}
+
+/// The subscription's usage limits as the provider reported them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UsageLimits {
+    /// When they were reported (ISO).
+    pub at: String,
+    pub status: LimitStatus,
+    /// Shortest window first.
+    pub windows: Vec<LimitWindow>,
+}
+
+/// An event of a turn's stream (POST …/messages and …/prime, SSE `event: <type>`): `start`, then `delta` / `status` /
+/// `usage` in any order, then `done` — or `error` when the turn broke after it started.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum StreamEvent {
+    /// The stored user message and the answer's placeholder (`Streaming`).
+    Start { user_message: Box<ChatMessage>, assistant_message: Box<ChatMessage> },
+    /// Answer text to append.
+    Delta { text: String },
+    /// A passing progress line ("슬라이드 12 이미지를 읽는 중"); '' clears it (keep only the latest).
+    Status { text: String },
+    /// The turn's tokens so far (a running total over its model calls) and the subscription's limits, as far as the
+    /// provider reported them; sent again whenever either changes.
+    Usage {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        usage: Option<TokenUsage>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limits: Option<UsageLimits>,
+    },
+    /// Last: the answer as stored (`Complete`, `Error` or `Aborted`, with its `error`), and the session with every
+    /// message (a retry may have replaced the question's context).
+    Done { assistant_message: Box<ChatMessage>, session: Box<Session> },
+    /// Last, instead of `done`: the turn broke after it started; the answer may stay `Streaming` until the next turn.
+    Error { message: String },
+}
+
+impl StreamEvent {
+    /// The turn's last event: nothing follows it.
+    pub fn is_last(&self) -> bool {
+        matches!(self, StreamEvent::Done { .. } | StreamEvent::Error { .. })
+    }
+}
+
+/// A question and its answer, in the notes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteEntry {
+    pub session_id: String,
+    pub session_title: String,
+    /// The provider that answered (without an answer, the session's).
+    pub provider: String,
+    pub question: ChatMessage,
+    pub answer: Option<ChatMessage>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SlideNotes {
+    pub slide: u32,
+    /// Oldest session first, each in order.
+    pub entries: Vec<NoteEntry>,
+}
+
+/// GET /api/docs/:docId/notes: every Q&A of a lecture, by slide (prime turns left out).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotesResponse {
+    pub doc_id: String,
+    /// Only slides with an entry, ascending.
+    pub slides: Vec<SlideNotes>,
+    /// Absolute path of STUDY_NOTES.md (on the server's computer).
+    pub markdown_path: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AttachmentKind {
+    /// A rectangle the student selected on a slide (POST …/regions).
+    Region,
+    /// An image the student pasted, dropped or picked (POST …/attachments).
+    Image,
+}
+
+/// An attachment of a question (DESIGN §21): made first (the composer shows it), then named by id in
+/// SendMessageRequest.attachments; the user message keeps it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Attachment {
+    /// `att-` + 16 hex.
+    pub id: String,
+    pub kind: AttachmentKind,
+    /// Region: the slide and the selected rectangle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slide: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rect: Option<RegionRect>,
+    /// Image: the original file name, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Pixel size of the stored image.
+    pub width: u32,
+    pub height: u32,
+    /// Region: the PDF's text inside the rectangle ('' when none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Region made from a 필기 (📎 첨부, DESIGN §25): a snapshot of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub annotation: Option<AttachmentAnnotation>,
+    /// Region whose slide a new version of the deck dropped (`slide` is then the nearest kept one).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed_from: Option<RemovedFrom>,
+    /// Region: the student's 펜 strokes are drawn into the crop (DESIGN §29).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inked: bool,
+    pub created_at: String,
+}
+
+/// Attachment.annotation: the 필기 a region was made from, as it was then.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttachmentAnnotation {
+    /// `an-` + 12 hex; the item may be gone since.
+    pub id: String,
+    /// Its type on the wire (ItemKind::name): "memo", "text", "ink", …
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// A memo's or text box's text, or the highlighted words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+/// POST /api/docs/:docId/regions.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateRegionRequest {
+    pub slide: u32,
+    pub rect: RegionRect,
+    /// Made from this 필기 of `slide` (400 when the slide has no such item).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub annotation_id: Option<String>,
+    /// Draw the slide's 펜 strokes into the crop; None = true (false while the 필기 layer is hidden).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ink: Option<bool>,
+}
+
+/// 409 of a slide-numbered request (a turn, a region, an annotation write) made for another deck than the lecture's
+/// (DECK_REV_HEADER): the lecture's deck now. Reload it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeckChangedResponse {
+    pub error: String,
+    pub deck_rev: u32,
+}
+
+/// The most attachments of one question.
+pub const MAX_ATTACHMENTS: usize = 6;
+/// The largest image upload (bytes).
+pub const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;

@@ -42,6 +42,13 @@ fn every_fixture_reads_and_writes_back_unchanged() {
             "annotation-event-slide" => round_trip::<AnnotationEvent>(&name, &json),
             "text-layout" => round_trip::<SlideTextLayout>(&name, &json),
             "text-layout-missing" => round_trip::<TextLayoutMissingResponse>(&name, &json),
+            "session-created" | "session" => round_trip::<Session>(&name, &json),
+            "sessions" => round_trip::<Vec<SessionSummary>>(&name, &json),
+            "chat-prime" | "chat-question" | "chat-aborted" | "chat-failed" | "chat-error-event" => round_trip::<Vec<StreamEvent>>(&name, &json),
+            "chat-deck-changed" => round_trip::<DeckChangedResponse>(&name, &json),
+            "chat-busy" | "chat-refused" | "session-create-refused" | "session-update-busy" | "attachment-in-use" => round_trip::<ErrorBody>(&name, &json),
+            "notes" => round_trip::<NotesResponse>(&name, &json),
+            "attachment-image" | "attachment-region" => round_trip::<Attachment>(&name, &json),
             other => panic!("fixture {other}.json has no type here: map it in crates/es-api/tests/contract.rs"),
         }
     }

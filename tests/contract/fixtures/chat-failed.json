@@ -1,0 +1,284 @@
+[
+  {
+    "type": "start",
+    "userMessage": {
+      "id": "<message-7>",
+      "role": "user",
+      "text": "선점형인가요?",
+      "slide": 1,
+      "kind": "question",
+      "createdAt": "<createdAt>",
+      "status": "complete",
+      "context": {
+        "primed": false,
+        "rollover": false,
+        "attachedSlides": [],
+        "reusedSlides": [
+          1,
+          2
+        ],
+        "overviewImages": 0
+      }
+    },
+    "assistantMessage": {
+      "id": "<message-8>",
+      "role": "assistant",
+      "text": "",
+      "slide": 1,
+      "kind": "question",
+      "createdAt": "<createdAt>",
+      "status": "streaming",
+      "provider": "claude-code",
+      "model": "sonnet",
+      "effort": "high"
+    }
+  },
+  {
+    "type": "delta",
+    "text": "답을 쓰다가 "
+  },
+  {
+    "type": "done",
+    "assistantMessage": {
+      "id": "<message-8>",
+      "role": "assistant",
+      "text": "답을 쓰다가 ",
+      "slide": 1,
+      "kind": "question",
+      "createdAt": "<createdAt>",
+      "status": "error",
+      "provider": "claude-code",
+      "model": "sonnet",
+      "effort": "high",
+      "error": "Fake CLI가 종료 코드 1로 끝났습니다",
+      "durationMs": 1234
+    },
+    "session": {
+      "id": "<session>",
+      "docId": "contract-chat-ddd444",
+      "title": "라운드 로빈 질문",
+      "provider": "claude-code",
+      "model": "sonnet",
+      "createdAt": "<createdAt>",
+      "updatedAt": "<updatedAt>",
+      "messageCount": 8,
+      "primed": true,
+      "effort": "high",
+      "usage": {
+        "total": {
+          "input": 88213,
+          "output": 1720,
+          "cachedInput": 41000,
+          "cacheWrite": 39000,
+          "reasoning": 120
+        },
+        "priming": {
+          "input": 41000,
+          "output": 900,
+          "cacheWrite": 39000
+        }
+      },
+      "limits": {
+        "at": "2026-09-29T00:00:00.000Z",
+        "status": "warning",
+        "windows": [
+          {
+            "minutes": 300,
+            "usedPercent": 81.5,
+            "resetsAt": "2026-09-29T02:00:00.000Z",
+            "binding": true
+          },
+          {
+            "minutes": 10080,
+            "usedPercent": 9.25,
+            "resetsAt": "2026-10-02T00:00:00.000Z"
+          },
+          {
+            "minutes": 10080,
+            "usedPercent": 3.5,
+            "label": "Opus"
+          }
+        ]
+      },
+      "messages": [
+        {
+          "id": "<message-1>",
+          "role": "user",
+          "text": "",
+          "slide": 2,
+          "kind": "prime",
+          "createdAt": "<createdAt>",
+          "status": "complete",
+          "context": {
+            "primed": true,
+            "rollover": false,
+            "attachedSlides": [
+              1,
+              2,
+              3
+            ],
+            "reusedSlides": [],
+            "overviewImages": 0
+          }
+        },
+        {
+          "id": "<message-2>",
+          "role": "assistant",
+          "text": "강의 자료를 모두 읽었습니다. 궁금한 것을 물어보세요.",
+          "slide": 2,
+          "kind": "prime",
+          "createdAt": "<createdAt>",
+          "status": "complete",
+          "provider": "claude-code",
+          "model": "sonnet",
+          "effort": "high",
+          "durationMs": 1234,
+          "usage": {
+            "input": 41000,
+            "cacheWrite": 39000,
+            "output": 900
+          }
+        },
+        {
+          "id": "<message-3>",
+          "role": "user",
+          "text": "평균 대기 시간은 어떻게 구하나요?",
+          "slide": 2,
+          "kind": "question",
+          "createdAt": "<createdAt>",
+          "status": "complete",
+          "context": {
+            "primed": false,
+            "rollover": false,
+            "attachedSlides": [],
+            "reusedSlides": [
+              1,
+              2,
+              3
+            ],
+            "overviewImages": 0,
+            "attachments": 2,
+            "memos": 1
+          },
+          "attachments": [
+            {
+              "id": "<image-attachment>",
+              "kind": "image",
+              "width": 60,
+              "height": 40,
+              "createdAt": "<createdAt>",
+              "name": "칠판 사진.png"
+            },
+            {
+              "id": "<region-attachment>",
+              "kind": "region",
+              "width": 520,
+              "height": 157,
+              "createdAt": "<createdAt>",
+              "slide": 2,
+              "rect": {
+                "x": 0.05,
+                "y": 0.1,
+                "w": 0.5,
+                "h": 0.25
+              },
+              "text": "Slide 2",
+              "annotation": {
+                "id": "an-0000000000a1",
+                "type": "memo",
+                "text": "시간 할당량은 어떻게 정하지?"
+              },
+              "inked": true
+            }
+          ]
+        },
+        {
+          "id": "<message-4>",
+          "role": "assistant",
+          "text": "**라운드 로빈**의 평균 대기 시간은 $\\bar{W} = \\frac{1}{n}\\sum_{i=1}^{n} W_i$ 입니다.\n\n$$\nW_i = T_i^{\\mathrm{end}} - A_i - B_i\n$$\n\n```python\ndef average_wait(waits):\n    return sum(waits) / len(waits)\n```",
+          "slide": 2,
+          "kind": "question",
+          "createdAt": "<createdAt>",
+          "status": "complete",
+          "provider": "claude-code",
+          "model": "sonnet",
+          "effort": "high",
+          "durationMs": 1234,
+          "usage": {
+            "input": 47213,
+            "cachedInput": 41000,
+            "output": 820,
+            "reasoning": 120
+          }
+        },
+        {
+          "id": "<message-5>",
+          "role": "user",
+          "text": "라운드 로빈과 FCFS를 비교해 줘",
+          "slide": 3,
+          "kind": "question",
+          "createdAt": "<createdAt>",
+          "status": "complete",
+          "context": {
+            "primed": false,
+            "rollover": false,
+            "attachedSlides": [],
+            "reusedSlides": [
+              2,
+              3
+            ],
+            "overviewImages": 0,
+            "memos": 1
+          }
+        },
+        {
+          "id": "<message-6>",
+          "role": "assistant",
+          "text": "지금까지 쓴 ",
+          "slide": 3,
+          "kind": "question",
+          "createdAt": "<createdAt>",
+          "status": "aborted",
+          "provider": "claude-code",
+          "model": "sonnet",
+          "effort": "high",
+          "error": "사용자가 답변 생성을 중단했습니다",
+          "durationMs": 1234
+        },
+        {
+          "id": "<message-7>",
+          "role": "user",
+          "text": "선점형인가요?",
+          "slide": 1,
+          "kind": "question",
+          "createdAt": "<createdAt>",
+          "status": "complete",
+          "context": {
+            "primed": false,
+            "rollover": false,
+            "attachedSlides": [],
+            "reusedSlides": [
+              1,
+              2
+            ],
+            "overviewImages": 0
+          }
+        },
+        {
+          "id": "<message-8>",
+          "role": "assistant",
+          "text": "답을 쓰다가 ",
+          "slide": 1,
+          "kind": "question",
+          "createdAt": "<createdAt>",
+          "status": "error",
+          "provider": "claude-code",
+          "model": "sonnet",
+          "effort": "high",
+          "error": "Fake CLI가 종료 코드 1로 끝났습니다",
+          "durationMs": 1234
+        }
+      ]
+    }
+  }
+]

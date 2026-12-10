@@ -1,0 +1,150 @@
+[
+  {
+    "type": "start",
+    "userMessage": {
+      "id": "<message-1>",
+      "role": "user",
+      "text": "",
+      "slide": 2,
+      "kind": "prime",
+      "createdAt": "<createdAt>",
+      "status": "complete",
+      "context": {
+        "primed": true,
+        "rollover": false,
+        "attachedSlides": [
+          1,
+          2,
+          3
+        ],
+        "reusedSlides": [],
+        "overviewImages": 0
+      }
+    },
+    "assistantMessage": {
+      "id": "<message-2>",
+      "role": "assistant",
+      "text": "",
+      "slide": 2,
+      "kind": "prime",
+      "createdAt": "<createdAt>",
+      "status": "streaming",
+      "provider": "claude-code",
+      "model": "sonnet",
+      "effort": "high"
+    }
+  },
+  {
+    "type": "usage",
+    "usage": {
+      "input": 41000,
+      "cacheWrite": 39000,
+      "output": 1
+    }
+  },
+  {
+    "type": "delta",
+    "text": "강의 자료를 모두 읽었습니다"
+  },
+  {
+    "type": "status",
+    "text": "슬라이드 2 이미지를 읽는 중"
+  },
+  {
+    "type": "delta",
+    "text": ". 궁금한 것을 물어보세요."
+  },
+  {
+    "type": "usage",
+    "usage": {
+      "input": 41000,
+      "cacheWrite": 39000,
+      "output": 900
+    }
+  },
+  {
+    "type": "done",
+    "assistantMessage": {
+      "id": "<message-2>",
+      "role": "assistant",
+      "text": "강의 자료를 모두 읽었습니다. 궁금한 것을 물어보세요.",
+      "slide": 2,
+      "kind": "prime",
+      "createdAt": "<createdAt>",
+      "status": "complete",
+      "provider": "claude-code",
+      "model": "sonnet",
+      "effort": "high",
+      "durationMs": 1234,
+      "usage": {
+        "input": 41000,
+        "cacheWrite": 39000,
+        "output": 900
+      }
+    },
+    "session": {
+      "id": "<session>",
+      "docId": "contract-chat-ddd444",
+      "title": "라운드 로빈 질문",
+      "provider": "claude-code",
+      "model": "sonnet",
+      "createdAt": "<createdAt>",
+      "updatedAt": "<updatedAt>",
+      "messageCount": 2,
+      "primed": true,
+      "effort": "high",
+      "usage": {
+        "total": {
+          "input": 41000,
+          "cacheWrite": 39000,
+          "output": 900
+        },
+        "priming": {
+          "input": 41000,
+          "cacheWrite": 39000,
+          "output": 900
+        }
+      },
+      "messages": [
+        {
+          "id": "<message-1>",
+          "role": "user",
+          "text": "",
+          "slide": 2,
+          "kind": "prime",
+          "createdAt": "<createdAt>",
+          "status": "complete",
+          "context": {
+            "primed": true,
+            "rollover": false,
+            "attachedSlides": [
+              1,
+              2,
+              3
+            ],
+            "reusedSlides": [],
+            "overviewImages": 0
+          }
+        },
+        {
+          "id": "<message-2>",
+          "role": "assistant",
+          "text": "강의 자료를 모두 읽었습니다. 궁금한 것을 물어보세요.",
+          "slide": 2,
+          "kind": "prime",
+          "createdAt": "<createdAt>",
+          "status": "complete",
+          "provider": "claude-code",
+          "model": "sonnet",
+          "effort": "high",
+          "durationMs": 1234,
+          "usage": {
+            "input": 41000,
+            "cacheWrite": 39000,
+            "output": 900
+          }
+        }
+      ]
+    }
+  }
+]

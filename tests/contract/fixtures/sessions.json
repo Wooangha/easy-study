@@ -1,0 +1,44 @@
+[
+  {
+    "id": "<session>",
+    "docId": "contract-chat-ddd444",
+    "title": "라운드 로빈 질문",
+    "provider": "codex",
+    "model": "gpt-5.5",
+    "createdAt": "<createdAt>",
+    "updatedAt": "<updatedAt>",
+    "messageCount": 12,
+    "primed": true,
+    "effort": "medium",
+    "usage": {
+      "total": {
+        "input": 97213,
+        "output": 2020,
+        "cachedInput": 41000,
+        "cacheWrite": 39000,
+        "reasoning": 120
+      },
+      "priming": {
+        "input": 41000,
+        "output": 900,
+        "cacheWrite": 39000
+      }
+    },
+    "switches": [
+      {
+        "at": "<at>",
+        "afterMessageId": "<message-10>",
+        "from": {
+          "provider": "claude-code",
+          "model": "sonnet",
+          "effort": "high"
+        },
+        "to": {
+          "provider": "codex",
+          "model": "gpt-5.5",
+          "effort": "medium"
+        }
+      }
+    ]
+  }
+]

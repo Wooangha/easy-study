@@ -1,0 +1,21 @@
+{
+  "id": "<region-attachment>",
+  "kind": "region",
+  "slide": 2,
+  "rect": {
+    "x": 0.05,
+    "y": 0.1,
+    "w": 0.5,
+    "h": 0.25
+  },
+  "width": 520,
+  "height": 157,
+  "text": "Slide 2",
+  "annotation": {
+    "id": "an-0000000000a1",
+    "type": "memo",
+    "text": "시간 할당량은 어떻게 정하지?"
+  },
+  "inked": true,
+  "createdAt": "<createdAt>"
+}

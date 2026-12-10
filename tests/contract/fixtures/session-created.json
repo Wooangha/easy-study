@@ -1,0 +1,13 @@
+{
+  "id": "<session>",
+  "docId": "contract-chat-ddd444",
+  "title": "라운드 로빈 질문",
+  "provider": "claude-code",
+  "model": "sonnet",
+  "createdAt": "<createdAt>",
+  "updatedAt": "<updatedAt>",
+  "messageCount": 0,
+  "primed": false,
+  "effort": "high",
+  "messages": []
+}

@@ -15,14 +15,21 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
+import sharp from 'sharp';
 import { encodeInkPoints } from '../shared/ink.ts';
-import { ANNOTATION_CLIENT_HEADER, SLIDE_PT_HEIGHT } from '../shared/types.ts';
+import { ANNOTATION_CLIENT_HEADER, DECK_REV_HEADER, SLIDE_PT_HEIGHT } from '../shared/types.ts';
+import type { Attachment, ProviderId, ProviderInfo, Session, StreamEvent, TokenUsage, UsageLimits } from '../shared/types.ts';
+import { defaultChatDeps } from '../server/chat.ts';
+import type { ChatDeps } from '../server/chat.ts';
+import { defaultContextSettings } from '../server/context.ts';
 import { runTextWorker } from '../server/imageWorker.ts';
 import { createApiRouter } from '../server/index.ts';
 import { docPaths } from '../server/library.ts';
 import type { StoredDocMeta } from '../server/library.ts';
 import { stopMathWorker } from '../server/mathWorker.ts';
-import { TEXT_ENGINE, TEXT_ENGINE_FILE, textFileName } from '../server/pageNames.ts';
+import { TEXT_ENGINE, TEXT_ENGINE_FILE, slideFileName, textFileName } from '../server/pageNames.ts';
+import { ProviderError } from '../server/providers/types.ts';
+import type { Provider, ProviderRunInput, ProviderRunResult } from '../server/providers/types.ts';
 import { deckPdf } from './pdfFixtures.ts';
 
 const CONTRACT_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'contract');
@@ -128,8 +135,27 @@ let tmpRoot = '';
 let server: ReturnType<express.Express['listen']> | null = null;
 let base = '';
 
+/** When this run started: a time from then on is the server's clock (every time a test writes itself is older). */
+const RUN_START = Date.now();
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+/** The server's randomUUID(): the ids of chat messages. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** What a turn's wall time (ChatMessage.durationMs) is written as. */
+const DURATION_MS = 1234;
+/** Ids the server made, and their placeholders: alias(), and `<message-N>` for each message id in the order first seen. */
+const aliases = new Map<string, string>();
+let messageIds = 0;
+
+function alias(id: string, placeholder: string): void {
+  aliases.set(id, placeholder);
+}
+
 /** Placeholders for what changes from run to run. */
 function normalize(value: unknown): unknown {
+  if (typeof value === 'string') {
+    if (!aliases.has(value) && UUID.test(value)) alias(value, `<message-${++messageIds}>`);
+    return aliases.get(value) ?? value;
+  }
   if (Array.isArray(value)) return value.map(normalize);
   if (value && typeof value === 'object') {
     return Object.fromEntries(
@@ -138,6 +164,10 @@ function normalize(value: unknown): unknown {
         if (k === 'version' && typeof v === 'string') return [k, '<version>'];
         // The server's clock (annotation items, slide documents, the applied ops of a PATCH); `createdAt` is the client's.
         if (k === 'updatedAt' && typeof v === 'string') return [k, '<updatedAt>'];
+        // The server's clock in the chat answers (sessions, messages, attachments, LLM switches): `<createdAt>`, `<at>`.
+        if (typeof v === 'string' && ISO_TIME.test(v) && Date.parse(v) >= RUN_START) return [k, `<${k}>`];
+        if (k === 'markdownPath' && typeof v === 'string') return [k, '<markdownPath>'];
+        if (k === 'durationMs' && typeof v === 'number') return [k, DURATION_MS];
         return [k, normalize(v)];
       }),
     );
@@ -158,8 +188,13 @@ async function fixture(name: string, value: unknown): Promise<void> {
   assert.equal(text, stored, `the answer changed from fixture ${name}.json (if on purpose: UPDATE_CONTRACT=1, and update the native client)`);
 }
 
-async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; json: unknown }> {
-  const res = await fetch(`${base}${route}`, {
+function call(method: string, route: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; json: unknown }> {
+  return callAt(base, method, route, body, headers);
+}
+
+/** `call` to the server at `origin`. */
+async function callAt(origin: string, method: string, route: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; json: unknown }> {
+  const res = await fetch(`${origin}${route}`, {
     method,
     headers: body === undefined ? headers : { 'Content-Type': 'application/json', ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -447,6 +482,382 @@ describe('fixtures', () => {
       const layout = await call('GET', `/api/docs/${PDF_DOC}/text-layout/1`);
       assert.equal(layout.status, 200, JSON.stringify(layout.json));
       await fixture('text-layout', layout.json);
+    });
+  });
+
+  // Chat (DESIGN §5, §21, §23): sessions, the SSE turns, the notes and the attachments of a question, on a server of
+  // its own whose providers are fakes (no model is ever called; EASY_STUDY_AUTO_DIGEST=0 keeps the digest off). A
+  // lecture of 3 slides with its PDF (the text inside a region) and slide images (the region's crop).
+  describe('chat', () => {
+    const DOC = 'contract-chat-ddd444';
+    /** A lecture whose turn fails after it started (the SSE `error` event). */
+    const BROKEN_DOC = 'contract-chat-eee555';
+    const CREATED = '2026-09-29T11:00:00.000Z';
+    const MEMO = 'an-0000000000a1';
+    const INK = 'an-0000000000a2';
+    const INK_RECT = { x: 0.1, y: 0.22, w: 0.2, h: 0.05 };
+    const REGION = { x: 0.05, y: 0.1, w: 0.5, h: 0.25 };
+    // An answer with Markdown, inline and display math and a code block.
+    const ANSWER = [
+      '**라운드 로빈**의 평균 대기 시간은 $\\bar{W} = \\frac{1}{n}\\sum_{i=1}^{n} W_i$ 입니다.',
+      '',
+      '$$',
+      'W_i = T_i^{\\mathrm{end}} - A_i - B_i',
+      '$$',
+      '',
+      '```python',
+      'def average_wait(waits):',
+      '    return sum(waits) / len(waits)',
+      '```',
+    ].join('\n');
+    const PRIME_USAGE: TokenUsage = { input: 41_000, cacheWrite: 39_000, output: 900 };
+    const QUESTION_USAGE: TokenUsage = { input: 47_213, cachedInput: 41_000, output: 820, reasoning: 120 };
+    // usedPercent with a fraction: the native client's round trip writes an f64 back as 12.0, another JSON number than 12.
+    const LIMITS: UsageLimits = {
+      at: '2026-09-29T00:00:00.000Z',
+      status: 'warning',
+      windows: [
+        { minutes: 300, usedPercent: 81.5, resetsAt: '2026-09-29T02:00:00.000Z', binding: true },
+        { minutes: 10_080, usedPercent: 9.25, resetsAt: '2026-10-02T00:00:00.000Z' },
+        { minutes: 10_080, usedPercent: 3.5, label: 'Opus' },
+      ],
+    };
+    const INFOS: ProviderInfo[] = [
+      {
+        id: 'claude-code',
+        label: 'Claude Code',
+        kind: 'cli',
+        available: true,
+        models: [
+          { id: '', label: 'CLI 기본값' },
+          { id: 'sonnet', label: 'Sonnet' },
+        ],
+        defaultModel: '',
+        efforts: [
+          { id: 'low', label: '낮음' },
+          { id: 'high', label: '높음' },
+        ],
+      },
+      {
+        id: 'codex',
+        label: 'Codex',
+        kind: 'cli',
+        available: true,
+        models: [{ id: 'gpt-5.5', label: 'GPT-5.5' }],
+        defaultModel: 'gpt-5.5',
+        efforts: [
+          { id: 'medium', label: '보통' },
+          { id: 'high', label: '높음' },
+        ],
+      },
+      { id: 'anthropic-api', label: 'Anthropic API', kind: 'api', available: true, models: [], defaultModel: 'claude-sonnet' },
+      { id: 'openai-api', label: 'OpenAI API', kind: 'api', available: false, reason: 'OPENAI_API_KEY가 없습니다', models: [], defaultModel: '' },
+    ];
+
+    type Script = (input: ProviderRunInput) => Promise<ProviderRunResult>;
+    /** A fake LLM: a turn runs its `script`, which each test sets. */
+    const fakeProvider = (id: ProviderId, kind: Provider['kind']) => {
+      const provider: Provider & { script: Script } = {
+        id,
+        label: `Fake ${id}`,
+        kind,
+        models: [{ id: '', label: 'default' }],
+        defaultModel: '',
+        maxImagesPerConversation: 90,
+        script: () => Promise.reject(new Error('no script')),
+        detect: async () => ({ available: true }),
+        run: (input) => provider.script(input),
+      };
+      return provider;
+    };
+    const claude = fakeProvider('claude-code', 'cli');
+    const codex = fakeProvider('codex', 'cli');
+    const anthropic = fakeProvider('anthropic-api', 'api');
+    /** Streams `text` in two parts around a status line, with the usage reported live (a first count, then the call's) and `limits`. */
+    const answer =
+      (text: string, usage?: TokenUsage, limits?: UsageLimits): Script =>
+      async (input) => {
+        if (usage) input.onUsage?.({ ...usage, output: 1 });
+        const half = Math.ceil(text.length / 2);
+        input.onDelta(text.slice(0, half));
+        input.onStatus('슬라이드 2 이미지를 읽는 중');
+        input.onDelta(text.slice(half));
+        if (usage) input.onUsage?.(usage);
+        if (limits) input.onLimits?.(limits);
+        return { text, resume: { cliSessionId: 'fake-cli-session' } };
+      };
+    const deps: ChatDeps = {
+      ...defaultChatDeps(),
+      getProvider: (id) => [claude, codex, anthropic].find((provider) => provider.id === id),
+      checkProvider: async () => ({ available: true }),
+      // The defaults, whatever the environment of the run says.
+      contextSettings: () => defaultContextSettings({}),
+      // No CLI budget: a turn never waits for a slot (nor says so).
+      cliSlot: undefined,
+      // Only stateless (anthropic-api) sessions record their answers here: such a turn fails after it started.
+      appendHistory: () => {
+        throw new Error('대화 기록을 저장하지 못했습니다');
+      },
+    };
+
+    let chatServer: ReturnType<express.Express['listen']> | null = null;
+    let origin = '';
+    let sessionId = '';
+    let imageId = '';
+    let regionId = '';
+    const chat = (method: string, route: string, body?: unknown, headers?: Record<string, string>) => callAt(origin, method, route, body, headers);
+    const sessionRoute = () => `/api/docs/${DOC}/sessions/${sessionId}`;
+
+    /** A turn's SSE answer, read as it streams: its events (each frame's `event:` is its event's `type`). */
+    async function turn(route: string, body: unknown, deckRev = 0) {
+      const res = await fetch(`${origin}${route}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', [DECK_REV_HEADER]: String(deckRev) },
+        body: JSON.stringify(body),
+      });
+      if (res.status !== 200 || !res.body) assert.fail(`HTTP ${res.status}: ${await res.text()}`);
+      assert.equal(res.headers.get('content-type'), 'text/event-stream');
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      const events: StreamEvent[] = [];
+      let buffer = '';
+      /** Reads until `enough` (or the end of the stream). */
+      const read = async (enough: () => boolean = () => false) => {
+        while (!enough()) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let cut: number;
+          while ((cut = buffer.indexOf('\n\n')) >= 0) {
+            const raw = buffer.slice(0, cut);
+            buffer = buffer.slice(cut + 2);
+            const event = /^event: (.+)$/m.exec(raw)?.[1];
+            const data = /^data: (.+)$/m.exec(raw)?.[1];
+            if (!event || !data) continue; // `: ping`
+            const parsed = JSON.parse(data) as StreamEvent;
+            assert.equal(parsed.type, event);
+            events.push(parsed);
+          }
+        }
+        return events;
+      };
+      return { events, read };
+    }
+
+    const types = (events: StreamEvent[]) => events.map((event) => event.type);
+    const last = <T extends StreamEvent['type']>(events: StreamEvent[], type: T) => {
+      const event = events.at(-1);
+      assert.equal(event?.type, type);
+      return event as Extract<StreamEvent, { type: T }>;
+    };
+
+    before(async () => {
+      await makeDoc(DOC, 3, deckPdf(3));
+      await makeDoc(BROKEN_DOC, 3);
+      for (let n = 1; n <= 3; n++) {
+        await sharp({ create: { width: 960, height: 540, channels: 3, background: { r: 250, g: 250, b: 245 } } })
+          .png()
+          .toFile(path.join(docPaths(DOC).slidesDir, slideFileName(n, 3)));
+      }
+      const app = express();
+      app.use('/api', createApiRouter({ providerInfos: async () => INFOS, chatDeps: deps }));
+      chatServer = await new Promise<ReturnType<express.Express['listen']>>((resolve) => {
+        const s = app.listen(0, '127.0.0.1', () => resolve(s));
+      });
+      origin = `http://127.0.0.1:${(chatServer.address() as AddressInfo).port}`;
+    });
+
+    after(async () => {
+      await new Promise<void>((resolve) => (chatServer ? chatServer.close(() => resolve()) : resolve()));
+    });
+
+    test('POST …/attachments (an image), POST …/regions (from a 필기, with its 펜 stroke), DELETE …/attachments/:id', async () => {
+      // The memo the region is made from, and a 펜 stroke inside the region (drawn into its crop).
+      const ink = [
+        { x: 0.11, y: 0.23, p: 0.5 },
+        { x: 0.2, y: 0.26, p: 0.6 },
+        { x: 0.29, y: 0.24, p: 0.4 },
+      ];
+      const items = [
+        { id: MEMO, type: 'memo', color: 'yellow', createdAt: CREATED, at: { x: 0.7, y: 0.3 }, text: '시간 할당량은 어떻게 정하지?', tags: [], collapsed: false, tutor: true, links: [] },
+        { id: INK, type: 'ink', color: 'red', createdAt: CREATED, rect: INK_RECT, width: 0.0032, pts: encodeInkPoints(ink, INK_RECT) },
+      ];
+      const patched = await chat('PATCH', `/api/docs/${DOC}/annotations/2`, { baseRev: 0, ops: items.map((item) => ({ op: 'add', item })) });
+      assert.equal(patched.status, 200, JSON.stringify(patched.json));
+
+      // An image as the composer sends it: the raw bytes, X-Filename URI-encoded.
+      const png = await sharp({ create: { width: 60, height: 40, channels: 3, background: { r: 30, g: 90, b: 160 } } }).png().toBuffer();
+      const upload = (name?: string) =>
+        fetch(`${origin}/api/docs/${DOC}/attachments`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'image/png', ...(name ? { 'X-Filename': encodeURIComponent(name) } : {}) },
+          body: png,
+        });
+      const uploaded = await upload('칠판 사진.png');
+      const image = (await uploaded.json()) as Attachment;
+      assert.equal(uploaded.status, 201, JSON.stringify(image));
+      imageId = image.id;
+      alias(imageId, '<image-attachment>');
+      await fixture('attachment-image', image);
+      // Its stored image (binary: no fixture).
+      const stored = await fetch(`${origin}/api/docs/${DOC}/attachments/${imageId}`);
+      assert.equal(stored.status, 200);
+      assert.match(stored.headers.get('content-type') ?? '', /^image\/(jpeg|png)$/);
+      await stored.arrayBuffer();
+
+      const region = await chat('POST', `/api/docs/${DOC}/regions`, { slide: 2, rect: REGION, annotationId: MEMO }, { [DECK_REV_HEADER]: '0' });
+      assert.equal(region.status, 201, JSON.stringify(region.json));
+      const made = region.json as Attachment;
+      assert.equal(made.annotation?.type, 'memo');
+      assert.equal(made.inked, true);
+      assert.ok(made.text, 'the PDF text inside the region');
+      regionId = made.id;
+      alias(regionId, '<region-attachment>');
+      await fixture('attachment-region', made);
+      // A region for another deck than the lecture's: 409 { error, deckRev } (as chat-deck-changed).
+      const stale = await chat('POST', `/api/docs/${DOC}/regions`, { slide: 2, rect: REGION }, { [DECK_REV_HEADER]: '3' });
+      assert.equal(stale.status, 409);
+      assert.equal((stale.json as { deckRev: number }).deckRev, 0);
+
+      // An attachment no message uses goes (204).
+      const spare = (await (await upload()).json()) as Attachment;
+      assert.equal((await fetch(`${origin}/api/docs/${DOC}/attachments/${spare.id}`, { method: 'DELETE' })).status, 204);
+    });
+
+    test('POST …/sessions (and a provider it refuses)', async () => {
+      const refused = await chat('POST', `/api/docs/${DOC}/sessions`, { provider: 'openai-api' });
+      assert.equal(refused.status, 400);
+      await fixture('session-create-refused', refused.json);
+
+      const created = await chat('POST', `/api/docs/${DOC}/sessions`, { provider: 'claude-code', model: 'sonnet', effort: 'high', title: '라운드 로빈 질문' });
+      assert.equal(created.status, 201, JSON.stringify(created.json));
+      sessionId = (created.json as Session).id;
+      alias(sessionId, '<session>');
+      await fixture('session-created', created.json);
+    });
+
+    test('POST …/prime and …/messages: the SSE turns (start, usage, delta, status, done)', async () => {
+      claude.script = answer('강의 자료를 모두 읽었습니다. 궁금한 것을 물어보세요.', PRIME_USAGE);
+      const prime = await (await turn(`${sessionRoute()}/prime`, { slide: 2 })).read();
+      assert.deepEqual(types(prime), ['start', 'usage', 'delta', 'status', 'delta', 'usage', 'done']);
+      assert.equal(last(prime, 'done').assistantMessage.status, 'complete');
+      await fixture('chat-prime', prime);
+
+      // With both attachments, and the memo of slide 2 for the tutor.
+      claude.script = answer(ANSWER, QUESTION_USAGE, LIMITS);
+      const question = await (await turn(`${sessionRoute()}/messages`, { text: '평균 대기 시간은 어떻게 구하나요?', slide: 2, neighbors: 1, attachments: [imageId, regionId] })).read();
+      assert.deepEqual(types(question), ['start', 'usage', 'delta', 'status', 'delta', 'usage', 'usage', 'done']);
+      const done = last(question, 'done');
+      assert.equal(done.assistantMessage.text, ANSWER);
+      assert.deepEqual(done.assistantMessage.usage, QUESTION_USAGE);
+      assert.equal((done.session as Session).messages.length, 4, '`done` carries the session with its messages');
+      const start = question[0] as Extract<StreamEvent, { type: 'start' }>;
+      assert.equal(start.userMessage.context?.attachments, 2);
+      assert.equal(start.userMessage.context?.memos, 1);
+      await fixture('chat-question', question);
+    });
+
+    test('refused turns: 409 for another deck, 400, an attachment in use', async () => {
+      // The slide numbers are of another deck than the lecture's (DECK_REV_HEADER): nothing is stored.
+      const stale = await chat('POST', `${sessionRoute()}/messages`, { text: '다른 덱의 질문', slide: 2 }, { [DECK_REV_HEADER]: '7' });
+      assert.equal(stale.status, 409);
+      await fixture('chat-deck-changed', stale.json);
+      const empty = await chat('POST', `${sessionRoute()}/messages`, { text: '  ', slide: 2 });
+      assert.equal(empty.status, 400);
+      await fixture('chat-refused', empty.json);
+      const inUse = await chat('DELETE', `/api/docs/${DOC}/attachments/${imageId}`);
+      assert.equal(inUse.status, 409);
+      await fixture('attachment-in-use', inUse.json);
+    });
+
+    test('409 while answering (a second question, a LLM switch), POST …/abort', async () => {
+      claude.script = (input) => {
+        input.onDelta('지금까지 쓴 ');
+        return new Promise((_resolve, reject) => {
+          const stop = () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+          if (input.signal.aborted) stop();
+          else input.signal.addEventListener('abort', stop, { once: true });
+        });
+      };
+      const running = await turn(`${sessionRoute()}/messages`, { text: '라운드 로빈과 FCFS를 비교해 줘', slide: 3 });
+      await running.read(() => running.events.some((event) => event.type === 'delta'));
+
+      const busy = await chat('POST', `${sessionRoute()}/messages`, { text: '하나 더', slide: 3 });
+      assert.equal(busy.status, 409);
+      await fixture('chat-busy', busy.json);
+      const switching = await chat('PATCH', sessionRoute(), { provider: 'codex' });
+      assert.equal(switching.status, 409);
+      await fixture('session-update-busy', switching.json);
+
+      assert.equal((await fetch(`${origin}${sessionRoute()}/abort`, { method: 'POST' })).status, 204);
+      const aborted = await running.read();
+      assert.deepEqual(types(aborted), ['start', 'delta', 'done']);
+      assert.equal(last(aborted, 'done').assistantMessage.status, 'aborted');
+      await fixture('chat-aborted', aborted);
+    });
+
+    test('a failed turn, a turn retried in a new provider conversation, GET …/sessions/:sid', async () => {
+      claude.script = async (input) => {
+        input.onDelta('답을 쓰다가 ');
+        throw new Error('Fake CLI가 종료 코드 1로 끝났습니다');
+      };
+      const failed = await (await turn(`${sessionRoute()}/messages`, { text: '선점형인가요?', slide: 1, memos: false })).read();
+      assert.deepEqual(types(failed), ['start', 'delta', 'done']);
+      assert.equal(last(failed, 'done').assistantMessage.status, 'error');
+      await fixture('chat-failed', failed);
+
+      // The provider lost the conversation: the turn is retried in a new one (the server's status line, and
+      // context.recoveredFrom on the stored question).
+      claude.script = async (input) => {
+        if (input.resume !== null) throw new ProviderError('No conversation found with session ID fake-cli-session', 'resume_invalid');
+        return answer('새 대화에서 다시 답합니다: 네, 선점형입니다.')(input);
+      };
+      const recovered = await (await turn(`${sessionRoute()}/messages`, { text: '선점형인가요?', slide: 1 })).read();
+      assert.deepEqual(types(recovered), ['start', 'status', 'delta', 'status', 'delta', 'done']);
+
+      const session = await chat('GET', sessionRoute());
+      assert.equal(session.status, 200);
+      const messages = (session.json as Session).messages;
+      assert.deepEqual(
+        messages.filter((m) => m.role === 'assistant').map((m) => m.status),
+        ['complete', 'complete', 'aborted', 'error', 'complete'],
+      );
+      assert.equal(messages.at(-2)?.context?.recoveredFrom, 'resume_invalid');
+      await fixture('session', session.json);
+    });
+
+    test('PATCH …/sessions/:sid (another LLM), GET …/sessions, GET …/notes', async () => {
+      const same = await chat('PATCH', sessionRoute(), { provider: 'claude-code', model: 'sonnet', effort: 'high' });
+      assert.equal(same.status, 200);
+      assert.equal((same.json as Session).switches, undefined);
+      const switched = await chat('PATCH', sessionRoute(), { provider: 'codex', model: 'gpt-5.5', effort: 'medium' });
+      assert.equal(switched.status, 200, JSON.stringify(switched.json));
+      assert.equal((switched.json as Session).switches?.length, 1);
+
+      codex.script = answer('Codex가 이어서 답합니다.', { input: 9_000, output: 300 });
+      const next = await (await turn(`${sessionRoute()}/messages`, { text: '지금까지 내용을 정리해 줘', slide: 2 })).read();
+      assert.equal((next[0] as Extract<StreamEvent, { type: 'start' }>).userMessage.context?.switched, true);
+
+      const list = await chat('GET', `/api/docs/${DOC}/sessions`);
+      assert.equal(list.status, 200);
+      await fixture('sessions', list.json);
+      const notes = await chat('GET', `/api/docs/${DOC}/notes`);
+      assert.equal(notes.status, 200);
+      await fixture('notes', notes.json);
+    });
+
+    test('a turn that fails after it started (the SSE `error` event), DELETE …/sessions/:sid', async () => {
+      const created = await chat('POST', `/api/docs/${BROKEN_DOC}/sessions`, { provider: 'anthropic-api', title: '기록하지 못하는 대화' });
+      assert.equal(created.status, 201, JSON.stringify(created.json));
+      const id = (created.json as Session).id;
+      alias(id, '<broken-session>');
+      anthropic.script = answer('답은 다 썼지만 기록하지 못합니다.');
+      const events = await (await turn(`/api/docs/${BROKEN_DOC}/sessions/${id}/messages`, { text: '마지막 질문', slide: 1 })).read();
+      assert.deepEqual(types(events), ['start', 'delta', 'status', 'delta', 'error']);
+      await fixture('chat-error-event', events);
+
+      assert.equal((await fetch(`${origin}/api/docs/${BROKEN_DOC}/sessions/${id}`, { method: 'DELETE' })).status, 204);
+      assert.equal((await chat('GET', `/api/docs/${BROKEN_DOC}/sessions/${id}`)).status, 404);
     });
   });
 });

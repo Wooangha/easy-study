@@ -63,6 +63,50 @@ impl From<ApiError> for WriteError {
 /// The request header naming the deck a write's slide number belongs to (DESIGN §28).
 pub const DECK_REV_HEADER: &str = "X-Easy-Study-Deck-Rev";
 
+/// A turn (or a region) the server refused before it started: nothing was stored.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TurnError {
+    /// 409 without `deckRev`, in the server's words: the session is answering already, the lecture's deck is being
+    /// swapped for a new version, or (a region) the lecture is not converted. Try again later.
+    Busy(String),
+    /// 409 `{ error, deckRev }`: the slide numbers were of another deck than the lecture's, which is at `deck_rev` now.
+    /// Reload the lecture.
+    DeckChanged { message: String, deck_rev: u32 },
+    /// Anything else: 400 (the question, the slide, an attachment), 404, the connection.
+    Api(ApiError),
+}
+
+impl From<ApiError> for TurnError {
+    fn from(e: ApiError) -> TurnError {
+        TurnError::Api(e)
+    }
+}
+
+impl std::fmt::Display for TurnError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TurnError::Busy(message) | TurnError::DeckChanged { message, .. } => f.write_str(message),
+            TurnError::Api(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for TurnError {}
+
+/// The error of a refused slide-numbered request: a 409 tells busy from another deck (TurnError).
+fn turn_error(status: u16, body: &[u8]) -> TurnError {
+    if status != 409 {
+        return TurnError::Api(status_error(status, body));
+    }
+    match serde_json::from_slice::<DeckChangedResponse>(body) {
+        Ok(changed) => TurnError::DeckChanged { message: changed.error, deck_rev: changed.deck_rev },
+        Err(_) => match status_error(status, body) {
+            ApiError::Status { message, .. } => TurnError::Busy(message),
+            other => TurnError::Api(other),
+        },
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ApiError {
     /// The server answered with an error status: its `{ error }` message (or the status).
@@ -206,12 +250,20 @@ impl Client {
 
     /// A server-sent event stream (GET without a body, POST with a JSON one): `on_event` until it returns false or
     /// the server ends the stream. No timeout: the server pings every few seconds.
-    pub fn stream<B: Serialize>(&self, method: Method, path: &str, body: Option<&B>, mut on_event: impl FnMut(sse::Event) -> bool) -> Result<()> {
+    pub fn stream<B: Serialize>(&self, method: Method, path: &str, body: Option<&B>, on_event: impl FnMut(sse::Event) -> bool) -> Result<()> {
         let (bytes, ct) = match body {
             Some(b) => (serde_json::to_vec(b).map_err(|e| ApiError::Decode(e.to_string()))?, Some("application/json")),
             None => (Vec::new(), None),
         };
-        let mut request = self.request(method, path, bytes, ct)?;
+        match self.open_stream(self.request(method, path, bytes, ct)?)? {
+            Ok(reader) => read_events(reader, on_event),
+            Err((status, answer)) => Err(status_error(status, &answer)),
+        }
+    }
+
+    /// Sends the request of an event stream (no timeout: the server pings): the answer's reader when it is 2xx, else its
+    /// status and (the start of) its body.
+    fn open_stream(&self, mut request: http::Request<Vec<u8>>) -> Result<std::result::Result<impl std::io::BufRead, (u16, Vec<u8>)>> {
         request.headers_mut().insert("Accept", http::HeaderValue::from_static("text/event-stream"));
         let response = self.agent.run(request).map_err(|e| transport(&self.origin, e))?;
         let (parts, body) = response.into_parts();
@@ -219,25 +271,9 @@ impl Client {
         if !parts.status.is_success() {
             let mut answer = Vec::new();
             let _ = (&mut reader).take(64 * 1024).read_to_end(&mut answer);
-            check_status(parts.status.as_u16(), &answer)?;
+            return Ok(Err((parts.status.as_u16(), answer)));
         }
-        let mut parser = sse::Parser::new();
-        let mut line = Vec::new();
-        loop {
-            line.clear();
-            match std::io::BufRead::read_until(&mut reader, b'\n', &mut line) {
-                Ok(0) => return Ok(()),
-                Ok(_) => {
-                    let text = String::from_utf8_lossy(&line);
-                    if let Some(event) = parser.line(text.trim_end_matches('\n'))
-                        && !on_event(event)
-                    {
-                        return Ok(());
-                    }
-                }
-                Err(e) => return Err(ApiError::Transport(e.to_string())),
-            }
-        }
+        Ok(Ok(reader))
     }
 
     // --- The API ------------------------------------------------------------------------------------------------
@@ -263,11 +299,20 @@ impl Client {
 
     /// A PDF sent whole (X-Filename, and X-Course-Id for a new lecture), its answer decoded.
     fn upload_pdf<T: DeserializeOwned>(&self, path: &str, pdf: Vec<u8>, file_name: &str, course_id: Option<&str>) -> Result<T> {
-        let mut request = self.request(Method::POST, path, pdf, Some("application/pdf"))?;
-        let header = |v: &str| http::HeaderValue::from_str(v).map_err(|e| ApiError::Transport(e.to_string()));
-        request.headers_mut().insert("X-Filename", header(&segment(file_name))?);
+        let name = segment(file_name);
+        let mut headers = vec![("X-Filename", name.as_str())];
         if let Some(course) = course_id {
-            request.headers_mut().insert("X-Course-Id", header(course)?);
+            headers.push(("X-Course-Id", course));
+        }
+        self.upload(path, pdf, "application/pdf", &headers)
+    }
+
+    /// A file sent whole as the body (UPLOAD_TIMEOUT), with `headers`; its answer decoded.
+    fn upload<T: DeserializeOwned>(&self, path: &str, bytes: Vec<u8>, content_type: &str, headers: &[(&'static str, &str)]) -> Result<T> {
+        let mut request = self.request(Method::POST, path, bytes, Some(content_type))?;
+        for (name, value) in headers {
+            let value = http::HeaderValue::from_str(value).map_err(|e| ApiError::Transport(e.to_string()))?;
+            request.headers_mut().insert(*name, value);
         }
         let request = self.agent.configure_request(request).timeout_global(Some(UPLOAD_TIMEOUT)).build();
         let response = self.agent.run(request).map_err(|e| transport(&self.origin, e))?;
@@ -303,6 +348,110 @@ impl Client {
 
     pub fn abort_digest(&self, doc_id: &str) -> Result<()> {
         self.send_empty(Method::POST, &format!("/api/docs/{}/digest/abort", segment(doc_id)))
+    }
+
+    // Chat (DESIGN §5): a lecture's sessions, their turns streamed as server-sent events, the notes.
+
+    fn session_path(doc_id: &str, session_id: &str) -> String {
+        format!("/api/docs/{}/sessions/{}", segment(doc_id), segment(session_id))
+    }
+
+    /// The lecture's sessions, without their messages.
+    pub fn sessions(&self, doc_id: &str) -> Result<Vec<SessionSummary>> {
+        self.get_json(&format!("/api/docs/{}/sessions", segment(doc_id)))
+    }
+
+    /// A new session (201, no messages). 400 for a provider, model or effort the server refuses (or cannot use now).
+    pub fn create_session(&self, doc_id: &str, request: &CreateSessionRequest) -> Result<Session> {
+        self.send_json(Method::POST, &format!("/api/docs/{}/sessions", segment(doc_id)), request)
+    }
+
+    pub fn session(&self, doc_id: &str, session_id: &str) -> Result<Session> {
+        self.get_json(&Self::session_path(doc_id, session_id))
+    }
+
+    /// Another LLM for the session (its `switches` grow; the unchanged session when nothing differs). 409 while it
+    /// answers, 400 as create_session.
+    pub fn update_session(&self, doc_id: &str, session_id: &str, request: &UpdateSessionRequest) -> Result<Session> {
+        self.send_json(Method::PATCH, &Self::session_path(doc_id, session_id), request)
+    }
+
+    /// Deletes the session (its notes, and the attachments only it used); a running answer is stopped first.
+    pub fn delete_session(&self, doc_id: &str, session_id: &str) -> Result<()> {
+        self.send_empty(Method::DELETE, &Self::session_path(doc_id, session_id))
+    }
+
+    /// POST …/messages: asks a question about slide `request.slide` of the deck `deck_rev` (DocMeta.deck_rev), and
+    /// streams the turn to `on_event` (start, then deltas, status lines and usage, then done or error).
+    ///
+    /// Returns once the stream ended: after its last event, when `on_event` returned false (reading stops and the
+    /// server stops the answer, as the client went away), or when the connection was cut (no `done` came: reload the
+    /// session). To stop an answer and keep what it wrote, call `abort_turn` from elsewhere: the stream then ends with
+    /// its `done` (`Aborted`). Refused before it started (nothing stored): TurnError.
+    pub fn send_message(&self, doc_id: &str, session_id: &str, deck_rev: u32, request: &SendMessageRequest, on_event: impl FnMut(StreamEvent) -> bool) -> std::result::Result<(), TurnError> {
+        self.turn(&format!("{}/messages", Self::session_path(doc_id, session_id)), deck_rev, request, on_event)
+    }
+
+    /// POST …/prime: feeds the whole deck to the session's provider conversation (a turn of kind `Prime`, streamed as
+    /// send_message's).
+    pub fn prime(&self, doc_id: &str, session_id: &str, deck_rev: u32, request: &PrimeRequest, on_event: impl FnMut(StreamEvent) -> bool) -> std::result::Result<(), TurnError> {
+        self.turn(&format!("{}/prime", Self::session_path(doc_id, session_id)), deck_rev, request, on_event)
+    }
+
+    fn turn<B: Serialize>(&self, path: &str, deck_rev: u32, body: &B, on_event: impl FnMut(StreamEvent) -> bool) -> std::result::Result<(), TurnError> {
+        let bytes = serde_json::to_vec(body).map_err(|e| ApiError::Decode(e.to_string()))?;
+        let mut request = self.request(Method::POST, path, bytes, Some("application/json"))?;
+        request.headers_mut().insert(DECK_REV_HEADER, http::HeaderValue::from(deck_rev));
+        match self.open_stream(request)? {
+            Ok(reader) => Ok(turn_events(reader, on_event)?),
+            Err((status, answer)) => Err(turn_error(status, &answer)),
+        }
+    }
+
+    /// Stops the session's running answer (none running: nothing happens); its stream ends with `done` (`Aborted`).
+    pub fn abort_turn(&self, doc_id: &str, session_id: &str) -> Result<()> {
+        self.send_empty(Method::POST, &format!("{}/abort", Self::session_path(doc_id, session_id)))
+    }
+
+    /// GET …/notes: every Q&A of the lecture, by slide.
+    pub fn notes(&self, doc_id: &str) -> Result<NotesResponse> {
+        self.get_json(&format!("/api/docs/{}/notes", segment(doc_id)))
+    }
+
+    // Attachments of a question (DESIGN §21): made before the question is sent, then named in it by id.
+
+    /// POST …/regions: a region of slide `request.slide` of the deck `deck_rev`, cropped (with the slide's 펜 strokes
+    /// unless `ink` is false) with the PDF's text inside it. 400 bad slide, rect or `annotation_id`.
+    pub fn create_region(&self, doc_id: &str, deck_rev: u32, request: &CreateRegionRequest) -> std::result::Result<Attachment, TurnError> {
+        let body = serde_json::to_vec(request).map_err(|e| ApiError::Decode(e.to_string()))?;
+        let mut request = self.request(Method::POST, &format!("/api/docs/{}/regions", segment(doc_id)), body, Some("application/json"))?;
+        request.headers_mut().insert(DECK_REV_HEADER, http::HeaderValue::from(deck_rev));
+        let (status, answer) = self.call_any(request)?;
+        if !(200..300).contains(&status) {
+            return Err(turn_error(status, &answer));
+        }
+        Ok(decode(&answer)?)
+    }
+
+    /// POST …/attachments: an image the student pasted, dropped or picked (its bytes as they are; `file_name` is kept
+    /// as Attachment.name). The server checks and re-encodes it: 413 over MAX_ATTACHMENT_BYTES (or too many pixels),
+    /// 415 not an image it reads, 400 empty or damaged.
+    pub fn upload_attachment(&self, doc_id: &str, image: Vec<u8>, file_name: Option<&str>) -> Result<Attachment> {
+        // The server tells the type by the bytes; the header only has to say "an image" (anything else: 415).
+        let content_type = image_content_type(&image).unwrap_or("application/octet-stream");
+        let name = file_name.map(segment);
+        let headers: Vec<(&'static str, &str)> = name.iter().map(|n| ("X-Filename", n.as_str())).collect();
+        self.upload(&format!("/api/docs/{}/attachments", segment(doc_id)), image, content_type, &headers)
+    }
+
+    /// The stored image of an attachment (JPEG or PNG, never changes), for `get_bytes` / `img(client.url(…))`.
+    pub fn attachment_path(doc_id: &str, attachment_id: &str) -> String {
+        format!("/api/docs/{}/attachments/{}", segment(doc_id), segment(attachment_id))
+    }
+
+    /// An attachment no message uses (a chip removed from the composer). 409 once a message uses it.
+    pub fn delete_attachment(&self, doc_id: &str, attachment_id: &str) -> Result<()> {
+        self.send_empty(Method::DELETE, &Self::attachment_path(doc_id, attachment_id))
     }
 
     // 필기 (DESIGN §25): per-slide documents, written with ops against a rev; a 409 carries the stored document.
@@ -516,8 +665,63 @@ fn check_status(status: u16, body: &[u8]) -> Result<()> {
     if (200..300).contains(&status) {
         return Ok(());
     }
+    Err(status_error(status, body))
+}
+
+/// The error of a refused request (not 2xx): the server's `{ error }` message, or the status.
+fn status_error(status: u16, body: &[u8]) -> ApiError {
     let message = serde_json::from_slice::<ErrorBody>(body).map(|b| b.error).unwrap_or_else(|_| format!("HTTP {status}"));
-    Err(if status == 401 { ApiError::Unauthorized(message) } else { ApiError::Status { status, message } })
+    if status == 401 { ApiError::Unauthorized(message) } else { ApiError::Status { status, message } }
+}
+
+/// The events of a stream, to `on_event` until it returns false or the stream ends.
+fn read_events(mut reader: impl std::io::BufRead, mut on_event: impl FnMut(sse::Event) -> bool) -> Result<()> {
+    let mut parser = sse::Parser::new();
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match reader.read_until(b'\n', &mut line) {
+            Ok(0) => return Ok(()),
+            Ok(_) => {
+                let text = String::from_utf8_lossy(&line);
+                if let Some(event) = parser.line(text.trim_end_matches('\n'))
+                    && !on_event(event)
+                {
+                    return Ok(());
+                }
+            }
+            Err(e) => return Err(ApiError::Transport(e.to_string())),
+        }
+    }
+}
+
+/// The events of a turn's stream as StreamEvents (one this client does not know, from a newer server, is skipped).
+fn turn_events(reader: impl std::io::BufRead, mut on_event: impl FnMut(StreamEvent) -> bool) -> Result<()> {
+    read_events(reader, |event| serde_json::from_str::<StreamEvent>(&event.data).map_or(true, &mut on_event))
+}
+
+/// The Content-Type of an image by its first bytes, as the server tells them (server/attachments.ts sniffImageType):
+/// PNG, JPEG, GIF, WebP, HEIC/HEIF and AVIF; None for anything else.
+pub fn image_content_type(bytes: &[u8]) -> Option<&'static str> {
+    const HEIF_BRANDS: [&[u8; 4]; 10] = [b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"hevm", b"hevs", b"mif1", b"msf1"];
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        let brand = &bytes[8..12];
+        if brand == b"avif" || brand == b"avis" {
+            Some("image/avif")
+        } else {
+            HEIF_BRANDS.iter().any(|b| brand == *b).then_some("image/heif")
+        }
+    } else {
+        None
+    }
 }
 
 /// A failed exchange, in the app's language where the cause is known (remote.rs tells TLS failures apart).
@@ -596,5 +800,45 @@ mod tests {
         );
         assert_eq!(check_status(401, b"{\"error\":\"login required\"}"), Err(ApiError::Unauthorized("login required".into())));
         assert_eq!(check_status(502, b"<html>"), Err(ApiError::Status { status: 502, message: "HTTP 502".into() }));
+    }
+
+    /// The refusals of a turn as tests/contract/fixtures has them: busy and another deck are both 409.
+    #[test]
+    fn refused_turns_tell_busy_from_another_deck() {
+        let fixture = |name: &str| std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../tests/contract/fixtures").join(name)).unwrap();
+        let busy = fixture("chat-busy.json");
+        assert_eq!(turn_error(409, &busy), TurnError::Busy(serde_json::from_slice::<ErrorBody>(&busy).unwrap().error));
+        let changed = fixture("chat-deck-changed.json");
+        assert!(matches!(turn_error(409, &changed), TurnError::DeckChanged { deck_rev: 0, ref message } if !message.is_empty()));
+        assert!(matches!(turn_error(400, &fixture("chat-refused.json")), TurnError::Api(ApiError::Status { status: 400, .. })));
+        assert_eq!(turn_error(409, b"<html>"), TurnError::Busy("HTTP 409".into()));
+        assert_eq!(turn_error(401, b"{\"error\":\"x\"}"), TurnError::Api(ApiError::Unauthorized("x".into())));
+    }
+
+    #[test]
+    fn a_turns_stream_reads_as_stream_events() {
+        // Pings and an event of a newer server are skipped; a false from the callback stops reading.
+        let stream = ": ping\n\nevent: delta\ndata: {\"type\":\"delta\",\"text\":\"a\"}\n\nevent: later\ndata: {\"type\":\"later\"}\n\n\
+                      event: status\ndata: {\"type\":\"status\",\"text\":\"\"}\n\nevent: delta\ndata: {\"type\":\"delta\",\"text\":\"b\"}\n\n";
+        let mut seen = Vec::new();
+        turn_events(stream.as_bytes(), |event| {
+            seen.push(event);
+            seen.len() < 2
+        })
+        .unwrap();
+        assert_eq!(seen, vec![StreamEvent::Delta { text: "a".into() }, StreamEvent::Status { text: "".into() }]);
+    }
+
+    #[test]
+    fn attachment_uploads_and_paths() {
+        assert_eq!(image_content_type(b"\x89PNG\r\n\x1a\n...."), Some("image/png"));
+        assert_eq!(image_content_type(b"\xff\xd8\xff\xe0"), Some("image/jpeg"));
+        assert_eq!(image_content_type(b"GIF89a.."), Some("image/gif"));
+        assert_eq!(image_content_type(b"RIFF\0\0\0\0WEBPVP8 "), Some("image/webp"));
+        assert_eq!(image_content_type(b"\0\0\0\x18ftypheic"), Some("image/heif"));
+        assert_eq!(image_content_type(b"\0\0\0\x18ftypavif"), Some("image/avif"));
+        assert_eq!(image_content_type(b"\0\0\0\x18ftypisom"), None);
+        assert_eq!(image_content_type(b"<svg"), None);
+        assert_eq!(Client::attachment_path("os-5", "att-0123456789abcdef"), "/api/docs/os-5/attachments/att-0123456789abcdef");
     }
 }
