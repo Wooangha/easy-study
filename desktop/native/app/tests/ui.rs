@@ -952,6 +952,22 @@ fn chat(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Worksp
     snapshot(cx, window, out, "chat-new");
     cx.update(|cx| chat.update(cx, |c, cx| c.select(Some(first.clone()), cx)));
     settle(cx, window, |cx| answered(cx, 2) && chat.read(cx).session_id.as_deref() == Some(first.as_str()));
+
+    // 노트: the two Q&As of p.3 (refreshed after each answer); one opened; 현재 슬라이드만 on another slide.
+    cx.update(|cx| {
+        ws.update(cx, |w, cx| {
+            w.ui.layout_mut().side_tab = easy_study::state::SideTab::Notes;
+            cx.notify();
+        })
+    });
+    let notes = cx.update(|cx| ws.read(cx).notes.clone().expect("a lecture is open"));
+    settle(cx, window, |cx| notes.read(cx).notes.as_ref().is_some_and(|n| es_core::notes::note_count(n) == 2));
+    cx.update(|cx| {
+        let n = notes.read(cx).notes.clone().unwrap();
+        assert_eq!(n.slides.iter().map(|s| s.slide).collect::<Vec<_>>(), vec![3]);
+        assert_eq!(n.slides[0].entries[0].question.text, "레지스터가 뭐야?");
+    });
+    snapshot(cx, window, out, "notes");
 }
 
 fn viewer_of_app(ws: &Entity<Workspace>, cx: &App) -> Option<Entity<easy_study::viewer::Viewer>> {

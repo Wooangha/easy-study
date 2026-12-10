@@ -102,6 +102,8 @@ pub struct Workspace {
     pub digest: Option<Entity<crate::digest::DigestPanel>>,
     /// The 메모 tab of the open lecture.
     pub memos: Option<Entity<crate::memos::MemoList>>,
+    /// The open lecture's 노트 tab.
+    pub notes: Option<Entity<crate::notes::NotesPanel>>,
     /// The open lecture's 채팅 tab.
     pub chat: Option<Entity<crate::chat_panel::ChatPanel>>,
     /// Chats of lectures left while an answer was being written (they keep running; reopened with the lecture).
@@ -142,6 +144,7 @@ impl Workspace {
             digest: None,
             memos: None,
             chat: None,
+            notes: None,
             chats: HashMap::new(),
             generation: 0,
             polling: false,
@@ -397,7 +400,11 @@ impl Workspace {
                     // The server may have started the lecture's 정리본.
                     let _ = digest.update(cx, |d, cx| d.refresh(window, cx));
                 }
-                ChatPanelEvent::NotesChanged => {}
+                ChatPanelEvent::NotesChanged => {
+                    if let Some(notes) = &this.notes {
+                        notes.update(cx, |n, cx| n.refresh(cx));
+                    }
+                }
             }
         })
         .detach();
@@ -453,6 +460,20 @@ impl Workspace {
         })
         .detach();
         self.park_chat(cx);
+        let notes = {
+            let (client, remote, providers) = (self.client.clone(), self.remote.is_some(), self.health.providers.clone());
+            cx.new(|cx| crate::notes::NotesPanel::new(client, doc.id.clone(), doc.deck_rev.unwrap_or(0), remote, providers, start, cx))
+        };
+        cx.subscribe(&notes, {
+            let viewer = viewer.downgrade();
+            move |_, _, event: &crate::notes::NotesEvent, cx| match event {
+                crate::notes::NotesEvent::GoTo(slide) => {
+                    let _ = viewer.update(cx, |v, cx| v.go_to(*slide, cx));
+                }
+            }
+        })
+        .detach();
+        self.notes = Some(notes);
         self.open_chat(&doc, start, &viewer, &digest, window, cx);
         self.digest = Some(digest);
         let memos = cx.new(|cx| crate::memos::MemoList::new(viewer.read(cx).annotations.clone(), start, window, cx));
@@ -479,6 +500,9 @@ impl Workspace {
                 }
                 if let Some(chat) = &this.chat {
                     chat.update(cx, |c, cx| c.set_focused(*slide, window, cx));
+                }
+                if let Some(notes) = &this.notes {
+                    notes.update(cx, |n, cx| n.set_focused(*slide, cx));
                 }
             }
             crate::viewer::ViewerEvent::OpenLecture { doc_id, slide } => {
@@ -531,6 +555,7 @@ impl Workspace {
         self.screen = Screen::Library;
         self.digest = None;
         self.memos = None;
+        self.notes = None;
         self.park_chat(cx);
         window.focus(&self.focus, cx);
         self.ui.server().last_doc = None;
@@ -590,11 +615,13 @@ impl Workspace {
                     cx.notify();
                 }))
         };
-        let content: AnyElement = match (tab, &self.memos, &self.chat) {
-            (SideTab::Memos, Some(memos), _) => memos.clone().into_any_element(),
-            (SideTab::Chat, _, Some(chat)) => chat.clone().into_any_element(),
+        let content: AnyElement = match (tab, &self.memos, &self.chat, &self.notes) {
+            (SideTab::Memos, Some(memos), _, _) => memos.clone().into_any_element(),
+            (SideTab::Chat, _, Some(chat), _) => chat.clone().into_any_element(),
+            (SideTab::Notes, _, _, Some(notes)) => notes.clone().into_any_element(),
             _ => digest.into_any_element(),
         };
+        let notes_count = self.notes.as_ref().and_then(|n| n.read(cx).notes.as_ref().map(es_core::notes::note_count)).filter(|n| *n > 0);
         let side = v_flex()
             .size_full()
             .border_l_1()
@@ -607,6 +634,10 @@ impl Workspace {
                     .gap_1()
                     .child(tab_button("tab-chat", SideTab::Chat, m.chat.tab))
                     .child(tab_button("tab-digest", SideTab::Digest, m.digest.tab).children(badge))
+                    .child(
+                        tab_button("tab-notes", SideTab::Notes, m.chat.notes_tab)
+                            .when_some(notes_count, |t, n| t.child(div().text_xs().text_color(theme.muted_foreground).child(n.to_string()))),
+                    )
                     .child(
                         tab_button("tab-memos", SideTab::Memos, m.memos.tab)
                             .when_some(memo_count.filter(|n| *n > 0), |t, n| t.child(div().text_xs().text_color(theme.muted_foreground).child(n.to_string())))

@@ -9,6 +9,7 @@ pub mod annotations;
 pub mod assets;
 pub mod chat;
 pub mod chat_panel;
+pub mod notes;
 pub mod chooser;
 pub mod dnd;
 pub mod images;

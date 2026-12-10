@@ -91,13 +91,14 @@ pub struct Layout {
     pub memos_to_tutor: Option<bool>,
 }
 
-/// The tabs of the side panel (the web's PanelTab; 노트 and 녹음 come later).
+/// The tabs of the side panel (the web's PanelTab; 녹음 comes with P6).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SideTab {
     #[default]
     Chat,
     Digest,
+    Notes,
     Memos,
 }
 
