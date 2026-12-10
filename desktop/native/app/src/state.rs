@@ -24,6 +24,9 @@ pub struct ServerState {
     /// The lecture open last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_doc: Option<String>,
+    /// The slides' zoom (es_core::zoom; absent: 맞춤).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<f32>,
     /// The lectures opened last, newest first (the lecture picker, es_core::picker).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recent: Vec<String>,

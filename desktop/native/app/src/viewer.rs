@@ -1,5 +1,7 @@
 //! A lecture's slides (DESIGN §8 "Slide viewer"): all of them in one vertical scroll, fit to the width by default,
-//! zoomed with − / ＋ (es_core::zoom); the focused slide is the one under the vertical centre, outlined, and kept per
+//! zoomed with − / ＋, Ctrl (⌘) + wheel or a trackpad pinch (es_core::zoom) — the point under the pointer stays under
+//! it, and the point at the centre stays there when the window changes size; the zoom is kept per server. The focused
+//! slide is the one under the vertical centre, outlined, and kept per
 //! lecture (the library reopens it there). j / ↓ / PageDown and k / ↑ / PageUp go to the next / previous slide. Only
 //! the slides in view are laid out (uniform_list), and only the most recently drawn images stay decoded.
 
@@ -8,7 +10,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use es_api::{Client, DocMeta, slide_path};
-use es_core::zoom::{ZOOM_MAX, ZOOM_MIN, step_zoom, zoom_percent};
+use es_core::zoom::{Anchor, Column, WheelUnit, ZOOM_MAX, ZOOM_MIN, pinch_zoom, snap_zoom, step_zoom, wheel_zoom, zoom_percent};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex};
@@ -20,6 +22,10 @@ const GAP: f32 = 16.;
 const FIT_MAX: f32 = 1400.;
 /// Decoded slide images kept: about 30 MB at 1600 px.
 const KEEP_IMAGES: usize = 12;
+/// A wheel zoom is kept (written to ui-state.json) this long after its last step.
+const COMMIT_ZOOM: std::time::Duration = std::time::Duration::from_millis(300);
+/// Above the scroller: the top bar and the toolbar (until the scroller has been laid out once).
+const ABOVE: f32 = 88.;
 
 actions!(viewer, [NextSlide, PrevSlide, ZoomIn, ZoomOut, ZoomFit]);
 
@@ -50,6 +56,8 @@ pub fn bind_keys(cx: &mut App) {
 pub enum ViewerEvent {
     /// The focused slide changed (1-based), of this deck.
     SlideChanged { doc_id: String, slide: u32, deck_rev: u32 },
+    /// The zoom was chosen (a wheel or a pinch: once it ends).
+    ZoomChanged(f32),
 }
 
 pub struct Viewer {
@@ -63,25 +71,60 @@ pub struct Viewer {
     pub focused: u32,
     /// The slide to bring to the centre once the list has been laid out.
     pending: Option<u32>,
+    /// A wheel or pinch zoom going on: its unrounded value (zoom shows it snapped to 맞춤).
+    carry: Option<f32>,
+    /// The point to keep under the pointer at the next frame (a wheel or pinch step), and the pointer.
+    zoom_anchor: Option<(Anchor, (f32, f32))>,
+    /// The slides as the last frame laid them out, and how far they were scrolled.
+    column: Option<Column>,
+    scrolled: (f32, f32),
+    /// The point at the scroller's centre (kept there when its size changes).
+    centre: Option<Anchor>,
+    /// The wheel's steps, so only the last one commits.
+    gesture: u64,
 }
 
 impl EventEmitter<ViewerEvent> for Viewer {}
 
 impl Viewer {
-    pub fn new(doc: DocMeta, client: Arc<Client>, start: u32, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(doc: DocMeta, client: Arc<Client>, start: u32, zoom: f32, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let start = start.clamp(1, doc.page_count.max(1));
         Viewer {
             doc,
             client,
-            zoom: 1.,
+            zoom: es_core::zoom::clamp_zoom(zoom),
             scroll: UniformListScrollHandle::new(),
             images: cx.new(|_| LruImages::new(KEEP_IMAGES)),
             focus,
             focused: start,
             pending: Some(start),
+            carry: None,
+            zoom_anchor: None,
+            column: None,
+            scrolled: (0., 0.),
+            centre: None,
+            gesture: 0,
         }
+    }
+
+    pub fn zoom(&self) -> f32 {
+        self.zoom
+    }
+
+    /// The point of a slide under a window point as the last frame laid the slides out, and the model's slide pitch
+    /// and horizontal scroll range next to the list's own (to check es_core::zoom::Column against it).
+    pub fn point_at(&self, at: Point<Pixels>) -> Option<(Anchor, Measured, [Measured; 2])> {
+        let column = self.column?;
+        let state = self.scroll.0.borrow();
+        let laid = state.base_handle.bounds();
+        // (`item` is the list's own size; `contents` all the rows.)
+        let pitch = f32::from(state.last_item_size?.contents.height) / column.count.max(1) as f32;
+        let max = state.base_handle.max_offset();
+        let (model_x, model_y) = column.max_scroll();
+        let anchor = column.anchor(self.scrolled, (f32::from(at.x - laid.origin.x), f32::from(at.y - laid.origin.y)));
+        Some((anchor, (pitch, column.slide_h + column.gap), [(f32::from(max.x.abs()), model_x), (f32::from(max.y.abs()), model_y)]))
     }
 
     fn go_to(&mut self, slide: u32, cx: &mut Context<Self>) {
@@ -98,30 +141,77 @@ impl Viewer {
         }
     }
 
+    /// − / ＋ / 맞춤 and their keys: the point at the centre stays there.
     fn set_zoom(&mut self, zoom: f32, cx: &mut Context<Self>) {
+        if let (Some(column), Some(centre)) = (self.column, self.centre) {
+            self.zoom_anchor = Some((centre, (column.view_w / 2., column.view_h / 2.)));
+        }
         self.zoom = zoom;
-        // The focused slide stays in the middle.
-        self.pending = Some(self.focused);
+        self.carry = None;
+        cx.emit(ViewerEvent::ZoomChanged(zoom));
         cx.notify();
     }
 
-    /// The slide under the vertical centre of the scroller, from the scroll offset and the measured slide height.
-    fn slide_at_centre(&self, viewport: Pixels) -> Option<u32> {
-        let state = self.scroll.0.borrow();
-        let item = state.last_item_size?.item.height;
-        if item <= px(0.) {
-            return None;
+    /// One step of a wheel or pinch zoom to the unrounded `carry`, around `at` (window coordinates).
+    fn zoom_around(&mut self, carry: f32, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(column) = self.column else { return };
+        let origin = self.scroll.0.borrow().base_handle.bounds().origin;
+        let at = (f32::from(at.x - origin.x), f32::from(at.y - origin.y));
+        // Several steps between two frames keep the point the first one found (the scroll has not followed yet).
+        let anchor = match self.zoom_anchor {
+            Some((anchor, _)) => anchor,
+            None => column.anchor(self.scrolled, at),
+        };
+        self.zoom_anchor = Some((anchor, at));
+        self.carry = Some(carry);
+        self.zoom = snap_zoom(carry);
+        self.gesture += 1;
+        cx.notify();
+    }
+
+    /// The zoom a wheel or pinch ended on is kept.
+    fn commit_zoom(&mut self, cx: &mut Context<Self>) {
+        if self.carry.take().is_some() {
+            cx.emit(ViewerEvent::ZoomChanged(self.zoom));
         }
-        let top = -state.base_handle.offset().y;
-        let centre = top + viewport / 2. - px(GAP);
-        let index = (centre / item).floor().max(0.) as u32;
-        Some((index + 1).min(self.doc.page_count.max(1)))
+    }
+
+    fn on_wheel(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !(event.modifiers.control || event.modifiers.platform) {
+            return;
+        }
+        // The scroller has already moved by this event (its listener runs first): zoom_around anchors on where the
+        // last frame showed the slides, and the next frame puts the scroll where the zoom needs it.
+        let (delta, unit) = match event.delta {
+            ScrollDelta::Pixels(p) => (-f32::from(p.y), WheelUnit::Pixels),
+            ScrollDelta::Lines(l) => (-l.y, WheelUnit::Lines),
+        };
+        let carry = wheel_zoom(self.carry.unwrap_or(self.zoom), delta, unit);
+        self.zoom_around(carry, event.position, cx);
+        cx.stop_propagation();
+        let gesture = self.gesture;
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(COMMIT_ZOOM).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.gesture == gesture {
+                    this.commit_zoom(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn on_pinch(&mut self, event: &PinchEvent, cx: &mut Context<Self>) {
+        let carry = pinch_zoom(self.carry.unwrap_or(self.zoom), event.delta);
+        self.zoom_around(carry, event.position, cx);
+        if matches!(event.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            self.commit_zoom(cx);
+        }
     }
 
     fn slide(&self, index: usize, width: Pixels, focused: bool, cx: &App) -> AnyElement {
         let theme = cx.theme();
-        let ratio = if self.doc.aspect_ratio > 0. { self.doc.aspect_ratio as f32 } else { 16. / 9. };
-        let height = width / ratio;
+        let height = slide_height(width, self.doc.aspect_ratio);
         let slide = index as u32 + 1;
         let url = self.client.url(&slide_path::view(&self.doc.id, self.doc.deck_rev.unwrap_or(0), slide, f32::from(width) * 2.));
         div()
@@ -159,15 +249,40 @@ impl Render for Viewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let viewport = window.viewport_size();
-        // The scroller's size: the window less the top bar and the toolbar (close enough for the centre line).
-        let scroller_h = viewport.height - px(88.);
+        // The scroller: as wide as the window, below the bars (as laid out last, once it has been).
+        let laid = self.scroll.0.borrow().base_handle.bounds();
+        let above = if laid.size.height > px(0.) { laid.origin.y } else { px(ABOVE) };
+        let fit = (viewport.width - px(2. * GAP)).min(px(FIT_MAX)).max(px(120.));
+        // Whole pixels, as the layout rounds them: the model then is the layout.
+        let width = (fit * self.zoom).round();
+        let column = Column {
+            view_w: f32::from(viewport.width),
+            view_h: f32::from(viewport.height - above),
+            slide_w: f32::from(width),
+            slide_h: f32::from(slide_height(width, self.doc.aspect_ratio)),
+            gap: GAP,
+            count: self.doc.page_count as usize,
+        };
+        let scroll_to = |this: &Self, (x, y): (f32, f32)| this.scroll.0.borrow().base_handle.set_offset(point(px(-x), px(-y)));
+        let centre = (column.view_w / 2., column.view_h / 2.);
         if let Some(slide) = self.pending.take() {
             self.scroll.scroll_to_item_strict((slide - 1) as usize, ScrollStrategy::Center);
-        } else if let Some(slide) = self.slide_at_centre(scroller_h) {
-            self.set_focused(slide, cx);
+            self.centre = None;
+        } else {
+            if let Some((anchor, at)) = self.zoom_anchor.take() {
+                scroll_to(self, column.scroll_for(anchor, at));
+            } else if let (Some(before), Some(anchor)) = (self.column, self.centre)
+                && before != column
+            {
+                scroll_to(self, column.scroll_for(anchor, centre));
+            }
+            let offset = self.scroll.0.borrow().base_handle.offset();
+            self.scrolled = (-f32::from(offset.x), -f32::from(offset.y));
+            let anchor = column.anchor(self.scrolled, centre);
+            self.centre = Some(anchor);
+            self.set_focused(anchor.index as u32 + 1, cx);
         }
-        let fit = (viewport.width - px(2. * GAP)).min(px(FIT_MAX)).max(px(120.));
-        let width = fit * self.zoom;
+        self.column = Some(column);
         let focused = self.focused;
         let count = self.doc.page_count as usize;
         let list = uniform_list(
@@ -224,6 +339,8 @@ impl Render for Viewer {
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.set_zoom(step_zoom(this.zoom, 1), cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.set_zoom(step_zoom(this.zoom, -1), cx)))
             .on_action(cx.listener(|this, _: &ZoomFit, _, cx| this.set_zoom(1., cx)))
+            .on_scroll(cx.listener(Self::on_wheel))
+            .on_pinch(cx.listener(|this, event: &PinchEvent, _, cx| this.on_pinch(event, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| window.focus(&this.focus, cx)))
             .size_full()
             .flex()
@@ -232,6 +349,15 @@ impl Render for Viewer {
             .child(toolbar)
             .child(div().flex_1().min_h_0().child(image_cache(self.images.clone()).size_full().child(list)))
     }
+}
+
+/// A size as the list measured it, and as es_core::zoom::Column has it.
+pub type Measured = (f32, f32);
+
+/// A slide's height at a width, in whole pixels.
+fn slide_height(width: Pixels, aspect_ratio: f64) -> Pixels {
+    let ratio = if aspect_ratio > 0. { aspect_ratio as f32 } else { 16. / 9. };
+    (width / ratio).round()
 }
 
 /// A bounded image cache: GPUI's default keeps every decoded image (81 slides at 1600 px ≈ 470 MB); this one keeps

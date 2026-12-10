@@ -287,12 +287,17 @@ impl Workspace {
         self.ui.save();
         let start = self.ui.get().slide(&doc.id, doc.deck_rev.unwrap_or(0)).unwrap_or(1);
         let client = self.client.clone();
-        let viewer = cx.new(|cx| Viewer::new(doc, client, start, window, cx));
+        let zoom = self.ui.get().zoom.unwrap_or(1.);
+        let viewer = cx.new(|cx| Viewer::new(doc, client, start, zoom, window, cx));
         cx.subscribe(&viewer, |this, _, event: &crate::viewer::ViewerEvent, cx| match event {
             crate::viewer::ViewerEvent::SlideChanged { doc_id, slide, deck_rev } => {
                 this.ui.server().remember_slide(doc_id, *slide, *deck_rev);
                 this.ui.save();
                 let _ = cx;
+            }
+            crate::viewer::ViewerEvent::ZoomChanged(zoom) => {
+                this.ui.server().zoom = (*zoom != 1.).then_some(*zoom);
+                this.ui.save();
             }
         })
         .detach();

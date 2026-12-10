@@ -3022,6 +3022,12 @@ The server adds:
   (in that one's section), onto a section's heading, a course of the tree or 미분류; courses and groups before or after
   a row of the tree or into a group (the middle of its row); sections within their course. The row under the pointer
   shows where the drop lands (a line, or an outline), and the drop is the same organizer move a menu makes.
+- The viewer zooms with − / ＋ / 맞춤 (⌘= ⌘- ⌘0), Ctrl or ⌘ + wheel and the trackpad's pinch, as the web viewer:
+  the wheel's steps carry an unrounded zoom (es_core::zoom wheel_zoom / pinch_zoom) and the point of the slide under
+  the pointer stays under it; the zoom is kept per server once a gesture ends. GPUI's list scrolls by a wheel event
+  before the viewer's listener sees it, so the viewer anchors on where the last frame showed the slides
+  (es_core::zoom::Column, the uniform list's geometry in whole pixels — the UI test checks it against the list's own
+  measure) and sets the scroll in the next frame. A change of the window's size keeps the point at the centre.
 - The lecture picker (app/src/picker.rs, the model and search `crates/es-core/src/picker.rs` with the web tests' cases
   in tests/picker.rs): the top bar's button with the open lecture's course and place between ‹ ›, ⌘K / Ctrl+K from
   anywhere (the workspace keeps a focus of its own so the library has one). Its keys are bound in

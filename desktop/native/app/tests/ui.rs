@@ -101,6 +101,7 @@ fn main() {
     };
     cx.update(|cx| assert_eq!(viewer.read(cx).doc.id, lecture));
     lecture_picker(&mut cx, window, &ws, &seeded, out.as_ref());
+    zoom(&mut cx, window, &ws, out.as_ref());
 
     // Back to the library: the lecture's course is chosen, and the next launch reopens it there.
     cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.back_to_library(window, cx))).unwrap();
@@ -196,6 +197,61 @@ fn lecture_picker(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Ent
     });
     wait_for_images(cx, window);
     snapshot(cx, window, out, "lecture-bar");
+}
+
+/// Ctrl+wheel and a trackpad pinch zoom around the pointer: the point of the slide under it stays there; the zoom is
+/// kept once the wheel stops, and 맞춤 forgets it.
+fn zoom(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Workspace>, out: Option<&PathBuf>) {
+    let viewer = cx.update(|cx| match &ws.read(cx).screen {
+        Screen::Lecture(v) => v.clone(),
+        Screen::Library => unreachable!(),
+    });
+    // Scrolled into the deck a little first, so the anchor is not at the top.
+    for _ in 0..3 {
+        press(cx, window, "j");
+    }
+    settle(cx, window, |_| true);
+    let at = point(px(820.), px(430.));
+    let near = |a: f32, b: f32, what: &str| assert!((a - b).abs() < 0.01, "{what}: {a} ≠ {b}");
+    let before = cx.update(|cx| viewer.read(cx).point_at(at)).unwrap();
+    let wheel = |cx: &mut HeadlessAppContext, dy: f32| {
+        let modifiers = Modifiers { control: true, ..Default::default() };
+        let event = ScrollEvent { position: at, delta: ScrollDelta::Pixels(point(px(0.), px(dy))), modifiers, ..Default::default() };
+        pointer(cx, window, PlatformInput::Scroll(event));
+    };
+    for _ in 0..6 {
+        wheel(cx, 12.);
+    }
+    settle(cx, window, |_| true);
+    draw(cx, window);
+    let (z, after) = cx.update(|cx| (viewer.read(cx).zoom(), viewer.read(cx).point_at(at).unwrap()));
+    near(z, (6. * 0.12f32).exp(), "six wheel steps of 12 px in");
+    let (anchor, (pitch, model), [(max_x, model_x), (max_y, model_y)]) = after;
+    near(pitch, model, "the list lays a slide out where the model has it");
+    near(max_x, model_x, "and scrolls as far across");
+    near(max_y, model_y, "and as far down");
+    assert_eq!(anchor.index, before.0.index, "the same slide under the pointer");
+    near(anchor.x, before.0.x, "the same point across");
+    near(anchor.y, before.0.y, "the same point down");
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "zoomed");
+    cx.update(|cx| assert_eq!(ws.read(cx).ui.get().zoom, Some(z), "kept once the wheel stopped"));
+
+    // A pinch out, around the same point (where the pointer is: a pinch goes to what is under it).
+    pointer(cx, window, PlatformInput::MouseMove(MouseMoveEvent { position: at, pressed_button: None, modifiers: Modifiers::default() }));
+    let pinch = PinchEvent { position: at, delta: -0.2, phase: TouchPhase::Ended, ..Default::default() };
+    pointer(cx, window, PlatformInput::Pinch(pinch));
+    settle(cx, window, |_| true);
+    draw(cx, window);
+    let (pinched, again) = cx.update(|cx| (viewer.read(cx).zoom(), viewer.read(cx).point_at(at).unwrap()));
+    assert!(pinched < z, "{pinched}");
+    assert_eq!(again.0.index, before.0.index);
+    near(again.0.y, before.0.y, "the pinch keeps it too");
+    cx.update(|cx| assert_eq!(ws.read(cx).ui.get().zoom, Some(pinched)));
+
+    press(cx, window, if cfg!(target_os = "macos") { "cmd-0" } else { "ctrl-0" });
+    settle(cx, window, |cx| viewer.read(cx).zoom() == 1.);
+    cx.update(|cx| assert_eq!(ws.read(cx).ui.get().zoom, None, "맞춤 is not kept"));
 }
 
 /// The library's own changes, as its menus make them: a new course (its name field), a lecture moved into it, a PDF
