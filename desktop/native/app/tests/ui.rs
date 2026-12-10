@@ -31,6 +31,16 @@ fn main() {
     }
     let home = std::env::temp_dir().join(format!("es-ui-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
+    // The LLMs are the fakes of tests/fixtures (never a real model), and no 정리본 starts on its own.
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../tests/fixtures").canonicalize().unwrap();
+    // SAFETY: no other thread runs yet.
+    unsafe {
+        std::env::set_var("CLAUDE_BIN", fixtures.join("fake-claude.mjs"));
+        std::env::set_var("CODEX_BIN", fixtures.join("fake-codex.mjs"));
+        std::env::set_var("EASY_STUDY_AUTO_DIGEST", "0");
+        std::env::remove_var("ANTHROPIC_API_KEY");
+        std::env::remove_var("OPENAI_API_KEY");
+    }
     let (server, url) = start_server(resources, &home);
     let client = Client::new(url::Url::parse(&url).unwrap(), Auth::None, "test");
     let check = Client::new(url::Url::parse(&url).unwrap(), Auth::None, "test");
@@ -104,6 +114,7 @@ fn main() {
     lecture_picker(&mut cx, window, &ws, &seeded, out.as_ref());
     zoom(&mut cx, window, &ws, out.as_ref());
     digest(&mut cx, window, &ws, &seeded, &home, out.as_ref());
+    chat(&mut cx, window, &ws, out.as_ref());
     annotations(&mut cx, window, &ws, &check, out.as_ref());
     settings(&mut cx, window, &ws, out.as_ref());
 
@@ -287,6 +298,13 @@ fn digest(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Work
         ],
     });
     std::fs::write(removed.join("3.json"), serde_json::to_vec(&archived).unwrap()).unwrap();
+    cx.update(|cx| {
+        ws.update(cx, |w, cx| {
+            assert_eq!(w.ui.layout().side_tab, easy_study::state::SideTab::Chat, "채팅 first");
+            w.ui.layout_mut().side_tab = easy_study::state::SideTab::Digest;
+            cx.notify();
+        })
+    });
     cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.open_lecture(&lecture, window, cx))).unwrap();
     let panel = |cx: &mut HeadlessAppContext| cx.update(|cx| ws.read(cx).digest.clone().unwrap());
     settle(cx, window, |cx| ws.read(cx).digest.as_ref().is_some_and(|d| d.read(cx).info.is_some()));
@@ -869,6 +887,71 @@ fn annotations(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity
     // The pen's ink is kept per device.
     cx.update(|cx| viewer.update(cx, |v: &mut Viewer, cx| v.set_pens(easy_study::state::Pens { ink_color: AnnotationColor::Red, ..v.pens }, cx)));
     settle(cx, window, |cx| ws.read(cx).ui.layout().pens.ink_color == AnnotationColor::Red);
+}
+
+/// The 채팅 tab: the intro; a question with no chat makes one, sends the deck (its card) and the answer streams in
+/// (the fake claude's); another chat from 대화 기록; the first one again.
+fn chat(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Workspace>, out: Option<&PathBuf>) {
+    use es_core::types::{MessageKind, MessageRole};
+    cx.update(|cx| {
+        ws.update(cx, |w, cx| {
+            w.ui.layout_mut().side_tab = easy_study::state::SideTab::Chat;
+            cx.notify();
+        })
+    });
+    let panel = cx.update(|cx| ws.read(cx).chat.clone().expect("a lecture is open"));
+    let chat = cx.update(|cx| panel.read(cx).chat.clone());
+    settle(cx, window, |cx| chat.read(cx).sessions.is_some());
+    cx.update(|cx| {
+        assert_eq!(chat.read(cx).sessions.as_ref().map(Vec::len), Some(0));
+        assert!(panel.read(cx).choice.is_some(), "the fake claude is there");
+    });
+    snapshot(cx, window, out, "chat-intro");
+
+    let answered = |cx: &App, n: usize| {
+        let c = chat.read(cx);
+        !c.any_running()
+            && c.session.as_ref().is_some_and(|s| {
+                s.messages.iter().filter(|m| m.role == MessageRole::Assistant && m.kind == MessageKind::Question && m.text.starts_with("안녕 세계")).count() == n
+            })
+    };
+    cx.update_window(window, |_, window, cx| {
+        panel.update(cx, |p, cx| {
+            p.input.update(cx, |s, cx| s.set_value("레지스터가 뭐야?", window, cx));
+            p.send(None, window, cx);
+        })
+    })
+    .unwrap();
+    settle(cx, window, |cx| answered(cx, 1));
+    let first = cx.update(|cx| {
+        let c = chat.read(cx);
+        let s = c.session.as_ref().unwrap();
+        assert!(s.summary.primed, "the deck went first");
+        assert_eq!(s.messages.iter().filter(|m| m.kind == MessageKind::Prime).count(), 2, "its card");
+        assert!(s.messages.iter().any(|m| m.role == MessageRole::User && m.text == "레지스터가 뭐야?"));
+        assert!(panel.read(cx).input.read(cx).value().is_empty(), "the composer is emptied");
+        assert_eq!(panel.read(cx).placeholder, (es_i18n::msg().chat.placeholder)(3), "not 답변을 기다리는 중… any more");
+        assert_eq!(c.sessions.as_ref().map(Vec::len), Some(1));
+        s.summary.id.clone()
+    });
+    cx.update(|cx| assert_eq!(ws.read(cx).ui.get().chats.values().next(), Some(&first), "remembered for the lecture"));
+    snapshot(cx, window, out, "chat-answer");
+
+    // A quick question in the same chat.
+    let quick = es_i18n::msg().chat.quick_prompts[0];
+    cx.update_window(window, |_, window, cx| panel.update(cx, |p, cx| p.send(Some(quick), window, cx))).unwrap();
+    settle(cx, window, |cx| answered(cx, 2));
+
+    // 새 대화 (the deck sent to it first), then back to the first.
+    cx.update(|cx| {
+        let choice = panel.read(cx).choice.clone();
+        chat.update(cx, |c, cx| c.new_session(choice, 1, 1, cx))
+    });
+    settle(cx, window, |cx| chat.read(cx).sessions.as_ref().map(Vec::len) == Some(2) && chat.read(cx).session.as_ref().is_some_and(|s| s.summary.id != first));
+    cx.update(|cx| assert!(chat.read(cx).session.as_ref().unwrap().messages.iter().all(|m| m.kind == MessageKind::Prime)));
+    snapshot(cx, window, out, "chat-new");
+    cx.update(|cx| chat.update(cx, |c, cx| c.select(Some(first.clone()), cx)));
+    settle(cx, window, |cx| answered(cx, 2) && chat.read(cx).session_id.as_deref() == Some(first.as_str()));
 }
 
 fn viewer_of_app(ws: &Entity<Workspace>, cx: &App) -> Option<Entity<easy_study::viewer::Viewer>> {

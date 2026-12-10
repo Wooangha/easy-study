@@ -86,7 +86,7 @@ impl Workspace {
         PickerModel::new(self.docs(), self.courses(), &self.lib.layout)
     }
 
-    fn open_doc_id(&self, cx: &App) -> Option<String> {
+    pub(crate) fn open_doc_id(&self, cx: &App) -> Option<String> {
         match &self.screen {
             Screen::Lecture(viewer) => Some(viewer.read(cx).doc.id.clone()),
             Screen::Library => None,

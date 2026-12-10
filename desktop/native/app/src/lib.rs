@@ -7,6 +7,8 @@ pub mod app;
 pub mod annotate;
 pub mod annotations;
 pub mod assets;
+pub mod chat;
+pub mod chat_panel;
 pub mod chooser;
 pub mod dnd;
 pub mod images;

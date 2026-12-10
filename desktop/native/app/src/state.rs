@@ -42,6 +42,9 @@ pub struct ServerState {
     /// The LLM new digests (later sessions) run on (es_core::providers; absent: the first available).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub choice: Option<es_core::providers::ProviderChoice>,
+    /// The chat shown last in each lecture.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub chats: BTreeMap<String, String>,
 }
 
 impl ServerState {
@@ -80,20 +83,27 @@ pub struct Layout {
     /// The side panel's tab.
     #[serde(default, skip_serializing_if = "SideTab::is_default")]
     pub side_tab: SideTab,
+    /// The chat's ±N (None: chat::DEFAULT_NEIGHBORS).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neighbors: Option<u32>,
+    /// 학생의 메모를 튜터에게 보이기 (None: on).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memos_to_tutor: Option<bool>,
 }
 
-/// The tabs of the side panel (the web's PanelTab; 채팅 and 녹음 come with P5 and P6).
+/// The tabs of the side panel (the web's PanelTab; 노트 and 녹음 come later).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SideTab {
     #[default]
+    Chat,
     Digest,
     Memos,
 }
 
 impl SideTab {
     fn is_default(&self) -> bool {
-        *self == SideTab::Digest
+        *self == SideTab::Chat
     }
 }
 

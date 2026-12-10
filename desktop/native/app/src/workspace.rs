@@ -1,6 +1,7 @@
 //! The app on a server: the top bar, then the library (library.rs) or a lecture (viewer.rs). One per connection; its
 //! requests run on the background executor and come back here.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -101,6 +102,10 @@ pub struct Workspace {
     pub digest: Option<Entity<crate::digest::DigestPanel>>,
     /// The 메모 tab of the open lecture.
     pub memos: Option<Entity<crate::memos::MemoList>>,
+    /// The open lecture's 채팅 tab.
+    pub chat: Option<Entity<crate::chat_panel::ChatPanel>>,
+    /// Chats of lectures left while an answer was being written (they keep running; reopened with the lecture).
+    chats: HashMap<String, Entity<crate::chat::Chat>>,
     /// The library request the answers belong to.
     generation: u64,
     polling: bool,
@@ -136,6 +141,8 @@ impl Workspace {
             focus: cx.focus_handle(),
             digest: None,
             memos: None,
+            chat: None,
+            chats: HashMap::new(),
             generation: 0,
             polling: false,
         };
@@ -310,12 +317,94 @@ impl Workspace {
         self.ui.save();
         if let Some(digest) = &self.digest {
             digest.update(cx, |d, cx| {
-                d.choice = Some(choice);
+                d.choice = Some(choice.clone());
+                cx.notify();
+            });
+        }
+        if let Some(chat) = &self.chat {
+            chat.update(cx, |c, cx| {
+                c.choice = Some(choice);
                 cx.notify();
             });
         }
         cx.notify();
     }
+
+    /// The open lecture's chat goes away: kept (running on) while it writes an answer.
+    fn park_chat(&mut self, cx: &mut Context<Self>) {
+        self.chats.retain(|_, c| c.read(cx).any_running());
+        if let Some(panel) = self.chat.take() {
+            let chat = panel.read(cx).chat.clone();
+            if chat.read(cx).any_running() {
+                let doc = chat.read(cx).doc_id.clone();
+                self.chats.insert(doc, chat);
+            }
+        }
+    }
+
+    /// The 채팅 tab of `doc` (its running chat when it was left while answering).
+    fn open_chat(&mut self, doc: &DocMeta, start: u32, viewer: &Entity<Viewer>, digest: &Entity<crate::digest::DigestPanel>, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::chat_panel::ChatPanelEvent;
+        let chat = match self.chats.remove(&doc.id) {
+            Some(chat) if chat.read(cx).deck_rev == doc.deck_rev.unwrap_or(0) => chat,
+            _ => {
+                let saved = self.ui.get().chats.get(&doc.id).cloned();
+                let client = self.client.clone();
+                cx.new(|cx| crate::chat::Chat::new(client, doc, saved, cx))
+            }
+        };
+        let layout = self.ui.layout().clone();
+        let neighbors = layout.neighbors.unwrap_or(crate::chat::DEFAULT_NEIGHBORS);
+        let (providers, choice) = (self.health.providers.clone(), self.llm_choice());
+        let panel = cx.new(|cx| {
+            let mut p = crate::chat_panel::ChatPanel::new(chat, start, neighbors, providers, choice, window, cx);
+            p.memos_to_tutor = layout.memos_to_tutor.unwrap_or(true);
+            p
+        });
+        cx.observe(digest, {
+            let panel = panel.downgrade();
+            move |_, digest, cx| {
+                let ready = digest.read(cx).info.as_ref().is_some_and(|i| i.status == "ready");
+                let _ = panel.update(cx, |p, cx| {
+                    if p.digest_ready != ready {
+                        p.digest_ready = ready;
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+        cx.subscribe_in(&panel, window, {
+            let (viewer, digest) = (viewer.downgrade(), digest.downgrade());
+            move |this, _, event: &ChatPanelEvent, window, cx| match event {
+                ChatPanelEvent::GoTo(slide) => {
+                    let _ = viewer.update(cx, |v, cx| v.go_to(*slide, cx));
+                }
+                ChatPanelEvent::Pinned(_) => {}
+                ChatPanelEvent::NeighborsChanged(n) => {
+                    this.ui.layout_mut().neighbors = Some(*n);
+                    this.ui.save();
+                }
+                ChatPanelEvent::Selected(sid) => {
+                    let Some(doc) = this.open_doc_id(cx) else { return };
+                    match sid {
+                        Some(sid) => this.ui.server().chats.insert(doc, sid.clone()),
+                        None => this.ui.server().chats.remove(&doc),
+                    };
+                    this.ui.save();
+                }
+                ChatPanelEvent::SessionCreated => {
+                    // The server may have started the lecture's 정리본.
+                    let _ = digest.update(cx, |d, cx| d.refresh(window, cx));
+                }
+                ChatPanelEvent::NotesChanged => {}
+            }
+        })
+        .detach();
+        self.chat = Some(panel);
+    }
+
+
 
     pub fn open_lecture(&mut self, doc_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.open_lecture_at(doc_id, None, window, cx);
@@ -340,7 +429,7 @@ impl Workspace {
         let digest = cx.new(|cx| crate::digest::DigestPanel::new(doc.clone(), client.clone(), llm, start, all, window, cx));
         let pens = self.ui.layout().pens;
         let lectures = self.docs().iter().filter(|d| d.id != doc.id && d.status == "ready").map(|d| (d.id.clone(), d.title.clone())).collect();
-        let viewer = cx.new(|cx| Viewer::new(doc, client, start, zoom, banner, pens, window, cx));
+        let viewer = cx.new(|cx| Viewer::new(doc.clone(), client, start, zoom, banner, pens, window, cx));
         viewer.update(cx, |v, _| v.lectures = lectures);
         cx.subscribe_in(&viewer.read(cx).annotations.clone(), window, |this, _, event: &crate::annotations::AnnotationsEvent, window, cx| match event {
             crate::annotations::AnnotationsEvent::Notice(text, error) => {
@@ -363,6 +452,8 @@ impl Workspace {
             }
         })
         .detach();
+        self.park_chat(cx);
+        self.open_chat(&doc, start, &viewer, &digest, window, cx);
         self.digest = Some(digest);
         let memos = cx.new(|cx| crate::memos::MemoList::new(viewer.read(cx).annotations.clone(), start, window, cx));
         cx.subscribe_in(&memos, window, {
@@ -385,6 +476,9 @@ impl Workspace {
                 }
                 if let Some(memos) = &this.memos {
                     memos.update(cx, |m, cx| m.set_focused(*slide, cx));
+                }
+                if let Some(chat) = &this.chat {
+                    chat.update(cx, |c, cx| c.set_focused(*slide, window, cx));
                 }
             }
             crate::viewer::ViewerEvent::OpenLecture { doc_id, slide } => {
@@ -437,6 +531,7 @@ impl Workspace {
         self.screen = Screen::Library;
         self.digest = None;
         self.memos = None;
+        self.park_chat(cx);
         window.focus(&self.focus, cx);
         self.ui.server().last_doc = None;
         self.ui.save();
@@ -495,8 +590,9 @@ impl Workspace {
                     cx.notify();
                 }))
         };
-        let content: AnyElement = match (tab, &self.memos) {
-            (SideTab::Memos, Some(memos)) => memos.clone().into_any_element(),
+        let content: AnyElement = match (tab, &self.memos, &self.chat) {
+            (SideTab::Memos, Some(memos), _) => memos.clone().into_any_element(),
+            (SideTab::Chat, _, Some(chat)) => chat.clone().into_any_element(),
             _ => digest.into_any_element(),
         };
         let side = v_flex()
@@ -509,6 +605,7 @@ impl Workspace {
                     .px_2()
                     .pt_2()
                     .gap_1()
+                    .child(tab_button("tab-chat", SideTab::Chat, m.chat.tab))
                     .child(tab_button("tab-digest", SideTab::Digest, m.digest.tab).children(badge))
                     .child(
                         tab_button("tab-memos", SideTab::Memos, m.memos.tab)

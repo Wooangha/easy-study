@@ -222,6 +222,8 @@ pub struct Texts {
     /// The LLM a session or digest runs on.
     pub llm: Llm,
     /// The settings dialog (⌘,).
+    /// The chat (채팅 tab, DESIGN §5).
+    pub chat: Chat,
     pub settings: Settings,
     /// 필기 on the slides (DESIGN §25, §29): the tools, the selection, the store's notices.
     pub annot: Annot,
@@ -660,6 +662,107 @@ pub struct Llm {
     pub effort_default: &'static str,
     pub effort_option: fn(&str) -> String,
     pub unavailable_list: fn(&str) -> String,
+}
+
+pub struct Chat {
+    // The side panel's tabs.
+    pub tab: &'static str,
+    pub notes_tab: &'static str,
+    // ChatPanel: the empty states and the header.
+    pub creating: &'static str,
+    pub empty_title: &'static str,
+    /// The LLM named in empty_intro when none is chosen.
+    pub llm_fallback: &'static str,
+    /// (the LLM, the slide count, the digest is ready, neighbors).
+    pub empty_intro: fn(&str, u32, bool, u32) -> String,
+    pub start_session: &'static str,
+    pub tip_keys: &'static str,
+    pub tip_pin: &'static str,
+    pub tip_notes: &'static str,
+    pub tip_digest: &'static str,
+    pub loading_session: &'static str,
+    pub not_primed: &'static str,
+    pub prime_all: &'static str,
+    pub prime_later: &'static str,
+    pub type_question: &'static str,
+    pub viewed_slide: &'static str,
+    pub unpin_title: &'static str,
+    pub pin_title: &'static str,
+    pub pinned: fn(u32) -> String,
+    pub pin: &'static str,
+    pub neighbors_title: &'static str,
+    pub neighbors: &'static str,
+    pub switch_title: fn(&str) -> String,
+    pub switch_title_running: fn(&str) -> String,
+    pub close_notice: &'static str,
+    /// Where the session's LLM changed: "여기부터 Codex · gpt-5.5 · 추론 높음".
+    pub switch_marker: fn(&str) -> String,
+    pub switch_notice: fn(&str) -> String,
+    // LlmSwitchDialog.
+    pub switch_dialog_title: &'static str,
+    pub switch_current: fn(&str) -> String,
+    pub switch_dialog_about: &'static str,
+    pub switch_apply: &'static str,
+    // MessageList.
+    pub sending: &'static str,
+    pub copied: &'static str,
+    pub tutor: &'static str,
+    pub copy_title: &'static str,
+    pub requesting: &'static str,
+    pub reading_slides: &'static str,
+    pub thinking: &'static str,
+    pub stopping: &'static str,
+    pub unfinished_elsewhere: &'static str,
+    pub retry: &'static str,
+    pub retry_prime_title: &'static str,
+    pub retry_prime: &'static str,
+    pub answer_failed: fn(&str) -> String,
+    pub answer_aborted: &'static str,
+    pub stop: &'static str,
+    /// The card that feeds the whole deck (its slide count).
+    pub prime_sending: fn(u32) -> String,
+    pub prime_sent: fn(u32) -> String,
+    pub prime_failed_card: fn(u32) -> String,
+    pub prime_aborted: fn(u32) -> String,
+    // Composer.
+    pub quick_prompts: [&'static str; 4],
+    pub placeholder: fn(u32) -> String,
+    pub placeholder_running: &'static str,
+    pub send: &'static str,
+    pub send_title: &'static str,
+    pub stop_title: &'static str,
+    pub target_pinned: &'static str,
+    pub target_focused: &'static str,
+    pub with_neighbors: fn(u32, u32) -> String,
+    // ChatHistory: 대화 기록 and 새 대화.
+    pub history: &'static str,
+    pub history_title: fn(usize) -> String,
+    pub no_history: &'static str,
+    pub loading: &'static str,
+    pub message_count: fn(u32) -> String,
+    pub current: &'static str,
+    pub delete: &'static str,
+    pub delete_running: &'static str,
+    pub delete_confirm_title: &'static str,
+    pub delete_confirm_message: &'static str,
+    pub delete_confirm_label: &'static str,
+    pub new_chat: &'static str,
+    pub new_chat_head: &'static str,
+    pub start: &'static str,
+    pub start_running: &'static str,
+    // useStudySession's notices.
+    pub list_failed: fn(&str) -> String,
+    pub load_failed: fn(&str) -> String,
+    pub connection_lost_reload: &'static str,
+    pub connection_lost: fn(&str) -> String,
+    pub create_failed: fn(&str) -> String,
+    pub prime_failed: &'static str,
+    pub switch_while_running: &'static str,
+    pub switch_failed: fn(&str) -> String,
+    pub delete_while_running: &'static str,
+    pub delete_failed: fn(&str) -> String,
+    pub deleted: &'static str,
+    pub busy_answering: &'static str,
 }
 
 pub struct Settings {
