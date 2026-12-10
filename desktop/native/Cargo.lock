@@ -2733,6 +2733,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "es-audio"
+version = "0.0.0"
+dependencies = [
+ "cpal",
+ "es-core",
+ "rubato",
+ "serde_json",
+ "signalsmith-stretch",
+ "symphonia",
+ "tempfile",
+]
+
+[[package]]
 name = "es-core"
 version = "0.0.0"
 dependencies = [
