@@ -1216,3 +1216,260 @@ pub struct DeckChangedResponse {
 pub const MAX_ATTACHMENTS: usize = 6;
 /// The largest image upload (bytes).
 pub const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
+
+// ---------------------------------------------------------------------------
+// Lecture recordings (DESIGN §22): recorded inside the app (live, transcribed a few seconds behind) or uploaded,
+// transcribed locally with whisper.cpp, aligned to slides, used as tutor context and replayed in sync with slides
+// (shared/types.ts, as server/recordings writes them).
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RecordingSource {
+    Live,
+    Upload,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RecordingStatus {
+    Recording,
+    Paused,
+    /// An upload whose audio is being extracted (ffmpeg).
+    Converting,
+    Ready,
+    Error,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TranscriptStatus {
+    None,
+    Queued,
+    Running,
+    Ready,
+    Error,
+}
+
+/// The lecture language of a recording ('auto': whisper detects it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RecordingLanguage {
+    Ko,
+    En,
+    Auto,
+}
+
+impl RecordingLanguage {
+    /// Its id on the wire: "ko", "en", "auto".
+    pub fn id(self) -> &'static str {
+        match self {
+            RecordingLanguage::Ko => "ko",
+            RecordingLanguage::En => "en",
+            RecordingLanguage::Auto => "auto",
+        }
+    }
+}
+
+/// How the current slide assignment was produced.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AlignmentKind {
+    None,
+    Timeline,
+    Lexical,
+    Llm,
+}
+
+/// RecordingInfo.playback: a same-origin URL of the audio once it can be played.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordingPlayback {
+    pub url: String,
+    pub mime: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingInfo {
+    /// is_recording_id.
+    pub id: String,
+    pub doc_id: String,
+    pub title: String,
+    pub source: RecordingSource,
+    pub status: RecordingStatus,
+    pub language: RecordingLanguage,
+    /// Language 'auto': the language whisper detected once it did (e.g. "ko", "en").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detected_language: Option<String>,
+    /// Whisper model id used (or to be used) for this recording.
+    pub model: String,
+    /// Live recordings: transcribe while recording (false = only after stop).
+    pub live_transcribe: bool,
+    pub created_at: String,
+    /// Seconds of audio stored so far (live) or total (upload).
+    pub duration_sec: f64,
+    pub transcript_status: TranscriptStatus,
+    /// Seconds of audio transcribed so far.
+    pub transcribed_sec: f64,
+    pub alignment: AlignmentKind,
+    /// Segments with a manually set slide (markers) exist.
+    pub has_manual_markers: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// Written as null until the audio can be played.
+    pub playback: Option<RecordingPlayback>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TranscriptSegment {
+    /// Stable, increasing within a recording.
+    pub id: u64,
+    /// Seconds from the start of the recording.
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+    /// The slide this segment was said on (None: not about a slide, e.g. an announcement).
+    pub slide: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingTranscript {
+    pub recording_id: String,
+    pub segments: Vec<TranscriptSegment>,
+    /// The recording's manual markers (markers.json), so every device shows the stored list (DESIGN §28).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub markers: Option<Vec<AlignmentMarker>>,
+}
+
+/// The student viewed `slide` from recording time `t` (seconds, recording clock) on (POST …/slides).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SlideViewEvent {
+    pub t: f64,
+    pub slide: u32,
+}
+
+/// A manual correction: from recording time `t` on, the lecture is on `slide` (None: off-slide). A hard constraint for
+/// the alignment (PUT …/markers).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AlignmentMarker {
+    pub t: f64,
+    pub slide: Option<u32>,
+}
+
+/// POST /api/docs/:docId/recordings.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateLiveRecordingRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<RecordingLanguage>,
+    /// Whisper model id; None = the recommended installed model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// None = true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_transcribe: Option<bool>,
+}
+
+/// AsrModelInfo.downloading: a download running.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AsrDownload {
+    pub received_bytes: u64,
+    pub total_bytes: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AsrModelInfo {
+    pub id: String,
+    pub label: String,
+    pub size_bytes: u64,
+    pub installed: bool,
+    /// Present while a download runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub downloading: Option<AsrDownload>,
+    /// Why the last download failed (absent while downloading, once installed, or before any failure).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// The recommended default for this machine.
+    pub recommended: bool,
+}
+
+/// What transcription runs on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AsrAcceleration {
+    /// Apple Silicon builds.
+    Metal,
+    /// A GPU found through Vulkan (Windows x64 / Linux x64 builds, see AsrStatus.gpu).
+    Vulkan,
+    /// Otherwise, and after the GPU failed (see AsrStatus.gpu_error).
+    Cpu,
+}
+
+/// AsrStatus.gpu: `integrated` = built-in graphics sharing the system memory.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AsrGpu {
+    pub name: String,
+    pub integrated: bool,
+}
+
+/// GET /api/asr.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AsrStatus {
+    /// whisper-cli found and runnable.
+    pub engine_available: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_version: Option<String>,
+    /// Why the engine is unavailable (in the server's language, actionable).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub acceleration: AsrAcceleration,
+    /// The GPU (present when acceleration is Vulkan).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu: Option<AsrGpu>,
+    /// A GPU was found but a run on it failed, so everything runs on the CPU until the server restarts: why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_error: Option<String>,
+    /// ffmpeg found (needed for uploads only).
+    pub ffmpeg_available: bool,
+    pub models: Vec<AsrModelInfo>,
+}
+
+/// RecordingEvent::Realigned: the new slide of an existing segment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlideUpdate {
+    pub id: u64,
+    pub slide: Option<u32>,
+}
+
+/// Events on GET …/recordings/:rid/events (SSE, `event: <type>`, JSON data; `id:` = the segment id of a `segment`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum RecordingEvent {
+    Status { recording: Box<RecordingInfo> },
+    Segment { segment: TranscriptSegment },
+    /// Slides of existing segments changed (re-alignment).
+    Realigned { segments: Vec<SlideUpdate> },
+    Ping,
+}
+
+/// shared/types.ts RECORDING_ID_RE (`^[a-z0-9][a-z0-9-]{0,80}$`).
+pub fn is_recording_id(id: &str) -> bool {
+    let b = id.as_bytes();
+    (1..=81).contains(&b.len())
+        && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
+        && b[1..].iter().all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+}
+
+/// Live audio: PCM signed 16-bit little-endian, mono, at this rate (Hz).
+pub const LIVE_SAMPLE_RATE: u32 = 16_000;
+/// A live recording's speech is "the last minutes of the lecture" for the tutor only while its device sends audio (or a
+/// pause / resume) at least this often (ms): a recording whose device is gone stops being injected.
+pub const LIVE_SPEECH_IDLE_MS: u64 = 10 * 60 * 1000;
+/// The largest uploaded recording (bytes).
+pub const MAX_RECORDING_UPLOAD_BYTES: u64 = 4 * 1024 * 1024 * 1024;

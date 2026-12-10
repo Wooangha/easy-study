@@ -785,6 +785,307 @@ async function chatCases() {
 
 export const chatText = async () => `${JSON.stringify(await chatCases())}\n`;
 
+// ---------------------------------------------------------------------------
+// The recording (녹음) side: JavaScript's number formatting (String(n), toFixed) where the copy shows numbers, the
+// playback speed (web/src/lib/recording/rate.ts), the "여기부터 p.N" markers (markers.ts), time ↔ segment ↔ slide
+// (timeline.ts), the SSE events and their reducer (events.ts), the uploader's arithmetic and request bodies
+// (uploader.ts, pcm.ts), the labels' decisions (labels.ts) and the stored settings (settings.ts). Loaded at run time,
+// like the chat's modules. Not here: levelOf (Math.log10 may differ in the last bit from the platform's), and inputs
+// the Rust types cannot hold (segment ids or slides that are not whole numbers, slides past 2^32).
+// ---------------------------------------------------------------------------
+
+export const RECORDING_FILE = fileURLToPath(new URL('../desktop/native/crates/es-core/tests/golden/recording.json', import.meta.url));
+
+/** A double with a random mantissa and decimal exponent in [lo, hi]. */
+const randomDouble = (rand: () => number, lo: number, hi: number) => rand() * 10 ** (lo + Math.floor(rand() * (hi - lo + 1)));
+
+function recordingInfo(patch: Record<string, unknown> = {}) {
+  return {
+    id: 'rec-1',
+    docId: 'doc-1',
+    title: '녹음',
+    source: 'live',
+    status: 'recording',
+    language: 'ko',
+    model: 'm',
+    liveTranscribe: true,
+    createdAt: '2026-09-27T00:00:00Z',
+    durationSec: 10.5,
+    transcriptStatus: 'running',
+    transcribedSec: 4.25,
+    alignment: 'timeline',
+    hasManualMarkers: false,
+    playback: null,
+    ...patch,
+  };
+}
+
+async function recordingCases() {
+  const rate = await webModule('../web/src/lib/recording/rate.ts');
+  const labels = await webModule('../web/src/lib/recording/labels.ts');
+  const markers = await webModule('../web/src/lib/recording/markers.ts');
+  const timeline = await webModule('../web/src/lib/recording/timeline.ts');
+  const events = await webModule('../web/src/lib/recording/events.ts');
+  const uploader = await webModule('../web/src/lib/recording/uploader.ts');
+  const pcm = await webModule('../web/src/lib/recording/pcm.ts');
+  const settings = await webModule('../web/src/lib/recording/settings.ts');
+  const rand = mulberry32(20261213);
+  const int = (n: number) => Math.floor(rand() * n);
+  const pick = <T>(xs: readonly T[]): T => xs[int(xs.length)];
+
+  // Number → string, and toFixed.
+  const numbers = [
+    0, 1, 1.5, 0.1 + 0.2, 1 / 3, 2 / 3, 1e21, 1e-7, 1.5e-7, 123456789012345680000, 1.005, 44.9, 5e-324, 1.7976931348623157e308,
+    1e-6, 0.000001234, 1e20, 999999999999999900000, 2 ** 53, 2 ** 53 + 2, 100, 1e300, 4.35, -1.5, -0.000001, -1e21, 5e-7,
+    0.5, 1.1 + 0.2, 25, 0.29, 1.01, 2.68, 1234.5678, 1e-300, 9.999999999999999e20, 1.0000000000000002,
+  ];
+  for (let i = 0; i < 150; i++) numbers.push(randomDouble(rand, -12, 25));
+  for (let i = 0; i < 100; i++) numbers.push(Math.round(rand() * 30000) / 100);
+  for (let i = 0; i < 50; i++) numbers.push(int(1000) / 10);
+  const fixed = [
+    0.5, 1.5, 2.5, 1.005, 1.045, 1.25, 1.35, 8.345, 0.05, 0.15, 999.95, 4.294967296, 1.2499999999999998, 1e20, 1.23e21, 0, 1e-10,
+    -1.005, -0.04, 0.574041195, 0.190085487, 9.95, 99.95, 0.95,
+  ];
+  for (let i = 0; i < 150; i++) fixed.push(randomDouble(rand, -4, 12));
+  for (let i = 0; i < 50; i++) fixed.push(int(100000) / 1000 + 0.05);
+
+  const sizes = [0, 1, 499_999, 500_000, 999_999_999, 1e9, 1.05e9, 1.25e9, 1.35e9, 4 * 1024 ** 3, 574_041_195, 190_085_487, 2.5e6, 1.5e6];
+  for (let i = 0; i < 100; i++) sizes.push(Math.floor(randomDouble(rand, 3, 10)));
+
+  // The playback speed.
+  const raws = [...rate.SNAP_RATES];
+  for (const m of rate.SNAP_RATES as number[]) {
+    for (const d of [rate.MAGNET_HOLD, rate.MAGNET_REACH, (rate.MAGNET_HOLD + rate.MAGNET_REACH) / 2, 0.06, 0.125, 0.01]) raws.push(m - d, m + d);
+  }
+  for (let i = 0; i < 300; i++) raws.push(-0.5 + rand() * 4);
+  for (let i = 0; i < 100; i++) raws.push(int(400) / 100);
+  for (let i = 0; i < 100; i++) raws.push(Math.round((0.3 + rand() * 3) * 1000) / 1000);
+  const fractions: number[] = [0, 1, 0.2, 0.5];
+  for (const travel of [140, 222, 400]) for (let x = 0; x <= travel; x += 0.25 * (1 + int(8))) fractions.push(x / travel);
+  const typed = ['', ' ', 'abc', '-1', '1.2.3', '1e1', '0x2', '.', '1..5', 'x', '2xx', '1,5,0', '٣', '１.５', '1.5 x', '1.5 배속'];
+  const suffixes = ['', 'x', 'X', '×', '배', '배속', ' x', '\t×', '　배속', '속'];
+  const spaces = ['', ' ', ' ', '﻿', ' ', '\t\n'];
+  for (let i = 0; i < 300; i++) {
+    const decimals = int(5);
+    let n = (rand() * pick([1, 4, 10, 1000])).toFixed(decimals);
+    if (rand() < 0.2) n = n.replace('.', ',');
+    if (rand() < 0.1 && n.startsWith('0.')) n = n.slice(1);
+    if (rand() < 0.1 && decimals === 0) n += '.';
+    typed.push(`${pick(spaces)}${n}${pick(suffixes)}${pick(spaces)}`);
+  }
+  typed.push('1.005', '1.255', '0.285', '2.675', '1.015', '1.125', '2.345', '0.005', '0.015', '9.995', '99999999999999999999999');
+
+  // The markers: random edits, each giving the whole list.
+  const markerRuns = [];
+  for (let run = 0; run < 60; run++) {
+    const pageCount = rand() < 0.3 ? null : 1 + int(30);
+    let state: Array<{ t: number; slide: number | null }> = [];
+    const slide = () => (rand() < 0.15 ? null : int((pageCount ?? 30) + 4));
+    const time = () => {
+      if (state.length > 0 && rand() < 0.4) return pick(state).t + (rand() - 0.5) * 1.3;
+      return pick([Math.round(rand() * 600_000) / 1000, rand() * 600, -rand() * 5, int(600)]);
+    };
+    const steps = [];
+    for (let i = 0; i < 12; i++) {
+      const r = rand();
+      let action;
+      if (r < 0.6) action = { type: 'add', t: time(), slide: slide() };
+      else if (r < 0.8) action = { type: 'remove', t: time() };
+      else if (r < 0.95) action = { type: 'set', markers: Array.from({ length: int(6) }, () => ({ t: time(), slide: slide() })) };
+      else action = { type: 'clear' };
+      state = markers.markersReducer(state, action, pageCount);
+      steps.push([action, state]);
+    }
+    markerRuns.push({ pageCount, steps });
+  }
+  const storedMarkers = [
+    null, 'nope', 7, [], [{ t: 3, slide: null }, { t: 'x' }, 7], [{ t: 1, slide: 2.5 }, { t: 2, slide: 0 }, { t: 3, slide: -1 }],
+    [{ t: 1.004, slide: 2 }, { t: 1.2, slide: 3 }, { t: 0.7, slide: null }], [{ t: -4, slide: 1 }, { t: 9 }, [1, 2], { slide: 3 }],
+    [{ t: 10.125, slide: 4 }, { t: 10.135, slide: 5 }, { t: 2.675, slide: 1 }],
+  ];
+
+  // Time ↔ segment ↔ slide, on random transcripts.
+  const transcripts = [];
+  for (let k = 0; k < 40; k++) {
+    const n = int(14);
+    const segments = [];
+    let t = rand() * 5;
+    for (let id = 0; id < n; id++) {
+      const start = rand() < 0.1 ? t : (t += Math.round(rand() * 8000) / 1000);
+      const end = start + pick([Math.round(rand() * 6000) / 1000, rand() * 6, -0.5, 0]);
+      segments.push({ id: pick([id, id * 3 + 1, n - id]), start, end, text: `s${id}`, slide: rand() < 0.2 ? null : 1 + int(5) });
+    }
+    const sorted = timeline.sortSegments(segments);
+    const times = [-1, 0, ...Array.from({ length: 8 }, () => rand() * (t + 10)), ...sorted.map((s: { start: number }) => s.start)];
+    transcripts.push({
+      segments,
+      sorted: sorted.map((s: { id: number; start: number }) => [s.id, s.start]),
+      at: times.map((x) => [x, timeline.segmentIndexAt(sorted, x), timeline.slideAtTime(sorted, x)]),
+      groups: timeline
+        .groupBySlide(sorted)
+        .map((g: { slide: number | null; start: number; segments: unknown[] }) => [g.slide, g.start, g.segments.length]),
+      speech: [...timeline.speechSecondsBySlide(sorted)],
+      last: events.lastSegmentId(sorted),
+    });
+  }
+  const seconds = [0, -4, 0.5, 59.4, 59.5, 60, 65.9, 119.5, 3599.5, 3600, 3723, 86399.9, 360000];
+  for (let i = 0; i < 150; i++) seconds.push(randomDouble(rand, -1, 5));
+  const lags = Array.from({ length: 40 }, () => [rand() * 600, rand() * 600]);
+  const loaded = Array.from({ length: 40 }, () => [rand() * 300, rand() * 300]);
+
+  // The SSE events.
+  const seg = (id: number, start: number, slide: number | null = 1) => ({ id, start, end: start + 2.5, text: `s${id}`, slide });
+  const frames: Array<[string, string]> = [
+    ['segment', JSON.stringify({ type: 'segment', segment: seg(1, 0) })],
+    ['segment', JSON.stringify(seg(2, 1.25, null))],
+    ['message', JSON.stringify({ type: 'segment', segment: seg(3, 2) })],
+    ['segment', JSON.stringify({ type: 'segment', segment: { ...seg(4, 3), slide: 'x' } })],
+    ['segment', JSON.stringify({ type: 'segment', segment: { id: 5, start: 1, end: 2, slide: 1 } })],
+    ['segment', JSON.stringify({ type: 'segment', segment: null })],
+    ['segment', JSON.stringify({ segment: seg(6, 4) })],
+    ['segment', '{not json'],
+    ['segment', ''],
+    ['segment', '[]'],
+    ['segment', '5'],
+    ['status', JSON.stringify({ type: 'status', recording: recordingInfo() })],
+    ['status', JSON.stringify(recordingInfo({ status: 'ready', error: 'x', detectedLanguage: 'en' }))],
+    ['status', JSON.stringify(recordingInfo({ playback: { url: '/a.wav', mime: 'audio/wav' }, transcriptStatus: 'ready' }))],
+    ['status', JSON.stringify({ type: 'status', recording: { id: 'r', status: 'ready' } })],
+    ['status', '{}'],
+    ['realigned', JSON.stringify([{ id: 1, slide: 4 }, { bad: true }, { id: 2, slide: null }, { id: 3 }])],
+    ['realigned', JSON.stringify({ type: 'realigned', segments: [{ id: 7, slide: 2 }] })],
+    ['message', JSON.stringify({ type: 'realigned', segments: 'no' })],
+    ['realigned', JSON.stringify({ segments: [] })],
+    ['realigned', '{}'],
+    ['realigned', '"text"'],
+    ['ping', ''],
+    ['ping', '{}'],
+    ['message', JSON.stringify({ type: 'ping' })],
+    ['message', '{}'],
+    ['whatever', '{}'],
+    ['status', JSON.stringify({ type: 5, id: 'r', status: 'ready', docId: 'd' })],
+  ];
+  const feedRuns = [];
+  for (let run = 0; run < 30; run++) {
+    let state: { info: unknown; segments: Array<{ id: number }> } = { info: null, segments: [] };
+    const steps = [];
+    for (let i = 0; i < 15; i++) {
+      const r = rand();
+      let event;
+      if (r < 0.6) {
+        const id = int(12);
+        const start = pick([int(20), Math.round(rand() * 20000) / 1000]);
+        event = { type: 'segment', segment: seg(id, start, rand() < 0.2 ? null : 1 + int(4)) };
+      } else if (r < 0.85) {
+        event = { type: 'realigned', segments: Array.from({ length: int(4) }, () => ({ id: int(14), slide: rand() < 0.3 ? null : 1 + int(4) })) };
+      } else if (r < 0.95) {
+        event = { type: 'status', recording: recordingInfo({ transcribedSec: int(100) }) };
+      } else {
+        event = { type: 'ping' };
+      }
+      const next = events.applyRecordingEvent(state, event);
+      steps.push([event, next !== state, next.segments]);
+      state = next;
+    }
+    feedRuns.push(steps);
+  }
+
+  // The uploader's arithmetic and bodies.
+  const jitters = Array.from({ length: 60 }, () => [pick([250, 500, 1000, 2000, 4000, 15000, 3]), rand()]);
+  const offsets = [
+    { offset: 12 }, { offset: 0 }, { offset: -1 }, { offset: 1.5 }, { offset: '3' }, null, [], { offset: 12.0 }, { offset: 2 ** 40 }, {}, 'x',
+  ];
+  const slideBodies = Array.from({ length: 20 }, () =>
+    Array.from({ length: 1 + int(5) }, (_, i) => ({ seq: i + 1, t: Math.round(randomDouble(rand, -1, 4) * 1000) / 1000, slide: 1 + int(300) })),
+  );
+  slideBodies.push([{ seq: 1, t: 1e21, slide: 1 }, { seq: 2, t: 5e-7, slide: 2 }, { seq: 3, t: 0, slide: 3 }]);
+  const byteCounts = [0, 1, 31_999, 32_000, 48_000, 16_000, 47_999, 3_200];
+  for (let i = 0; i < 60; i++) byteCounts.push(Math.floor(randomDouble(rand, 2, 9)));
+  const durations = [1.5, 0.00003, -1, 0, 1e-5, 3.1250001, 0.000031, 0.0000312];
+  for (let i = 0; i < 60; i++) durations.push(randomDouble(rand, -5, 4));
+  const clocks = Array.from({ length: 40 }, () => randomDouble(rand, -3, 4));
+
+  // The labels' decisions.
+  const progress = Array.from({ length: 60 }, () => [pick([0, -1, rand() * 500, int(500)]), pick([rand() * 600, int(600), 0])]);
+  const downloads = Array.from({ length: 40 }, () => [int(2_000_000_000), pick([0, int(2_000_000_000), 1_000_000_000])]);
+  const fileNames: Array<[string, string]> = [
+    ['a.bin', 'audio/mp4'], ['lecture.MOV', ''], ['x.m4a', ''], ['slides.pdf', 'application/pdf'], ['x.txt', ''], ['m4a', ''],
+    ['x.3g2', ''], ['x.AIFF', ''], ['x.aif', ''], ['x.aiff ', ''], ['x.webm', 'VIDEO/webm'], ['x', 'Audio/x'], ['x.ogg.txt', ''],
+    ['.m4a', ''], ['a.M4A', 'text/plain'], ['ſ.mp3', ''], ['x.mp3\n', ''], ['x.oga', ''], ['x.weba', ''], ['x.amr', ''],
+  ];
+  const titles = [
+    '3주차 강의.m4a', '.m4a', ' a .b.mp3', 'no-extension.', 'plain', '  spaced  .wav', ' nbsp .mp3', '﻿bom.m4a', ' . ',
+    'a..b', ' line.mp3', 'x. ', '   .mp3', 'tab\t.m4a',
+  ];
+  const agents = [
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'Mozilla/5.0 (X11; Linux x86_64)',
+    'Mozilla/5.0 (Linux; Android 14)', 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)', 'Mozilla/5.0 (iPad; CPU OS 17_0)',
+    'curl/8', 'MACINTOSH', 'android linux', 'x11', '',
+  ];
+  const settingValues = [
+    null, {}, 'x', [], { model: 'small-q5_1', language: 'auto', liveTranscribe: false }, { model: '', language: 'de', liveTranscribe: 'no' },
+    { model: 'm'.repeat(100) }, { model: 'm'.repeat(101) }, { model: '😀'.repeat(50) }, { model: '😀'.repeat(51) }, { model: 5 },
+    { language: 'en' }, { language: 'ko', liveTranscribe: true }, { language: 'KO' },
+  ];
+
+  return {
+    numbers: numbers.map((x) => [x, String(x)]),
+    toFixed: fixed.flatMap((x) => [0, 1, 2, 3].map((d) => [x, d, x.toFixed(d)])),
+    sizes: sizes.map((b) => [b, labels.formatSize(b)]),
+    rates: raws.map((r) => [
+      r,
+      rate.pullToMark(r),
+      rate.dragRate(r),
+      rate.stepRate(r, 1),
+      rate.stepRate(r, -1),
+      rate.nextSnapRate(r, 1),
+      rate.nextSnapRate(r, -1),
+      rate.formatRate(r),
+      rate.rateFraction(r),
+      rate.clampRate(r),
+      rate.isPlaybackRate(r),
+    ]),
+    fractions: fractions.map((f) => [f, rate.rateAt(f), rate.pullToMark(rate.rateAt(f)), rate.dragRate(rate.pullToMark(rate.rateAt(f)))]),
+    parseRates: typed.map((t) => [t, rate.parseRate(t)]),
+    markerRuns,
+    storedMarkers: storedMarkers.map((v) => [v, markers.parseStoredMarkers(v)]),
+    transcripts,
+    clocks: seconds.map((x) => [x, timeline.formatClock(x), timeline.formatSpan(x), timeline.recentMinutes(x), timeline.recentMinutes(x, 5)]),
+    lags: lags.map(([a, b]) => [a, b, timeline.transcriptLag(a, b)]),
+    loaded: loaded.map(([l, t]) => [l, t, timeline.pastLoadedEnd(l, t)]),
+    frames: frames.map(([name, data]) => [name, data, events.parseRecordingEvent(name, data)]),
+    feedRuns,
+    jitters: jitters.map(([ms, r]) => [ms, r, uploader.jitter(ms, () => r)]),
+    backoffs: [[250, 4000], [1000, 15000], [3, 10]].map(([min, max]) => {
+      const out = [];
+      for (let b = 0, i = 0; i < 8; i++) out.push((b = uploader.nextBackoff(b, min, max)));
+      return [min, max, out];
+    }),
+    offsets: offsets.map((v) => [v, uploader.offsetOf(v)]),
+    slideBodies: slideBodies.map((evs) => [evs, JSON.stringify(evs.map((e) => ({ t: e.t, slide: e.slide })))]),
+    bytes: byteCounts.map((n) => [n, pcm.bytesToSeconds(n), Math.round(pcm.bytesToSeconds(n))]),
+    durations: durations.map((d) => [d, pcm.secondsToBytes(d)]),
+    meter: [-100, -60, -30, 0, 6, -59.99, -0.01, ...Array.from({ length: 30 }, () => -80 + rand() * 90)].map((db) => [db, pcm.meterFraction(db)]),
+    slideTimes: clocks.map((t) => [t, Math.round(t * 1000) / 1000]),
+    progress: progress.map(([transcribed, duration]) => {
+      const info = { durationSec: duration, transcribedSec: transcribed };
+      const f = labels.transcriptFraction(info);
+      return [transcribed, duration, f, f === null ? null : Math.round(f * 100)];
+    }),
+    downloads: downloads.map(([received, total]) => [
+      received,
+      total,
+      labels.downloadFraction({ downloading: { receivedBytes: received, totalBytes: total } }),
+    ]),
+    files: fileNames.map(([name, type]) => [name, type, labels.isRecordingFile({ name, type })]),
+    titles: titles.map((name) => [name, labels.titleFromFileName(name)]),
+    platforms: agents.flatMap((ua) => [0, 1, 5].map((n) => [ua, n, labels.detectPlatform(ua, n)])),
+    settings: settingValues.flatMap((v) => ['ko', 'en'].map((lang) => [v, lang, settings.parseRecordingSettings(v, lang)])),
+  };
+}
+
+export const recordingText = async () => `${JSON.stringify(await recordingCases())}\n`;
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (!process.argv.includes('--write')) {
     console.error('usage: node scripts/native-golden.ts --write');
@@ -794,5 +1095,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   writeFileSync(MARKDOWN_FILE, markdownText());
   writeFileSync(INK_FILE, inkText());
   writeFileSync(CHAT_FILE, await chatText());
-  console.log(`wrote ${GOLDEN_FILE}, ${MARKDOWN_FILE}, ${INK_FILE} and ${CHAT_FILE}`);
+  writeFileSync(RECORDING_FILE, await recordingText());
+  console.log(`wrote ${GOLDEN_FILE}, ${MARKDOWN_FILE}, ${INK_FILE}, ${CHAT_FILE} and ${RECORDING_FILE}`);
 }
