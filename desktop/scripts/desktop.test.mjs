@@ -989,10 +989,14 @@ test('ASR smoke: WAV and MP4 readers, and the whole check with fake tools (no ne
 
 test('CI builds the recording tools for every target, ships them and checks them in the app', () => {
   const wf = workflow();
-  // ffmpeg: its own job per target (Windows cross-built with mingw-w64 on Linux), cached, handed over as an artifact.
+  // ffmpeg: its own job per target (Windows cross-built with mingw-w64 on Linux), cached, handed over as an artifact;
+  // the macOS builds make theirs in the build job, with the same script and cache key.
   const ff = /\n {2}ffmpeg:\n([\s\S]*?)\n {2}build:/.exec(wf)?.[1];
   assert.ok(ff, 'job ffmpeg');
-  for (const triple of Object.keys(TARGETS).filter((t) => t !== 'aarch64-pc-windows-msvc')) assert.ok(ff.includes(`target: ${triple}`), triple);
+  const builtHere = (t) => t.endsWith('-apple-darwin');
+  for (const triple of Object.keys(TARGETS).filter((t) => t !== 'aarch64-pc-windows-msvc')) {
+    assert.equal(ff.includes(`target: ${triple}`), !builtHere(triple), triple);
+  }
   assert.match(ff, /actions\/cache@[0-9a-f]{40} # v[5-9]\./);
   assert.match(ff, /hashFiles\('desktop\/scripts\/build-ffmpeg\.sh', 'desktop\/scripts\/ffmpeg-min\.flags', 'desktop\/scripts\/ffmpeg\.mjs'/);
   assert.match(ff, /node desktop\/scripts\/ffmpeg\.mjs --target \$\{\{ matrix\.target \}\}/);
@@ -1012,6 +1016,10 @@ test('CI builds the recording tools for every target, ships them and checks them
   // One target's ffmpeg job failing (or finding no runner) does not skip the other targets' builds.
   assert.match(build, /needs: \[ffmpeg\]\n\s+if: \$\{\{ !cancelled\(\) \}\}/);
   assert.match(build, /name: ffmpeg-\$\{\{ matrix\.target \}\}\n\s+path: \.cache\/ffmpeg\/\$\{\{ matrix\.target \}\}/);
+  assert.match(build, /download-artifact@[0-9a-f]{40} # v[\d.]+\n\s+if: runner\.os != 'macOS'\n\s+with:\n\s+name: ffmpeg-/);
+  const mac = /id: ffmpeg-cache\n([\s\S]*?)\n\s+- name: ffmpeg \(macOS\)\n\s+if: runner\.os == 'macOS'\n\s+run: node desktop\/scripts\/ffmpeg\.mjs --target \$\{\{ matrix\.target \}\}\n/.exec(build)?.[1];
+  assert.ok(mac, 'macOS ffmpeg in the build job');
+  assert.match(mac, /hashFiles\('desktop\/scripts\/build-ffmpeg\.sh', 'desktop\/scripts\/ffmpeg-min\.flags', 'desktop\/scripts\/ffmpeg\.mjs'\)/);
   // targets.mjs too: the stamp follows its `vulkan` (a changed target must not hit the old cache and skip the SDK).
   assert.match(build, /hashFiles\('desktop\/scripts\/whisper\.mjs', 'desktop\/scripts\/binaries\.mjs', 'desktop\/scripts\/targets\.mjs'\)/);
   // The Vulkan part is required there (no CPU-only build for lack of the SDK).

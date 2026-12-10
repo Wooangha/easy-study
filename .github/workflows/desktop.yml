@@ -81,20 +81,17 @@ jobs:
         run: cargo test --manifest-path desktop/src-tauri/Cargo.toml
 
   # The minimal LGPL ffmpeg of the recording tools (DESIGN §22; desktop/scripts/ffmpeg.mjs, build-ffmpeg.sh) for every
-  # target, cached until its sources, flags or scripts change: macOS on macOS; Linux in alpine containers of the
-  # target's architecture (static musl binaries: every distribution, the AppImage, Arch); Windows cross-built with
-  # mingw-w64 in an ubuntu:22.04 container (a separate program: the app's MSVC ABI does not matter). The build job
-  # takes it as an artifact.
+  # target, cached until its sources, flags or scripts change: Linux in alpine containers of the target's
+  # architecture (static musl binaries: every distribution, the AppImage, Arch); Windows cross-built with mingw-w64 in
+  # an ubuntu:22.04 container (a separate program: the app's MSVC ABI does not matter). The build job takes it as an
+  # artifact. The macOS builds make their own in the build job (same script and cache key): macOS runners run short,
+  # and a job of its own made every build wait for two more of them.
   ffmpeg:
     name: ffmpeg ${{ matrix.target }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - target: aarch64-apple-darwin
-            runner: macos-latest
-          - target: x86_64-apple-darwin
-            runner: macos-latest # cross-compiled
           - target: x86_64-pc-windows-msvc
             runner: ubuntu-22.04 # mingw-w64
           - target: x86_64-unknown-linux-gnu
@@ -112,9 +109,6 @@ jobs:
         with:
           path: .cache/ffmpeg/${{ matrix.target }}
           key: ffmpeg-${{ matrix.target }}-${{ hashFiles('desktop/scripts/build-ffmpeg.sh', 'desktop/scripts/ffmpeg-min.flags', 'desktop/scripts/ffmpeg.mjs') }}
-      - name: pkg-config (libopus) and nasm (x86 assembly of the Intel Mac build)
-        if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'macOS'
-        run: brew install pkgconf nasm
       # Reuses the cache when its stamp matches, else downloads the sources (SHA-256 checked) and builds.
       - name: Build
         run: node desktop/scripts/ffmpeg.mjs --target ${{ matrix.target }}
@@ -210,14 +204,28 @@ jobs:
       - run: npm ci
         working-directory: desktop
 
-      # The recording tools (DESIGN §22): ffmpeg from the ffmpeg job; whisper.cpp's whisper-cli built here with this
+      # The recording tools (DESIGN §22): ffmpeg from the ffmpeg job (macOS: built here); whisper.cpp's whisper-cli built here with this
       # runner's compiler (MSVC on Windows; Metal on Apple silicon; on Windows x64 and Linux x64 the CPU build plus a
       # Vulkan GPU backend the app uses only where it finds a GPU; CPU elsewhere) and cached until its version, flags,
       # Vulkan SDK or checks change. prepare.mjs puts both next to Node in the bundle.
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: runner.os != 'macOS'
         with:
           name: ffmpeg-${{ matrix.target }}
           path: .cache/ffmpeg/${{ matrix.target }}
+      # macOS: the ffmpeg job's steps here (its cache key).
+      - uses: actions/cache@a7833574556fa59680c1b7cb190c1735db73ebf0 # v5.0.0
+        if: runner.os == 'macOS'
+        id: ffmpeg-cache
+        with:
+          path: .cache/ffmpeg/${{ matrix.target }}
+          key: ffmpeg-${{ matrix.target }}-${{ hashFiles('desktop/scripts/build-ffmpeg.sh', 'desktop/scripts/ffmpeg-min.flags', 'desktop/scripts/ffmpeg.mjs') }}
+      - name: pkg-config (libopus) and nasm (x86 assembly of the Intel Mac build)
+        if: runner.os == 'macOS' && steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        run: brew install pkgconf nasm
+      - name: ffmpeg (macOS)
+        if: runner.os == 'macOS'
+        run: node desktop/scripts/ffmpeg.mjs --target ${{ matrix.target }}
       - uses: actions/cache@a7833574556fa59680c1b7cb190c1735db73ebf0 # v5.0.0
         id: whisper-cache
         with:
