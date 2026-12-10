@@ -49,6 +49,10 @@ pub const VERSION: &str = env!("ES_VERSION");
 
 actions!(easy_study, [Quit, ChangeConnection, OpenSettings, CheckForUpdates]);
 
+fn window_title() -> &'static str {
+    if IDENTIFIER == "dev.easystudy.desktop.next" { "easy-study next" } else { "easy-study" }
+}
+
 /// The app: its window, until it is closed.
 pub fn run() {
     // The user's PATH (their login shell) for the server and the CLIs it runs: resolved while the window opens.
@@ -120,7 +124,8 @@ pub fn run() {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(840.)), cx))),
             window_min_size: Some(size(px(480.), px(400.))),
-            titlebar: Some(TitlebarOptions { title: Some("easy-study".into()), ..Default::default() }),
+            // The trial app's window says so (it runs beside the installed app).
+            titlebar: Some(TitlebarOptions { title: Some(window_title().into()), ..Default::default() }),
             // Linux: the Wayland app id and X11 WM_CLASS, matched against the installed easy-study.desktop (its file
             // name and StartupWMClass), which gives the window its icon and name in the dock.
             app_id: Some("easy-study".into()),

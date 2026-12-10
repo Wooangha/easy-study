@@ -3109,7 +3109,7 @@ The server adds:
   the single instance). The next launch shows "업데이트했어요" (macOS: the microphone hint) or, when it is still the old
   version, the release page instead of the same install again. Trial builds (`.next`) and debug builds never install;
   an e2e build sets ES_UPDATER_ENDPOINT / ES_UPDATER_PUBKEY at build time. `node desktop/scripts/native-update-e2e.mjs`
-  (CI on macOS and Linux) builds two such versions with a throwaway key and lets the older one update itself through
+  (CI on macOS, Linux and Windows) builds two such versions with a throwaway key and lets the older one update itself through
   EASY_STUDY_DESKTOP_SMOKE=update; a file signed by another key is refused. `--from-tauri` makes the older one the
   Tauri app (its own =update: the chooser's install, no dialog), whose updater installs the native app and restarts
   into it, which reads the updatedFrom the Tauri app wrote — the switch release's path.
