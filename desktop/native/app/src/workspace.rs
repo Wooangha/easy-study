@@ -42,6 +42,13 @@ impl<T> Load<T> {
             _ => None,
         }
     }
+
+    pub fn failed(&self) -> Option<&str> {
+        match self {
+            Load::Failed(e) => Some(e),
+            _ => None,
+        }
+    }
 }
 
 /// The library as it shows: the lectures as the server has them, the courses and their arrangement as the organizer

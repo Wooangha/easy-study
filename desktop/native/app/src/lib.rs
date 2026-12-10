@@ -19,6 +19,7 @@ pub mod memos;
 pub mod organize;
 pub mod picker;
 pub mod settings;
+pub mod smoke;
 pub mod versions;
 pub mod state;
 pub mod viewer;
@@ -45,13 +46,18 @@ pub fn run() {
     es_shell::config::rotate(&dirs.log_dir().join("shell.log"), 1024 * 1024);
     es_shell::pathenv::use_cache(dirs.config_dir().join("path-cache.txt"));
     es_shell::config::log(&dirs, &format!("easy-study {VERSION} (native) {IDENTIFIER}; language {}", es_i18n::describe()));
-    // A second launch brings the running copy to the front and ends here.
-    let instance = match es_shell::instance::claim(&dirs.config_dir()) {
-        es_shell::instance::Claim::HandedOver => {
-            es_shell::config::log(&dirs, "another copy of the app runs: handed over to it");
-            return;
-        }
-        es_shell::instance::Claim::First(instance) => instance,
+    let smoke = smoke::Smoke::from_env();
+    // A second launch brings the running copy to the front and ends here (not a smoke run: handed over, it would
+    // exit 0 without testing anything).
+    let instance = match smoke.on() {
+        true => None,
+        false => match es_shell::instance::claim(&dirs.config_dir()) {
+            es_shell::instance::Claim::HandedOver => {
+                es_shell::config::log(&dirs, "another copy of the app runs: handed over to it");
+                return;
+            }
+            es_shell::instance::Claim::First(instance) => instance,
+        },
     };
 
     gpui_kit::application().with_assets(assets::AppAssets).run(move |cx| {
@@ -101,7 +107,14 @@ pub fn run() {
             ..Default::default()
         };
         let dirs = dirs.clone();
-        gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| app::EasyStudy::new(dirs, images, window, cx))).detach_and_log_err(cx);
+        gpui_kit::open_window(options, cx, move |window, cx| {
+            let root = cx.new(|cx| app::EasyStudy::new(dirs, images.clone(), smoke, window, cx));
+            if smoke.on() {
+                smoke::start(root.clone(), smoke, images, window, cx);
+            }
+            root
+        })
+        .detach_and_log_err(cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();

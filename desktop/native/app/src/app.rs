@@ -68,11 +68,13 @@ pub struct EasyStudy {
     attempt: u64,
     /// This connection was opened at launch from the saved choice.
     auto_connect: bool,
+    /// A smoke run (smoke.rs): it connects by itself or through the chooser, never from the saved choice.
+    pub smoke: crate::smoke::Smoke,
     _subs: Vec<Subscription>,
 }
 
 impl EasyStudy {
-    pub fn new(dirs: Dirs, images: Arc<ServerImages>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(dirs: Dirs, images: Arc<ServerImages>, smoke: crate::smoke::Smoke, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let m = es_i18n::msg();
         let config = config::load(&dirs);
         let url = cx.new(|cx| InputState::new(window, cx).placeholder(remote::URL_EXAMPLE));
@@ -112,6 +114,7 @@ impl EasyStudy {
             images,
             attempt: 0,
             auto_connect: false,
+            smoke,
             _subs: subs,
         };
         this.apply_theme(window, cx);
@@ -121,6 +124,17 @@ impl EasyStudy {
 
     /// The saved choice at launch: connect right away, unless the last launch ended right after doing so.
     fn launch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.smoke.on() {
+            // What opens at launch stays as it is (remember = the saved choice).
+            self.remember = !self.config.mode.is_empty();
+            if self.smoke == crate::smoke::Smoke::Direct {
+                match crate::smoke::remote_target() {
+                    Some((url, code)) => self.connect_remote(url, code, self.config.mode == "remote", window, cx),
+                    None => self.connect_local(self.config.mode == "local", window, cx),
+                }
+            }
+            return;
+        }
         let crashed = self.config.auto_connect_pending;
         if crashed {
             self.config = config::update(&self.dirs, |c| c.auto_connect_pending = false);

@@ -3,6 +3,7 @@
 //! the app's credentials (es_api::Client) — and refuses every other URL, so no image of a page or a message can make
 //! the app send its login anywhere else. A few threads do the blocking requests.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock, mpsc};
 
 use futures::channel::oneshot;
@@ -17,6 +18,8 @@ type Job = Box<dyn FnOnce() + Send>;
 pub struct ServerImages {
     client: RwLock<Option<Arc<es_api::Client>>>,
     jobs: Mutex<mpsc::Sender<Job>>,
+    /// Images fetched (the smoke run checks the window loaded some).
+    served: Arc<AtomicUsize>,
 }
 
 impl ServerImages {
@@ -41,12 +44,16 @@ impl ServerImages {
                 })
                 .expect("image thread");
         }
-        Arc::new(ServerImages { client: RwLock::new(None), jobs: Mutex::new(tx) })
+        Arc::new(ServerImages { client: RwLock::new(None), jobs: Mutex::new(tx), served: Arc::default() })
     }
 
     /// The server images come from (None: not connected — every image fails).
     pub fn set_client(&self, client: Option<Arc<es_api::Client>>) {
         *self.client.write().unwrap() = client;
+    }
+
+    pub fn served(&self) -> usize {
+        self.served.load(Ordering::Relaxed)
     }
 }
 
@@ -63,6 +70,7 @@ impl HttpClient for ServerImages {
         let uri = request.uri().to_string();
         let client = self.client.read().unwrap().clone();
         let (tx, rx) = oneshot::channel();
+        let served = self.served.clone();
         let ok = match client {
             Some(client) if request.method() == http_client::Method::GET => match client.path_of(&uri) {
                 Some(path) => self
@@ -70,7 +78,11 @@ impl HttpClient for ServerImages {
                     .lock()
                     .unwrap()
                     .send(Box::new(move || {
-                        let _ = tx.send(client.get_bytes(&path));
+                        let answer = client.get_bytes(&path);
+                        if answer.is_ok() {
+                            served.fetch_add(1, Ordering::Relaxed);
+                        }
+                        let _ = tx.send(answer);
                     }))
                     .is_ok(),
                 None => false,
