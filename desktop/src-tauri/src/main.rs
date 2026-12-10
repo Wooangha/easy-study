@@ -813,6 +813,9 @@ fn on_menu(app: &AppHandle, id: &str) {
 //   =chooser         only check the chooser page (IPC, script, styles);
 //   =chooser-local   submit the chooser's own form for "이 컴퓨터에서 실행" (its submit handler → IPC connect_local);
 //   =chooser-remote  fill in EASY_STUDY_DESKTOP_SMOKE_URL / _CODE and submit "다른 컴퓨터에 연결" (→ connect_remote).
+//   =update          (an e2e build: update-e2e.mjs config) on the chooser, the install its banner starts, without a
+//                    dialog: the app restarts into what the endpoint offers (the same environment), which reports;
+//                    the copy an update started says "ok: updated to <version>" (native-update-e2e.mjs --from-tauri).
 // A failure that the chooser shows (=chooser-*) is judged by what the chooser shows. On the server's page: the web
 // client rendered, /api/health answers (with the login cookie for a remote server), the page has no IPC but the
 // shell's marker and pushed state (update phase idle: smoke runs never check for updates), and — local server
@@ -833,6 +836,7 @@ enum Smoke {
     Chooser,
     ChooserLocal,
     ChooserRemote,
+    Update,
 }
 
 impl Smoke {
@@ -842,6 +846,7 @@ impl Smoke {
             "chooser" => Smoke::Chooser,
             "chooser-local" => Smoke::ChooserLocal,
             "chooser-remote" => Smoke::ChooserRemote,
+            "update" => Smoke::Update,
             _ => Smoke::Direct,
         }
     }
@@ -1043,6 +1048,12 @@ pub fn smoke_fail(app: &AppHandle, code: i32, why: &str) {
 /// its form.
 fn smoke_chooser_loaded(app: &AppHandle) {
     let st = app.state::<AppState>();
+    if st.smoke == Smoke::Update {
+        if !st.smoke_chooser_started.swap(true, SeqCst) {
+            smoke_update(app);
+        }
+        return;
+    }
     if !st.smoke.via_chooser() || st.smoke_chooser_started.swap(true, SeqCst) {
         return;
     }
@@ -1064,6 +1075,26 @@ fn smoke_chooser_loaded(app: &AppHandle) {
             Smoke::ChooserLocal | Smoke::ChooserRemote => smoke_submit_chooser(&h),
             _ => smoke_verdict(&h, 0, "ok"),
         }
+    });
+}
+
+/// =update: the launch after an update reports it; otherwise the chooser's install runs (Trigger::Chooser asks
+/// nothing: no page, no recording) and, once it replaced the app, the restart ends this copy.
+fn smoke_update(app: &AppHandle) {
+    let h = app.clone();
+    std::thread::spawn(move || {
+        let up = &h.state::<AppState>().update;
+        let version = h.package_info().version.to_string();
+        if lock(&up.just_updated).is_some() {
+            return smoke_verdict(&h, 0, &format!("ok: updated to {version}"));
+        }
+        smoke_say(&h, &format!("{version}: checking"));
+        update::request_install(&h, update::Trigger::Chooser);
+        if update::replacing(&h) {
+            return smoke_say(&h, "installed; restarting");
+        }
+        let s = lock(&up.state).clone();
+        smoke_verdict(&h, 4, &format!("FAIL nothing installed: {:?} {}", s.phase, s.error.unwrap_or_default()));
     });
 }
 
@@ -1474,6 +1505,8 @@ mod tests {
         assert_eq!(Smoke::parse("chooser"), Smoke::Chooser);
         assert_eq!(Smoke::parse("chooser-local"), Smoke::ChooserLocal);
         assert_eq!(Smoke::parse("chooser-remote"), Smoke::ChooserRemote);
+        assert_eq!(Smoke::parse("update"), Smoke::Update);
+        assert!(!Smoke::Update.checks_page() && !Smoke::Update.via_chooser() && Smoke::Update.on());
         assert!(!Smoke::Chooser.checks_page() && Smoke::Chooser.via_chooser());
         assert!(Smoke::Direct.checks_page() && !Smoke::Direct.via_chooser());
         assert!(Smoke::ChooserLocal.checks_page() && Smoke::ChooserRemote.via_chooser());

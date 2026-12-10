@@ -1159,7 +1159,7 @@ Shell (Rust, src/main.rs):
   either); drag-drop handler disabled so the page's own PDF drop upload works; downloads are refused (the web client has none); remote URL validated (http on
   LAN/.local/IP, https only with a certificate the OS trusts — probe before navigating and explain failures); "다음에도 바로 연결"
   remembers the choice; a menu item / shortcut to return to the chooser;
-- smoke hooks for CI (`EASY_STUDY_DESKTOP_SMOKE=1|chooser|chooser-local|chooser-remote`, README): never handed over to a running
+- smoke hooks for CI (`EASY_STUDY_DESKTOP_SMOKE=1|chooser|chooser-local|chooser-remote|update`, README): never handed over to a running
   instance; the local ones also upload a one-page PDF and load its slide images; a failure shown by the chooser must leave it
   usable;
 - library location: default app data dir; the chooser offers "라이브러리 폴더 선택…" (tauri-plugin-dialog) to use an existing folder
@@ -3110,7 +3110,9 @@ The server adds:
   version, the release page instead of the same install again. Trial builds (`.next`) and debug builds never install;
   an e2e build sets ES_UPDATER_ENDPOINT / ES_UPDATER_PUBKEY at build time. `node desktop/scripts/native-update-e2e.mjs`
   (CI on macOS and Linux) builds two such versions with a throwaway key and lets the older one update itself through
-  EASY_STUDY_DESKTOP_SMOKE=update; a file signed by another key is refused.
+  EASY_STUDY_DESKTOP_SMOKE=update; a file signed by another key is refused. `--from-tauri` makes the older one the
+  Tauri app (its own =update: the chooser's install, no dialog), whose updater installs the native app and restarts
+  into it, which reads the updatedFrom the Tauri app wrote — the switch release's path.
 - Tests: `cargo test` in desktop/native — the shell's and the client's logic, `crates/es-api/tests/contract.rs` (the
   fixtures above read and written back unchanged), `app/tests/local_server.rs` (the bundled server of
   desktop/resources started, asked and stopped as the app does) and `app/tests/ui.rs`: the app's screens drawn without

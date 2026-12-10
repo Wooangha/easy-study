@@ -625,7 +625,8 @@ jobs:
           retention-days: 14
       # The updater end to end (desktop/scripts/native-update-e2e.mjs): two e2e builds with a throwaway key and an
       # endpoint on 127.0.0.1; the older one updates itself and the new copy reports; a wrong signature is refused.
-      # After the upload: it rebuilds the app with the e2e settings. Windows (NSIS) not yet.
+      # --from-tauri: the older one is the Tauri app, whose updater installs the native app (the switch release).
+      # After the uploads: both apps are rebuilt with the e2e settings. Windows (NSIS) not yet.
       - name: Native app — update e2e
         if: matrix.smoke && runner.os != 'Windows'
         shell: bash
@@ -633,7 +634,9 @@ jobs:
           MACOSX_DEPLOYMENT_TARGET: '13.5'
         run: |
           if [ "$RUNNER_OS" = Linux ]; then run="xvfb-run -a"; else run=""; fi
-          $run node desktop/scripts/native-update-e2e.mjs --target ${{ matrix.target }} --appimage-runtime "$RUNNER_TEMP/appimage-runtime"
+          for from in "" --from-tauri; do
+            $run node desktop/scripts/native-update-e2e.mjs $from --target ${{ matrix.target }} --appimage-runtime "$RUNNER_TEMP/appimage-runtime"
+          done
 
   # The Linux bundles are built on Ubuntu 22.04, where the libraries inside the AppImage are the system's own. On a
   # rolling distribution they meet a newer Mesa, Wayland… (v0.2.1's AppImage opened a blank window on Arch:

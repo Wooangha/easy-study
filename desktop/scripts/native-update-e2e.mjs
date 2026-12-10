@@ -6,16 +6,19 @@
 // release workflow does and served with latest.json (update-e2e.mjs). The older one, run with
 // EASY_STUDY_DESKTOP_SMOKE=update, checks, downloads, verifies, installs and starts the new copy, which reports in
 // shell.log. Then the same file signed by another throwaway key is refused and the app stays as it was.
+// --from-tauri: the older one is the Tauri app (build.mjs with update-e2e.mjs's config overlay, the same identifier),
+// whose updater installs the native app — the switch release's path; the native copy reads the updatedFrom the
+// Tauri app wrote.
 //   macOS: the .app.tar.gz. Linux: the AppImage, run with APPIMAGE_EXTRACT_AND_RUN=1 (no FUSE; xvfb-run in CI).
-//   node desktop/scripts/native-update-e2e.mjs [--target <triple>] [--port 8778] [--work <dir>] [--keep]
-//     [--appimage-runtime <file>] (Linux)
+//   node desktop/scripts/native-update-e2e.mjs [--from-tauri] [--target <triple>] [--port 8778] [--work <dir>]
+//     [--keep] [--appimage-runtime <file>] (Linux)
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DESKTOP_DIR, arg } from './targets.mjs';
-import { packApp, serveDir, signE2e, writeLatest } from './update-e2e.mjs';
+import { DESKTOP_DIR, arg, hostTarget } from './targets.mjs';
+import { e2eConfig, packApp, serveDir, signE2e, writeLatest } from './update-e2e.mjs';
 
 const NATIVE_DIR = path.join(DESKTOP_DIR, 'native');
 const IDENTIFIER = 'dev.easystudy.desktop.e2e';
@@ -52,6 +55,18 @@ function build({ version, pubkey, endpoint, target, work, runtime }) {
   const found = fs.readdirSync(dir).filter((n) => n.endsWith(mac ? '.app' : '.AppImage'));
   if (found.length !== 1) throw new Error(`${dir}: expected one bundle, found ${found.join(', ') || 'none'}`);
   return path.join(dir, found[0]);
+}
+
+/** The Tauri app of `version` (update-e2e.mjs's overlay: the e2e identifier, the key, this endpoint); returns its bundle. */
+function buildTauri({ version, pubkey, port, target, work }) {
+  const overlay = path.join(work, `tauri-${version}.json`);
+  fs.writeFileSync(overlay, `${JSON.stringify(e2eConfig({ version, pubkey, port }), null, 2)}\n`);
+  const triple = target ?? hostTarget();
+  run(process.execPath, [path.join(DESKTOP_DIR, 'scripts', 'build.mjs'), '--target', triple, '--bundles', mac ? 'app' : 'appimage', '--skip-prepare', '--tauri-config', overlay]);
+  const dir = path.join(DESKTOP_DIR, 'src-tauri', 'target', triple, 'release', 'bundle', mac ? 'macos' : 'appimage');
+  const file = mac ? 'easy-study.app' : fs.readdirSync(dir).find((n) => n.includes(`_${version}_`) && n.endsWith('.AppImage'));
+  if (!file || !fs.existsSync(path.join(dir, file))) throw new Error(`${dir}: no bundle of ${version}`);
+  return path.join(dir, file);
 }
 
 /** Resources with a file in each folder the bundler asks for (and Linux's es-* programs as stubs). */
@@ -127,7 +142,8 @@ async function main() {
   try {
     const key = path.join(work, 'e2e.key');
     const pubkey = newKey(key);
-    const oldBundle = build({ version: older, pubkey, endpoint, target, work, runtime });
+    const fromTauri = arg('from-tauri') === true;
+    const oldBundle = fromTauri ? buildTauri({ version: older, pubkey, port, target, work }) : build({ version: older, pubkey, endpoint, target, work, runtime });
     const newBundle = build({ version: newer, pubkey, endpoint, target, work, runtime });
 
     const srv = path.join(work, 'srv');
