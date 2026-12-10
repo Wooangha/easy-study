@@ -13,6 +13,7 @@ import path from 'node:path';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import {
+  API_VERSION,
   ATTACHMENT_ID_RE,
   COURSE_ID_RE,
   DECK_REV_HEADER,
@@ -20,6 +21,7 @@ import {
   MAX_ATTACHMENTS,
   MAX_ATTACHMENT_BYTES,
   MODEL_ID_RE,
+  SERVER_FEATURES,
   SESSION_ID_RE,
 } from '../shared/types.ts';
 import { closeAnnotationStreams, forgetDocAnnotations } from './annotations.ts';
@@ -41,6 +43,7 @@ import type {
   CreateSessionRequest,
   DocMeta,
   HealthResponse,
+  MathResponse,
   ProviderId,
   ProviderInfo,
   StartDigestRequest,
@@ -142,6 +145,7 @@ import {
   stopImageWork,
 } from './library.ts';
 import type { ServerLock, StoredDocMeta } from './library.ts';
+import { parseMathItems, renderMath } from './mathWorker.ts';
 import { providerInfos } from './providers/index.ts';
 import { effortLabel } from './providers/types.ts';
 import { createRecordingsRouter } from './recordings/routes.ts';
@@ -614,6 +618,16 @@ export function createApiRouter(options: AppOptions = {}, gate: AuthGate = creat
     const body: HealthResponse = { ok: true, providers: await getProviderInfos(), libraryDir: libraryDir() };
     const version = serverVersion();
     if (version) body.version = version;
+    body.api = API_VERSION;
+    body.features = [...SERVER_FEATURES];
+    res.json(body);
+  });
+
+  // TeX → SVG for the native desktop UI (DESIGN §30): one result per formula, a TeX error as { error }.
+  api.post('/math', async (req, res) => {
+    const items = parseMathItems(req.body);
+    if (!items) throw new HttpError(400, smsg().common.http.bodyInvalid);
+    const body: MathResponse = { results: await renderMath(items) };
     res.json(body);
   });
 

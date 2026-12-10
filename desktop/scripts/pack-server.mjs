@@ -35,6 +35,12 @@ export function packServer({ repo = REPO_DIR, out, os = process.platform, cpu = 
   if (!fs.existsSync(path.join(nm, '@img', `sharp-${os}-${cpu}`))) throw new Error(`@img/sharp-${os}-${cpu} was not installed`);
   for (const p of ['@img/sharp-wasm32', '@emnapi']) fs.rmSync(path.join(nm, p), { recursive: true, force: true });
   if (!fs.existsSync(path.join(nm, '@embedpdf', 'pdfium', 'dist', 'pdfium.wasm'))) throw new Error('@embedpdf/pdfium/dist/pdfium.wasm missing');
+  // MathJax (server/mathWorker.ts, DESIGN §30) is used through its js/ modules only: its browser builds (es5/), sources
+  // (ts/), component sources and the speech engine of its accessibility extensions are never loaded (~40 of ~50 MB).
+  for (const p of ['mathjax-full/es5', 'mathjax-full/ts', 'mathjax-full/components', 'speech-rule-engine']) {
+    fs.rmSync(path.join(nm, p), { recursive: true, force: true });
+  }
+  if (!fs.existsSync(path.join(nm, 'mathjax-full', 'js', 'mathjax.js'))) throw new Error('mathjax-full/js/mathjax.js missing');
 
   // Files the runtime never reads (licenses stay).
   let removed = 0;

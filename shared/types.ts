@@ -66,7 +66,57 @@ export interface HealthResponse {
   libraryDir: string;
   /** The server's version (package.json), e.g. "0.5.0". Absent from servers before it was added. */
   version?: string;
+  /**
+   * The HTTP API's revision (API_VERSION, DESIGN §30): raised when a client must know a change to work with this
+   * server. Absent from servers before 0.6.19.
+   */
+  api?: number;
+  /** What this server offers beyond the base API (SERVER_FEATURES): a client hides what the server lacks. */
+  features?: ServerFeature[];
 }
+
+/** GET /api/health `api` (DESIGN §30). */
+export const API_VERSION = 1;
+
+/** Optional parts of the API a client asks for in GET /api/health `features`. 'math': POST /api/math. */
+export type ServerFeature = 'math';
+export const SERVER_FEATURES: readonly ServerFeature[] = ['math'];
+
+/**
+ * POST /api/math (DESIGN §30): TeX → SVG for clients that draw formulas themselves (the native desktop UI). At most
+ * MATH_MAX_ITEMS formulas of at most MATH_MAX_TEX_CHARS characters each; the answer has one result per item, in order.
+ */
+export interface MathRequest {
+  items: MathRequestItem[];
+}
+
+export interface MathRequestItem {
+  tex: string;
+  /** Display style (`$$…$$`, a block of its own); default inline. */
+  display?: boolean;
+}
+
+export interface MathResponse {
+  results: MathResult[];
+}
+
+/** A formula that could not be drawn (a TeX error, a timeout) carries the reason; the client shows the TeX instead. */
+export type MathResult = MathRendered | { error: string };
+
+/**
+ * One formula as a self-contained SVG drawn in `currentColor` (the client puts in its text color). Sizes are in ex of
+ * the surrounding text (the client takes 1ex = half its font size): `valignEx` is the CSS vertical-align of the image,
+ * ≤ 0, so the baseline lies `heightEx + valignEx` below its top.
+ */
+export interface MathRendered {
+  svg: string;
+  widthEx: number;
+  heightEx: number;
+  valignEx: number;
+}
+
+export const MATH_MAX_ITEMS = 200;
+export const MATH_MAX_TEX_CHARS = 10_000;
 
 /**
  * GET /api/desktop/busy (desktop mode only, DESIGN §24): what a restart of the app's server would interrupt, asked by

@@ -6,8 +6,8 @@ binary or bundled distributions. It covers the PDF engine (DESIGN §17) and the 
 [FFmpeg](#audio-conversion-ffmpeg-81-with-libopus-152--lgpl-21-or-later), [Silero VAD and the Whisper
 models](#models-downloaded-on-first-use-silero-vad-v620-and-openai-whisper--mit)), the [libvips binaries of
 sharp](#image-processing-sharp-0354-with-libvips-8186--lgpl-30-or-later), the [code highlighting of the web
-client](#web-client-highlightjs-1112--bsd-3-clause) and its [icons](#web-client-icons-lucide-1490--isc); the other npm dependencies (sharp itself, Express, the SDKs, …)
-carry their own license files in `node_modules`. The Linux server tarball (`easy-study-server-<version>-linux-<arch>.tar.gz`,
+client](#web-client-highlightjs-1112--bsd-3-clause) and its [icons](#web-client-icons-lucide-1490--isc); the other npm dependencies (sharp itself, Express, the SDKs, MathJax for
+the desktop app's formulas, …) carry their own license files in `node_modules`. The Linux server tarball (`easy-study-server-<version>-linux-<arch>.tar.gz`,
 DESIGN §26) holds the same server, web client and recording tools as the desktop app, the official Node.js with its
 `node/LICENSE`, and this file.
 

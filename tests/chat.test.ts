@@ -6,6 +6,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import { API_VERSION } from '../shared/types.ts';
 import type {
   Attachment,
   ChatMessage,
@@ -1213,7 +1214,7 @@ describe('HTTP server', () => {
     assert.equal(res.status, 200);
     const body = await res.json();
     const { version } = JSON.parse(await fs.readFile(path.join(repoRoot(), 'package.json'), 'utf8')) as { version: string };
-    assert.deepEqual(body, { ok: true, providers: infos, libraryDir: path.resolve(tmpRoot), version });
+    assert.deepEqual(body, { ok: true, providers: infos, libraryDir: path.resolve(tmpRoot), version, api: API_VERSION, features: ['math'] });
   });
 
   test('upload validates and ingests a PDF', async () => {

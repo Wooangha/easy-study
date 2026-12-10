@@ -94,7 +94,8 @@ All JSON. Errors: HTTP 4xx/5xx with `{ "error": string }` (plus machine-readable
 
 | Method & path | Body | Response |
 |---|---|---|
-| GET `/api/health` | – | `HealthResponse` (with the server's `version` from package.json, §24) |
+| GET `/api/health` | – | `HealthResponse` (with the server's `version` from package.json, §24; the API revision `api` and the optional `features`, §30) |
+| POST `/api/math` | `MathRequest` (≤ 200 TeX formulas) | `MathResponse`: one SVG (or `{ error }`) per formula, for the native desktop UI (§30) |
 | GET `/api/desktop/busy` | – | `DesktopBusyResponse`: desktop mode only (404 otherwise), for the shell before an update or a share restart (§24): the live recording (ids, status, its and its lecture's titles) and counts of transcriptions, 정리본 calls, answers and model downloads; no paths or content, `no-store`; behind the login like every /api route when the desktop server is shared (the shell sends the bearer code) |
 | GET `/__easy-study-desktop/*` (not under /api) | – | 204 in every mode: a desktop page action the shell did not intercept leaves the page where it is (§8, §24) |
 | GET `/api/docs` | – | `DocMeta[]` newest first |
@@ -2957,3 +2958,31 @@ with them, a short dash after a stroke vanished, dragging a region did nothing. 
 tests/ink.test.ts (encoding, rect, simplification, splitting, outline, hit testing); server validation / caps / patch
 whitelist / region crops with ink; web: pen routing (pen vs touch vs mouse, fingerInk), eraser plan, ink hit test,
 rendering, store byte guard, toolbar.
+
+## 30. Native desktop UI — what the server adds for it (0.6.19)
+
+The desktop app's UI moves from the web view (web/ in Tauri) to a native UI written with GPUI (desktop/native/, being
+built). The Node server stays as it is — the LLMs, PDFium, recordings, annotations — and the native UI is a second
+client of the same HTTP API: on this computer (desktop mode) or on another one (remote mode, `Authorization: Bearer`
+with the access code; a native client sends no Origin header, so the cross-site check does not apply). The server adds:
+
+- **`GET /api/health` `api` and `features`** (shared/types.ts API_VERSION, SERVER_FEATURES). `api` is raised when a
+  client must know a change to work with the server; `features` names optional parts (`math`). A client connecting to
+  an older server sees both absent and says the server needs an update, as for `version` (§24).
+- **`POST /api/math`** (server/mathWorker.ts): TeX → SVG, because the native UI has no browser to run KaTeX in.
+  - MathJax 3 (mathjax-full 3.2.2, SVG output, glyph paths inline, `currentColor`) runs in a child process, like the
+    image worker (§15), but it is kept while formulas keep coming (an answer streams them) and stops after 60 s
+    without any. A batch that takes over 20 s stops it; its formulas answer with an error.
+  - One result per formula, in order: `{ svg, widthEx, heightEx, valignEx }` (ex of the surrounding text; the client
+    takes 1ex = half its font size and puts the baseline `heightEx + valignEx` below the top) or `{ error }` (a TeX
+    error's message; the client shows the TeX instead). Results are cached in the server (1000 formulas, by display and
+    TeX; errors too, timeouts not).
+  - All TeX packages but `noerrors` / `noundefined` (errors must surface), `html` and `setoptions`. A numbered equation
+    (`\tag`, `\label`) is laid out by MathJax across the full width, which is no image: it is drawn without its number.
+  - MathJax 4 (@mathjax/src) always installs a ~50 MB font package; mathjax-full 3 is ~50 MB too, but the desktop bundle
+    drops its browser builds, sources and the speech engine of its accessibility extensions (pack-server.mjs): ~5 MB.
+- **The contract** (tests/contract.test.ts). `tests/contract/routes.json` classifies every /api route: `native` (the
+  native UI calls it), `web` (only the web client: login and logout set the cookie the native UI does not use), `shell`
+  (the desktop shell, `GET /api/desktop/busy`), `debug`; an unclassified route fails the test. `tests/contract/fixtures/`
+  hold answers of the server with what changes between runs replaced by placeholders; the native client's tests decode
+  them. `UPDATE_CONTRACT=1 node --test tests/contract.test.ts` rewrites both (a new route starts as `native`).

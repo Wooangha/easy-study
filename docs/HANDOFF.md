@@ -47,6 +47,20 @@ The user writes short casual Korean. Keep replies in Korean, short, plain; lead 
   them); v0.5.0 … v0.6.18 are published there AND in the public repo `Wooangha/easy-study-releases` (installers +
   latest.json, signed on this Mac with `publish-release.mjs`). `packaging/arch/PKGBUILD` + `.SRCINFO` are at 0.6.18.
 - `gh` is installed and logged in. SSH push to origin works.
+- **In progress (2026-12-10): the desktop UI moves to native GPUI, the web UI goes away** (the user's decision: no
+  browser / PWA / iPad access afterwards). The Node server stays; the native app is a second client of its HTTP API.
+  Phases: T (Cohere Transcribe 2 through CrispASR, in the Tauri app first) · P0 server prep · P1 spikes/gates · P2–P6 the
+  native app in `desktop/native/` (crates es-core, es-api, es-shell, es-update, es-audio, es-i18n, easy-study) · P7 CI
+  and packaging · P8 dogfood as `dev.easystudy.desktop.next`, a last Tauri release, the switch release (same identifier,
+  exe name, dirs, `desktop.json`, updater key and latest.json), cleanup. State:
+  - P1 done on branch `spike/gpui` (pushed; `desktop/native/` with gpui-kit =0.13.0, Rust 1.100 via its own
+    rust-toolchain.toml): Korean IME passes on macOS; streaming markdown + MathJax SVG math pass; slide viewer passes,
+    ink drawn as paths each frame is too slow (finished strokes must be rasterised once); audio decode/stretch/resample
+    pass (no microphone yet); the Tauri → GPUI update bridge passes on macOS (xtask packages with tauri-bundler 2.11.0
+    as a library and signs with the minisign crate, byte-compatible with `tauri signer sign`); CI builds on all 4 OSes.
+  - P0 done in the working tree: `POST /api/math`, `GET /api/health` `api`/`features`, the contract test (DESIGN §30).
+    Recording markers were already stored on the server (`markers.json`, sent with the transcript) — nothing to add.
+  - T done on branch `claude/relaxed-shaw-a74411` (unpushed): 2B q5_k best with a GPU, nano q8_0 best on CPU.
 
 ## Commands
 

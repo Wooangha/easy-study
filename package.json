@@ -28,6 +28,7 @@
     "@anthropic-ai/sdk": "^0.128.0",
     "@embedpdf/pdfium": "2.15.1",
     "express": "^5.2.1",
+    "mathjax-full": "3.2.2",
     "openai": "^7.22.0",
     "sharp": "^0.35.4"
   },
