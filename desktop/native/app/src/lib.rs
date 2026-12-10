@@ -45,6 +45,14 @@ pub fn run() {
     es_shell::config::rotate(&dirs.log_dir().join("shell.log"), 1024 * 1024);
     es_shell::pathenv::use_cache(dirs.config_dir().join("path-cache.txt"));
     es_shell::config::log(&dirs, &format!("easy-study {VERSION} (native) {IDENTIFIER}; language {}", es_i18n::describe()));
+    // A second launch brings the running copy to the front and ends here.
+    let instance = match es_shell::instance::claim(&dirs.config_dir()) {
+        es_shell::instance::Claim::HandedOver => {
+            es_shell::config::log(&dirs, "another copy of the app runs: handed over to it");
+            return;
+        }
+        es_shell::instance::Claim::First(instance) => instance,
+    };
 
     gpui_kit::application().with_assets(assets::AppAssets).run(move |cx| {
         gpui_kit::init(cx);
@@ -53,6 +61,24 @@ pub fn run() {
         viewer::bind_keys(cx);
         picker::bind_keys(cx);
         cx.on_action(|_: &Quit, cx| cx.quit());
+        if let Some(instance) = instance {
+            let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
+            instance.listen(move || {
+                let _ = tx.unbounded_send(());
+            });
+            cx.spawn(async move |cx| {
+                use futures::StreamExt;
+                while rx.next().await.is_some() {
+                    cx.update(|cx| {
+                        cx.activate(true);
+                        if let Some(window) = cx.windows().into_iter().next() {
+                            let _ = window.update(cx, |_, window, _| window.activate_window());
+                        }
+                    });
+                }
+            })
+            .detach();
+        }
         #[cfg(target_os = "macos")]
         cx.bind_keys([KeyBinding::new("cmd-q", Quit, None), KeyBinding::new("cmd-shift-k", ChangeConnection, None), KeyBinding::new("cmd-,", OpenSettings, None)]);
         #[cfg(not(target_os = "macos"))]

@@ -4,6 +4,7 @@
 //! from the Tauri app keeps every setting, the library and the logs.
 
 pub mod config;
+pub mod instance;
 pub mod pathenv;
 pub mod paths;
 pub mod server;
