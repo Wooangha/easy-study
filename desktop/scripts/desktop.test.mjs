@@ -1009,6 +1009,8 @@ test('CI builds the recording tools for every target, ships them and checks them
   const build = /\n {2}build:\n([\s\S]*?)\n {2}arch:/.exec(wf)?.[1];
   assert.ok(build, 'job build');
   assert.match(build, /needs: \[ffmpeg\]/);
+  // One target's ffmpeg job failing (or finding no runner) does not skip the other targets' builds.
+  assert.match(build, /needs: \[ffmpeg\]\n\s+if: \$\{\{ !cancelled\(\) \}\}/);
   assert.match(build, /name: ffmpeg-\$\{\{ matrix\.target \}\}\n\s+path: \.cache\/ffmpeg\/\$\{\{ matrix\.target \}\}/);
   // targets.mjs too: the stamp follows its `vulkan` (a changed target must not hit the old cache and skip the SDK).
   assert.match(build, /hashFiles\('desktop\/scripts\/whisper\.mjs', 'desktop\/scripts\/binaries\.mjs', 'desktop\/scripts\/targets\.mjs'\)/);

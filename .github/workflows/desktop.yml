@@ -136,8 +136,11 @@ jobs:
           if-no-files-found: error
 
   build:
-    # Only the ffmpeg artifacts: the repo tests run beside the builds, and the release waits for both.
+    # Only the ffmpeg artifacts: the repo tests run beside the builds, and the release waits for both. Each target still
+    # builds when another target's ffmpeg job failed or found no runner (macOS runners run short): that target's build
+    # fails at its download instead, and the release (which needs every build) does not happen.
     needs: [ffmpeg]
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
@@ -651,6 +654,8 @@ jobs:
   arch:
     name: arch-x64
     needs: build
+    # Needs only linux-x64's artifacts: another target failing does not skip it.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     container: archlinux:latest
     defaults:
@@ -750,6 +755,7 @@ jobs:
   arch-native:
     name: arch-native-x64
     needs: build
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     container: archlinux:latest
     defaults:
