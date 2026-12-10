@@ -60,6 +60,8 @@ pub struct Annotations {
     pub summary: Option<AnnotationSummary>,
     pub summary_error: Option<String>,
     summary_gen: u64,
+    /// Every tag of the library (GET /api/annotations/tags), asked for once when a memo's tags are edited.
+    library_tags: Option<Vec<es_api::TagCount>>,
 }
 
 impl EventEmitter<AnnotationsEvent> for Annotations {}
@@ -116,6 +118,7 @@ impl Annotations {
             summary: None,
             summary_error: None,
             summary_gen: 0,
+            library_tags: None,
         };
         this.listen(cx);
         this.load_summary(cx);
@@ -239,6 +242,31 @@ impl Annotations {
             });
         })
         .detach();
+    }
+
+    /// The library's tags, asked for once (when a memo is first edited).
+    pub fn want_library_tags(&mut self, cx: &mut Context<Self>) {
+        if self.library_tags.is_none() {
+            self.library_tags = Some(Vec::new());
+            let client = self.client.clone();
+            cx.spawn(async move |this, cx| {
+                let result = cx.background_executor().spawn(async move { client.annotation_tags() }).await;
+                if let Ok(tags) = result {
+                    let _ = this.update(cx, |this, cx| {
+                        this.library_tags = Some(tags.tags);
+                        cx.notify();
+                    });
+                }
+            })
+            .detach();
+        }
+    }
+
+    /// The tags a memo's tag field suggests: this lecture's (the summary's), then the library's.
+    pub fn tag_candidates(&self) -> Vec<es_api::TagCount> {
+        let mut out = self.summary.as_ref().map(|s| s.tags.clone()).unwrap_or_default();
+        out.extend(self.library_tags.iter().flatten().cloned());
+        out
     }
 
     /// Deletes a memo from the 메모 tab: its slide is loaded first when it is not held (a far slide).

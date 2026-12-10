@@ -581,6 +581,20 @@ pub struct Annot {
     pub bold: &'static str,
     pub tutor_shown_title: &'static str,
     pub tutor_hidden_title: &'static str,
+    // A memo's tags and links.
+    pub tag_placeholder: &'static str,
+    pub tag_remove_title: &'static str,
+    pub link: &'static str,
+    pub link_title: &'static str,
+    pub remove_link_title: &'static str,
+    pub this_lecture: &'static str,
+    pub other_lecture: &'static str,
+    pub no_others: &'static str,
+    /// A link to another lecture: its title, and " · p.3" or nothing.
+    pub open_lecture: fn(&str, Option<u32>) -> String,
+    pub deleted_lecture: &'static str,
+    pub too_many_links: fn(usize) -> String,
+    pub recording_later: &'static str,
 }
 
 pub struct Memos {

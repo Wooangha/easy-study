@@ -8,14 +8,14 @@
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
-use es_api::{AnnotationColor, AnnotationItem, AnnotationOp, ImagePoint, ItemKind, RegionRect, SlideAnnotations};
+use es_api::{AnnotationColor, AnnotationItem, AnnotationOp, ImagePoint, ItemKind, MemoLink, RegionRect, SlideAnnotations};
 use es_core::annotation_text::{
     FontFamily, MEMO_LINE_HEIGHT, MEMO_UI_FONT_PX, MemoShown, TEXT_FONTS, TEXT_LINE_HEIGHT, clamp_pt, font_family_of, memo_font_px, memo_size_pt, pt_to_size, size_to_pt,
     text_font_px, text_size_of,
 };
 use es_core::annotations::{
     Handle, ItemMove, ItemSeed, Tool, band_handles, cap_text, memo_at, memo_preview, move_items, new_annotation_id, new_item, new_memo, new_text_box,
-    rect_from_points, resize_rect, round_point, snap_band, text_box_from_drag, text_box_is_click,
+    normalize_tag, rect_from_points, resize_rect, round_point, snap_band, suggest_tags, text_box_from_drag, text_box_is_click, with_link,
 };
 use es_core::gesture::{
     EraseOptions, HitOptions, MarqueeOptions, PressInput, PressPlan, PressTarget, eraser_hits, hit_test_items, marquee_select, outline_only, press_plan, slop_for,
@@ -26,9 +26,9 @@ use es_core::menu::{MenuPlaceInput, PxRect, PxSize, menu_max_width, place_item_m
 use es_core::text_select::text_highlight_from_drag;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants};
-use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{ActiveTheme, Disableable, Selectable, Sizable, WindowExt, h_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Selectable, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::json;
@@ -77,7 +77,13 @@ pub struct Editing {
     pub slide: u32,
     pub id: String,
     pub state: Entity<TextareaState>,
-    _subscription: Subscription,
+    /// The box or card being typed in: typing goes on while the focus stays inside it (its tag field, a button).
+    pub card: FocusHandle,
+    /// A memo's tag field and the slide number of its 연결 panel (a text box has neither), and whether that panel shows.
+    pub tags: Option<Entity<InputState>>,
+    pub link_slide: Option<Entity<InputState>>,
+    pub linking: bool,
+    _subscriptions: Vec<Subscription>,
 }
 
 /// The selected items, all on one slide.
@@ -590,21 +596,149 @@ impl Viewer {
         if let ItemKind::Memo { collapsed: true, .. } = item.kind {
             self.write(slide, vec![update(&id, json!({ "collapsed": false }))], cx);
         }
+        let memo = matches!(item.kind, ItemKind::Memo { .. });
         let state = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 40).placeholder(placeholder).default_value(text));
         state.update(cx, |s, cx| s.focus(window, cx));
-        let subscription = cx.subscribe_in(&state, window, {
+        let mut subscriptions = vec![cx.subscribe_in(&state, window, {
             let id = id.clone();
             move |this, state, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
                     let text = cap_text(&state.read(cx).value());
                     this.write(slide, vec![update(&id, json!({ "text": text }))], cx);
                 }
-                InputEvent::Blur => this.end_editing(window, cx),
+                InputEvent::Blur => this.blurred(window, cx),
                 _ => {}
             }
-        });
-        self.editing = Some(Editing { slide, id, state, _subscription: subscription });
+        })];
+        let (tags, link_slide) = if memo {
+            self.annotations.update(cx, |a, cx| a.want_library_tags(cx));
+            let tags = cx.new(|cx| InputState::new(window, cx).placeholder(m.tag_placeholder));
+            let link_slide = cx.new(|cx| InputState::new(window, cx).default_value(slide.to_string()));
+            subscriptions.push(cx.subscribe_in(&tags, window, {
+                let id = id.clone();
+                move |this, input, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } => {
+                        let typed = input.read(cx).value().to_string();
+                        this.add_tag(slide, &id, &typed, cx);
+                        input.update(cx, |s, cx| s.set_value(String::new(), window, cx));
+                    }
+                    // A comma ends a tag too.
+                    InputEvent::Change if input.read(cx).value().contains(',') => {
+                        let typed = input.read(cx).value().to_string();
+                        for part in typed.split(',') {
+                            this.add_tag(slide, &id, part, cx);
+                        }
+                        input.update(cx, |s, cx| s.set_value(String::new(), window, cx));
+                    }
+                    InputEvent::Change => cx.notify(),
+                    InputEvent::Blur => this.blurred(window, cx),
+                    _ => {}
+                }
+            }));
+            subscriptions.push(cx.subscribe_in(&link_slide, window, {
+                let id = id.clone();
+                move |this, input, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } => {
+                        if let Ok(n) = input.read(cx).value().trim().parse::<u32>() {
+                            this.add_link(slide, &id, MemoLink::Slide { slide: n.clamp(1, this.doc.page_count.max(1)) }, window, cx);
+                        }
+                    }
+                    InputEvent::Blur => this.blurred(window, cx),
+                    _ => {}
+                }
+            }));
+            (Some(tags), Some(link_slide))
+        } else {
+            (None, None)
+        };
+        self.editing = Some(Editing { slide, id, state, card: cx.focus_handle(), tags, link_slide, linking: false, _subscriptions: subscriptions });
         cx.notify();
+    }
+
+    /// A field of the box or card lost the focus: typing ends once the focus is outside it (a moment later, when the
+    /// focus has landed).
+    fn blurred(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.defer_in(window, |this, window, cx| {
+            if this.editing.as_ref().is_some_and(|e| !e.card.contains_focused(window, cx)) {
+                this.end_editing(window, cx);
+            }
+        });
+    }
+
+    fn memo_of(&self, slide: u32, id: &str, cx: &App) -> Option<(Vec<String>, Vec<MemoLink>)> {
+        let doc = self.annotations.read(cx).slide(slide)?;
+        doc.items.iter().find_map(|it| match &it.kind {
+            ItemKind::Memo { tags, links, .. } if it.id == id => Some((tags.clone(), links.clone())),
+            _ => None,
+        })
+    }
+
+    /// A tag typed (or picked) for a memo: normalized, not twice, at most MAX_MEMO_TAGS.
+    fn add_tag(&mut self, slide: u32, id: &str, raw: &str, cx: &mut Context<Self>) {
+        let Some((mut tags, _)) = self.memo_of(slide, id, cx) else { return };
+        let Some(tag) = normalize_tag(raw) else { return };
+        if tags.contains(&tag) || tags.len() >= es_api::MAX_MEMO_TAGS {
+            return;
+        }
+        tags.push(tag);
+        self.write(slide, vec![update(id, json!({ "tags": tags }))], cx);
+    }
+
+    fn remove_tag(&mut self, slide: u32, id: &str, tag: &str, cx: &mut Context<Self>) {
+        let Some((tags, _)) = self.memo_of(slide, id, cx) else { return };
+        let tags: Vec<String> = tags.into_iter().filter(|t| t != tag).collect();
+        self.write(slide, vec![update(id, json!({ "tags": tags }))], cx);
+    }
+
+    fn add_link(&mut self, slide: u32, id: &str, link: MemoLink, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((_, links)) = self.memo_of(slide, id, cx) else { return };
+        match with_link(&links, link) {
+            Some(links) => {
+                self.write(slide, vec![update(id, json!({ "links": links }))], cx);
+                if let Some(e) = &mut self.editing {
+                    e.linking = false;
+                }
+            }
+            None => window.push_notification(Notification::warning((es_i18n::msg().annot.too_many_links)(es_api::MAX_MEMO_LINKS)), cx),
+        }
+    }
+
+    fn remove_link(&mut self, slide: u32, id: &str, index: usize, cx: &mut Context<Self>) {
+        let Some((_, mut links)) = self.memo_of(slide, id, cx) else { return };
+        if index < links.len() {
+            links.remove(index);
+            self.write(slide, vec![update(id, json!({ "links": links }))], cx);
+        }
+    }
+
+    /// A link chip's text, its tooltip and whether it can be followed.
+    fn link_label(&self, link: &MemoLink) -> (String, String, bool) {
+        let m = &es_i18n::msg().annot;
+        match link {
+            MemoLink::Slide { slide } => (format!("p.{slide}"), (es_i18n::msg().memos.go_to_slide)(*slide), true),
+            MemoLink::Doc { doc_id, slide } => match self.lectures.iter().find(|(id, _)| id == doc_id) {
+                Some((_, title)) => {
+                    let page = slide.map(|s| format!(" · p.{s}")).unwrap_or_default();
+                    (format!("{title}{page}"), (m.open_lecture)(title, *slide), true)
+                }
+                None => (m.deleted_lecture.to_string(), m.deleted_lecture.to_string(), false),
+            },
+            MemoLink::Recording { t, .. } => {
+                let s = t.max(0.).floor() as u64;
+                (format!("{}:{:02}", s / 60, s % 60), m.recording_later.to_string(), false)
+            }
+        }
+    }
+
+    fn follow_link(&mut self, link: MemoLink, window: &mut Window, cx: &mut Context<Self>) {
+        match link {
+            MemoLink::Slide { slide } => {
+                self.end_editing(window, cx);
+                self.go_to(slide, cx);
+            }
+            MemoLink::Doc { doc_id, slide } => cx.emit(ViewerEvent::OpenLecture { doc_id, slide }),
+            MemoLink::Recording { .. } => {}
+        }
     }
 
     /// Typing ends: an empty text box goes away.
@@ -620,7 +754,9 @@ impl Viewer {
             self.annotations.update(cx, |a, cx| a.mutate(editing.slide, vec![op], false, cx));
             self.selection = None;
         }
-        window.focus(&self.focus, cx);
+        if editing.card.contains_focused(window, cx) {
+            window.focus(&self.focus, cx);
+        }
         cx.notify();
     }
 
@@ -719,7 +855,7 @@ impl Viewer {
         }
         for item in &doc.items {
             let is_selected = selected.contains(&item.id);
-            let editing = self.editing.as_ref().filter(|e| e.slide == slide && e.id == item.id).map(|e| e.state.clone());
+            let editing = self.editing.as_ref().filter(|e| e.slide == slide && e.id == item.id);
             match &item.kind {
                 ItemKind::Text { .. } => out.push(self.text_box(slide, item, is_selected, editing, width, height, cx)),
                 ItemKind::Memo { .. } => out.push(self.memo_card(slide, item, is_selected, editing, width, height, cx)),
@@ -735,7 +871,7 @@ impl Viewer {
         slide: u32,
         item: &AnnotationItem,
         selected: bool,
-        editing: Option<Entity<TextareaState>>,
+        editing: Option<&Editing>,
         width: Pixels,
         height: Pixels,
         cx: &mut Context<Self>,
@@ -775,8 +911,9 @@ impl Viewer {
             .when_some(family, |d, f| d.font_family(f))
             .cursor(if editing.is_some() { CursorStyle::IBeam } else { CursorStyle::PointingHand })
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, window, cx| this.press_item(slide, id.clone(), e, window, cx)))
+            .when_some(editing, |d, e| d.track_focus(&e.card))
             .map(|d| match editing {
-                Some(state) => d.child(Textarea::new(&state).appearance(false)),
+                Some(e) => d.child(Textarea::new(&e.state).appearance(false)),
                 None if text.is_empty() => d.child(div().text_color(theme.muted_foreground).child(es_i18n::msg().annot.text_placeholder)),
                 None => d.when(auto, |d| d.whitespace_nowrap()).child(text.clone()),
             })
@@ -789,12 +926,12 @@ impl Viewer {
         slide: u32,
         item: &AnnotationItem,
         selected: bool,
-        editing: Option<Entity<TextareaState>>,
+        editing: Option<&Editing>,
         width: Pixels,
         height: Pixels,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let ItemKind::Memo { at, text, collapsed, size, .. } = &item.kind else { unreachable!("a memo") };
+        let ItemKind::Memo { at, text, collapsed, size, tags, links, .. } = &item.kind else { unreachable!("a memo") };
         let theme = cx.theme().clone();
         let color = annot_color(item.color);
         let m = &es_i18n::msg().annot;
@@ -835,6 +972,7 @@ impl Viewer {
                 this.write(slide, vec![update(&id, json!({ "collapsed": true }))], cx);
             }
         });
+        let extras = self.memo_extras(slide, &item.id, tags, links, editing, cx);
         div()
             .id(SharedString::from(format!("memo-{}", item.id)))
             .child(self.measure_box(&item.id))
@@ -850,6 +988,7 @@ impl Viewer {
             .shadow_md()
             .cursor(if editing.is_some() { CursorStyle::IBeam } else { CursorStyle::PointingHand })
             .on_mouse_down(MouseButton::Left, press)
+            .when_some(editing, |d, e| d.track_focus(&e.card))
             .child(
                 h_flex()
                     .pl_2()
@@ -875,12 +1014,198 @@ impl Viewer {
                     .line_height(font * MEMO_LINE_HEIGHT as f32)
                     .text_color(rgb(TEXT_INK))
                     .map(|d| match editing {
-                        Some(state) => d.child(Textarea::new(&state).appearance(false)),
+                        Some(e) => d.child(Textarea::new(&e.state).appearance(false)),
                         None if text.is_empty() => d.child(div().text_color(theme.muted_foreground).child(m.memo_placeholder)),
                         None => d.child(text.clone()),
                     }),
             )
+            .children(extras)
             .into_any_element()
+    }
+
+    /// A memo's tags and links under its text (a link chip is followed by a click); while the memo is being edited,
+    /// a × on each, the tag field with its suggestions and 연결 with its panel (a slide of this lecture, or another
+    /// lecture).
+    fn memo_extras(&self, slide: u32, id: &str, tags: &[String], links: &[MemoLink], editing: Option<&Editing>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let editing = editing.filter(|e| e.tags.is_some());
+        if tags.is_empty() && links.is_empty() && editing.is_none() {
+            return None;
+        }
+        let m = &es_i18n::msg().annot;
+        let theme = cx.theme().clone();
+        let stop = |_: &MouseDownEvent, _: &mut Window, cx: &mut App| cx.stop_propagation();
+        let on = editing.is_some();
+        let mut tag_row: Vec<AnyElement> = Vec::new();
+        for tag in tags {
+            let (t, memo) = (tag.clone(), id.to_string());
+            tag_row.push(
+                h_flex()
+                    .px_1p5()
+                    .gap_0p5()
+                    .rounded_sm()
+                    .bg(rgb(0xeef0f4))
+                    .child(format!("#{tag}"))
+                    .when(on, |c| {
+                        c.child(
+                            Button::new(SharedString::from(format!("tag-x-{id}-{tag}")))
+                                .xsmall()
+                                .ghost()
+                                .icon(IconName::Close)
+                                .tooltip(m.tag_remove_title)
+                                .on_mouse_down(MouseButton::Left, stop)
+                                .on_click(cx.listener(move |this, _, _, cx| this.remove_tag(slide, &memo, &t, cx))),
+                        )
+                    })
+                    .into_any_element(),
+            );
+        }
+        let tag_input = editing.and_then(|e| e.tags.clone()).filter(|_| tags.len() < es_api::MAX_MEMO_TAGS);
+        if let Some(input) = &tag_input {
+            tag_row.push(div().min_w(px(72.)).flex_1().child(Input::new(input).xsmall()).into_any_element());
+        }
+        let typed = tag_input.as_ref().map(|i| i.read(cx).value().to_string()).unwrap_or_default();
+        let suggestions = if typed.trim().is_empty() { Vec::new() } else { suggest_tags(&typed, &self.annotations.read(cx).tag_candidates(), tags, 6) };
+        let suggestion_row: Vec<AnyElement> = suggestions
+            .into_iter()
+            .map(|tag| {
+                let memo = id.to_string();
+                Button::new(SharedString::from(format!("tag-pick-{id}-{tag}")))
+                    .xsmall()
+                    .outline()
+                    .label(format!("#{tag}"))
+                    .on_mouse_down(MouseButton::Left, stop)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.add_tag(slide, &memo, &tag, cx);
+                        if let Some(input) = this.editing.as_ref().and_then(|e| e.tags.clone()) {
+                            input.update(cx, |s, cx| {
+                                s.set_value(String::new(), window, cx);
+                                s.focus(window, cx);
+                            });
+                        }
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        let mut link_row: Vec<AnyElement> = Vec::new();
+        for (i, link) in links.iter().enumerate() {
+            let (label, title, can) = self.link_label(link);
+            let icon = match link {
+                MemoLink::Slide { .. } => None,
+                MemoLink::Doc { .. } => Some(IconName::BookOpen),
+                MemoLink::Recording { .. } => Some(IconName::Mic),
+            };
+            let (go, memo) = (link.clone(), id.to_string());
+            link_row.push(
+                h_flex()
+                    .child(
+                        Button::new(SharedString::from(format!("link-{id}-{i}")))
+                            .xsmall()
+                            .outline()
+                            .when_some(icon, |b, icon| b.icon(icon))
+                            .label(label)
+                            .tooltip(title)
+                            .disabled(!can)
+                            .on_mouse_down(MouseButton::Left, stop)
+                            .on_click(cx.listener(move |this, _, window, cx| this.follow_link(go.clone(), window, cx))),
+                    )
+                    .when(on, |c| {
+                        c.child(
+                            Button::new(SharedString::from(format!("link-x-{id}-{i}")))
+                                .xsmall()
+                                .ghost()
+                                .icon(IconName::Close)
+                                .tooltip(m.remove_link_title)
+                                .on_mouse_down(MouseButton::Left, stop)
+                                .on_click(cx.listener(move |this, _, _, cx| this.remove_link(slide, &memo, i, cx))),
+                        )
+                    })
+                    .into_any_element(),
+            );
+        }
+        if on {
+            link_row.push(
+                Button::new(SharedString::from(format!("link-add-{id}")))
+                    .xsmall()
+                    .ghost()
+                    .icon(IconName::Link)
+                    .label(m.link)
+                    .tooltip(m.link_title)
+                    .selected(editing.is_some_and(|e| e.linking))
+                    .on_mouse_down(MouseButton::Left, stop)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(e) = &mut this.editing {
+                            e.linking = !e.linking;
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        let panel = editing.filter(|e| e.linking).and_then(|e| e.link_slide.clone()).map(|input| {
+            let memo = id.to_string();
+            let pick_slide = cx.listener({
+                let (input, memo) = (input.clone(), memo.clone());
+                move |this, _: &ClickEvent, window, cx| {
+                    if let Ok(n) = input.read(cx).value().trim().parse::<u32>() {
+                        this.add_link(slide, &memo, MemoLink::Slide { slide: n.clamp(1, this.doc.page_count.max(1)) }, window, cx);
+                    }
+                }
+            });
+            let others: Vec<AnyElement> = self
+                .lectures
+                .iter()
+                .map(|(doc_id, title)| {
+                    let (doc_id, memo) = (doc_id.clone(), memo.clone());
+                    div()
+                        .id(SharedString::from(format!("link-doc-{doc_id}")))
+                        .px_1p5()
+                        .py_0p5()
+                        .rounded_sm()
+                        .truncate()
+                        .cursor(CursorStyle::PointingHand)
+                        .hover(|s| s.bg(theme.accent))
+                        .child(title.clone())
+                        .on_mouse_down(MouseButton::Left, stop)
+                        .on_click(cx.listener(move |this, _, window, cx| this.add_link(slide, &memo, MemoLink::Doc { doc_id: doc_id.clone(), slide: None }, window, cx)))
+                        .into_any_element()
+                })
+                .collect();
+            v_flex()
+                .gap_1()
+                .p_1p5()
+                .rounded_md()
+                .border_1()
+                .border_color(theme.border)
+                .child(div().text_color(theme.muted_foreground).child(m.this_lecture))
+                .child(
+                    h_flex()
+                        .gap_1()
+                        .child(div().w(px(64.)).child(Input::new(&input).xsmall()))
+                        .child(Button::new(SharedString::from(format!("link-slide-{id}"))).xsmall().primary().label(m.link).on_mouse_down(MouseButton::Left, stop).on_click(pick_slide)),
+                )
+                .child(div().text_color(theme.muted_foreground).child(m.other_lecture))
+                .map(|p| {
+                    if others.is_empty() {
+                        p.child(div().text_color(theme.muted_foreground).child(m.no_others))
+                    } else {
+                        p.child(div().id(SharedString::from(format!("link-docs-{id}"))).max_h(px(120.)).overflow_y_scroll().child(v_flex().children(others)))
+                    }
+                })
+        });
+        Some(
+            v_flex()
+                .px_2()
+                .pb_2()
+                .gap_1()
+                .text_xs()
+                .text_color(rgb(TEXT_INK))
+                .cursor(CursorStyle::Arrow)
+                .when(!tag_row.is_empty(), |c| c.child(h_flex().flex_wrap().items_center().gap_1().children(tag_row)))
+                .when(!suggestion_row.is_empty(), |c| c.child(h_flex().flex_wrap().gap_1().children(suggestion_row)))
+                .when(!link_row.is_empty(), |c| c.child(h_flex().flex_wrap().items_center().gap_1().children(link_row)))
+                .children(panel)
+                .into_any_element(),
+        )
     }
 
     /// An element over a text box or a memo that records where it was drawn (the item menu is placed by it).

@@ -775,6 +775,44 @@ fn annotations(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity
     settle(cx, window, |cx| viewer.read(cx).selection.as_ref().is_some_and(|s| s.ids == [memo_id.clone()]));
     wait_for_images(cx, window);
     snapshot(cx, window, out, "memo-menu");
+    // A second press edits it: a tag typed and ended with Enter, a slide linked from 연결's panel; both saved.
+    pointer(cx, window, PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: card.center(), modifiers: none, click_count: 1, first_mouse: false }));
+    pointer(cx, window, PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: card.center(), modifiers: none, click_count: 1 }));
+    settle(cx, window, |cx| viewer.read(cx).editing.as_ref().is_some_and(|e| e.id == memo_id && e.tags.is_some()));
+    let tag_field = cx.update(|cx| viewer.read(cx).editing.as_ref().and_then(|e| e.tags.clone())).unwrap();
+    cx.update_window(window, |_, window, cx| tag_field.update(cx, |s, cx| s.focus(window, cx))).unwrap();
+    for key in ["r", "e", "v", "i", "e", "w", "enter"] {
+        press(cx, window, key);
+    }
+    let memo_of = |cx: &App| {
+        viewer.read(cx).annotations.read(cx).slide(1).and_then(|d| {
+            d.items.iter().find_map(|it| match &it.kind {
+                ItemKind::Memo { tags, links, .. } if it.id == memo_id => Some((tags.clone(), links.clone())),
+                _ => None,
+            })
+        })
+    };
+    settle(cx, window, |cx| memo_of(cx).is_some_and(|(tags, _)| tags == ["시험", "review"]));
+    assert!(cx.update(|cx| viewer.read(cx).editing.is_some()), "typing in the tag field keeps the memo open");
+    let link_field = cx.update(|cx| {
+        viewer.update(cx, |v, cx| {
+            let e = v.editing.as_mut().unwrap();
+            e.linking = true;
+            cx.notify();
+            e.link_slide.clone().unwrap()
+        })
+    });
+    cx.update_window(window, |_, window, cx| {
+        link_field.update(cx, |s, cx| {
+            s.set_value("2", window, cx);
+            s.focus(window, cx);
+        })
+    })
+    .unwrap();
+    press(cx, window, "enter");
+    settle(cx, window, |cx| memo_of(cx).is_some_and(|(_, links)| links == [es_api::MemoLink::Slide { slide: 2 }]));
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "memo-tags");
     cx.update_window(window, |_, window, cx| viewer.update(cx, |v, cx| v.deselect(window, cx))).unwrap();
 
     // The 메모 tab: the memo with its tag (the summary, no slide loaded for it); a search that matches nothing; a row

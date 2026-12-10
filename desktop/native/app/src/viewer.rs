@@ -85,6 +85,8 @@ pub enum ViewerEvent {
     Undo { doc_id: String, from_rev: u32 },
     /// The 필기 colors, the pen or 필기 보기/숨기기 were changed (kept per device).
     PensChanged(Pens),
+    /// A memo's link to another lecture was followed.
+    OpenLecture { doc_id: String, slide: Option<u32> },
 }
 
 pub struct Viewer {
@@ -127,6 +129,8 @@ pub struct Viewer {
     pub(crate) menu_size: Rc<std::cell::Cell<Size<Pixels>>>,
     /// A memo opened from the 메모 tab on a slide not loaded yet: unfolded once it is.
     pub(crate) opening: Option<(u32, String)>,
+    /// The other ready lectures of the library (id, title): a memo's 연결 offers them and names its links.
+    pub lectures: Vec<(String, String)>,
 }
 
 impl EventEmitter<ViewerEvent> for Viewer {}
@@ -174,6 +178,7 @@ impl Viewer {
             item_boxes: Rc::default(),
             menu_size: Rc::new(std::cell::Cell::new(size(px(360.), px(36.)))),
             opening: None,
+            lectures: Vec::new(),
         }
     }
 
@@ -543,7 +548,12 @@ impl Render for Viewer {
             .on_action(cx.listener(|this, _: &ZoomFit, _, cx| this.set_zoom(1., cx)))
             .on_action(cx.listener(|this, _: &UndoAnnotation, window, cx| this.undo(window, cx)))
             .on_action(cx.listener(|this, _: &RedoAnnotation, window, cx| this.redo(window, cx)))
-            .on_action(cx.listener(|this, _: &DeleteSelected, window, cx| this.delete_selection(window, cx)))
+            // Not while typing in a box or a memo (its buttons take the focus from the text field).
+            .on_action(cx.listener(|this, _: &DeleteSelected, window, cx| {
+                if this.editing.is_none() {
+                    this.delete_selection(window, cx)
+                }
+            }))
             .on_action(cx.listener(|this, _: &Cancel, window, cx| this.escape(window, cx)))
             .on_scroll(cx.listener(Self::on_wheel))
             .on_pinch(cx.listener(|this, event: &PinchEvent, _, cx| this.on_pinch(event, cx)))

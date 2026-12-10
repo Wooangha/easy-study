@@ -293,6 +293,11 @@ impl Workspace {
     }
 
     pub fn open_lecture(&mut self, doc_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_lecture_at(doc_id, None, window, cx);
+    }
+
+    /// Opens a lecture at `slide` (a memo's link), else where it was left.
+    pub fn open_lecture_at(&mut self, doc_id: &str, slide: Option<u32>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = self.doc(doc_id).cloned() else { return };
         if doc.status != "ready" {
             return;
@@ -300,7 +305,7 @@ impl Workspace {
         self.ui.server().last_doc = Some(doc.id.clone());
         self.remember_recent(&doc.id);
         self.ui.save();
-        let start = self.ui.get().slide(&doc.id, doc.deck_rev.unwrap_or(0)).unwrap_or(1);
+        let start = slide.map(|s| s.clamp(1, doc.page_count.max(1))).or_else(|| self.ui.get().slide(&doc.id, doc.deck_rev.unwrap_or(0))).unwrap_or(1);
         let client = self.client.clone();
         let zoom = self.ui.get().zoom.unwrap_or(1.);
         let banner = es_core::versions::banner_shown(doc.last_change.as_ref(), self.ui.get().deck_seen.get(&doc.id).copied());
@@ -309,7 +314,9 @@ impl Workspace {
         let llm = crate::digest::Llm { providers, choice };
         let digest = cx.new(|cx| crate::digest::DigestPanel::new(doc.clone(), client.clone(), llm, start, all, window, cx));
         let pens = self.ui.layout().pens;
+        let lectures = self.docs().iter().filter(|d| d.id != doc.id && d.status == "ready").map(|d| (d.id.clone(), d.title.clone())).collect();
         let viewer = cx.new(|cx| Viewer::new(doc, client, start, zoom, banner, pens, window, cx));
+        viewer.update(cx, |v, _| v.lectures = lectures);
         cx.subscribe_in(&viewer.read(cx).annotations.clone(), window, |this, _, event: &crate::annotations::AnnotationsEvent, window, cx| match event {
             crate::annotations::AnnotationsEvent::Notice(text, error) => {
                 let note = if *error { Notification::error(text.clone()) } else { Notification::info(text.clone()) };
@@ -354,6 +361,10 @@ impl Workspace {
                 if let Some(memos) = &this.memos {
                     memos.update(cx, |m, cx| m.set_focused(*slide, cx));
                 }
+            }
+            crate::viewer::ViewerEvent::OpenLecture { doc_id, slide } => {
+                let (doc_id, slide) = (doc_id.clone(), *slide);
+                cx.defer_in(window, move |this, window, cx| this.open_lecture_at(&doc_id, slide, window, cx));
             }
             crate::viewer::ViewerEvent::ZoomChanged(zoom) => {
                 this.ui.server().zoom = (*zoom != 1.).then_some(*zoom);
