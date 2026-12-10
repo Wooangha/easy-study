@@ -1,0 +1,36 @@
+[package]
+name = "es-update"
+version = "0.0.0"
+description = "The native app's in-app updates without its UI: latest.json, minisign verification, download and install (DESIGN §24)"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true
+# latest.json's pub_date (RFC 3339).
+jiff.workspace = true
+# The cache folder, one of the places an AppImage update is staged (as tauri-plugin-updater did).
+dirs.workspace = true
+# HTTP as es-api: blocking, rustls with the operating system's certificate verifier and trust store, no OpenSSL.
+ureq = { version = "3.6", default-features = false, features = ["rustls", "platform-verifier"] }
+# The verifier tauri-plugin-updater uses (the same decoding of the signature's lines), and its base64 wrapping.
+minisign-verify = "0.2.5"
+base64 = "0.22.1"
+semver = "1.0.28"
+tempfile = "3.27"
+
+[target.'cfg(unix)'.dependencies]
+# The macOS updater archive (<name>.app.tar.gz); built on every unix so the swap is tested on Linux too.
+flate2 = "1.1"
+tar = "0.4.46"
+
+[target.'cfg(windows)'.dependencies]
+# ShellExecuteW starts the NSIS installer as the plugin does (it may ask for elevation).
+windows-sys = { version = "0.59", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+# Throwaway keys for the signature tests (the same signer as xtask sign).
+minisign = "0.10"
