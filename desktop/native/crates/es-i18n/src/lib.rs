@@ -221,6 +221,8 @@ pub struct Texts {
     pub digest: Digest,
     /// The LLM a session or digest runs on.
     pub llm: Llm,
+    /// The settings dialog (⌘,).
+    pub settings: Settings,
     /// 필기 on the slides (DESIGN §25, §29): the tools, the selection, the store's notices.
     pub annot: Annot,
     /// The 메모 tab of the side panel (DESIGN §25): every memo of the lecture, searched and filtered.
@@ -645,6 +647,67 @@ pub struct Llm {
     /// "추론 높음" after the model.
     pub reasoning: fn(&str) -> String,
     pub no_llm: &'static str,
+    // The LLM picker (provider, model, reasoning effort).
+    pub checking: &'static str,
+    pub none_available: &'static str,
+    pub unavailable: &'static str,
+    pub unavailable_suffix: &'static str,
+    pub version: fn(&str) -> String,
+    pub choose: &'static str,
+    pub choose_model: &'static str,
+    pub effort: &'static str,
+    pub effort_not_supported: &'static str,
+    pub effort_default: &'static str,
+    pub effort_option: fn(&str) -> String,
+    pub unavailable_list: fn(&str) -> String,
+}
+
+pub struct Settings {
+    pub title: &'static str,
+    pub open: &'static str,
+    pub display: &'static str,
+    pub study: &'static str,
+    pub desktop: &'static str,
+    pub about: &'static str,
+    pub theme: &'static str,
+    pub theme_system: &'static str,
+    pub theme_light: &'static str,
+    pub theme_dark: &'static str,
+    pub theme_hint: &'static str,
+    pub language_hint: &'static str,
+    pub llm: &'static str,
+    pub llm_hint: &'static str,
+    pub llm_offline: &'static str,
+    pub connection: &'static str,
+    pub connected_local: &'static str,
+    pub connected_remote: fn(&str) -> String,
+    pub startup_auto: &'static str,
+    pub startup_ask: &'static str,
+    pub change_connection: &'static str,
+    pub share_title: &'static str,
+    pub share_allow: &'static str,
+    pub share_about: &'static str,
+    pub share_restart_for_addresses: &'static str,
+    pub share_addresses: &'static str,
+    pub share_no_addresses: &'static str,
+    pub share_code: &'static str,
+    pub share_show_code: &'static str,
+    pub share_reset_code: &'static str,
+    pub share_hint: &'static str,
+    pub restart_title: &'static str,
+    pub restart_message: &'static str,
+    pub restart: &'static str,
+    pub copied: &'static str,
+    pub app_version: &'static str,
+    pub server_version: &'static str,
+    pub unknown: &'static str,
+    pub older_server: &'static str,
+    pub library_folder: &'static str,
+    pub open_folder: &'static str,
+    pub shortcuts: &'static str,
+    pub shortcuts_hint: &'static str,
+    /// What each shortcut does, in the order the dialog lists them.
+    pub keys: [&'static str; 10],
 }
 
 pub struct Digest {

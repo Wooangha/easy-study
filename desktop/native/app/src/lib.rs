@@ -14,9 +14,11 @@ pub mod layer;
 pub mod digest;
 pub mod library;
 pub mod markdown;
+pub mod llm;
 pub mod memos;
 pub mod organize;
 pub mod picker;
+pub mod settings;
 pub mod versions;
 pub mod state;
 pub mod viewer;
@@ -33,7 +35,7 @@ pub const IDENTIFIER: &str = match option_env!("ES_IDENTIFIER") {
 /// The app's version (package.json, build.rs).
 pub const VERSION: &str = env!("ES_VERSION");
 
-actions!(easy_study, [Quit, ChangeConnection]);
+actions!(easy_study, [Quit, ChangeConnection, OpenSettings]);
 
 /// The app: its window, until it is closed.
 pub fn run() {
@@ -52,12 +54,18 @@ pub fn run() {
         picker::bind_keys(cx);
         cx.on_action(|_: &Quit, cx| cx.quit());
         #[cfg(target_os = "macos")]
-        cx.bind_keys([KeyBinding::new("cmd-q", Quit, None), KeyBinding::new("cmd-shift-k", ChangeConnection, None)]);
+        cx.bind_keys([KeyBinding::new("cmd-q", Quit, None), KeyBinding::new("cmd-shift-k", ChangeConnection, None), KeyBinding::new("cmd-,", OpenSettings, None)]);
         #[cfg(not(target_os = "macos"))]
-        cx.bind_keys([KeyBinding::new("ctrl-q", Quit, None), KeyBinding::new("ctrl-shift-k", ChangeConnection, None)]);
+        cx.bind_keys([KeyBinding::new("ctrl-q", Quit, None), KeyBinding::new("ctrl-shift-k", ChangeConnection, None), KeyBinding::new("ctrl-,", OpenSettings, None)]);
         let m = es_i18n::msg();
         cx.set_menus(vec![
-            Menu { name: "easy-study".into(), disabled: false, items: vec![MenuItem::action(m.main.change_connection, ChangeConnection), MenuItem::separator(), MenuItem::action("Quit", Quit)] },
+            Menu { name: "easy-study".into(), disabled: false, items: vec![
+                    MenuItem::action(m.settings.open, OpenSettings),
+                    MenuItem::action(m.main.change_connection, ChangeConnection),
+                    MenuItem::separator(),
+                    MenuItem::action("Quit", Quit),
+                ],
+            },
         ]);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(840.)), cx))),

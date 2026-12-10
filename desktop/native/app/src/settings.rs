@@ -1,0 +1,352 @@
+//! 설정 (⌘,; the web client's SettingsDialog.tsx, the desktop parts of the Tauri chooser's "앱 설정"): a list of
+//! sections and the chosen one. 화면 — the theme. 공부 — the LLM of new chats and digests (the connected server's
+//! providers). 데스크톱 앱 — the connection (what opens at launch, 연결 대상 바꾸기) and, on this computer's server,
+//! 다른 기기에서 접속: the switch and 접속 코드 새로 만들기 restart the server (after a question), the addresses and the
+//! code (shown on demand) once it runs shared. 정보 — the versions, the library folder, the shortcuts.
+
+use std::rc::Rc;
+
+use es_shell::config::{self, Theme};
+use es_shell::server;
+use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants};
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::notification::Notification;
+use gpui_kit::component::radio::Radio;
+use gpui_kit::component::{ActiveTheme, Sizable, WindowExt, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+
+use crate::app::EasyStudy;
+use crate::workspace::Workspace;
+use crate::{ChangeConnection, VERSION};
+
+/// Opens the dialog in `window`.
+pub fn open(app: Option<Entity<EasyStudy>>, ws: Option<Entity<Workspace>>, window: &mut Window, cx: &mut App) -> Entity<SettingsView> {
+    let view = cx.new(|cx| SettingsView::new(app, ws, cx));
+    let shown = view.clone();
+    window.open_dialog(cx, move |d, _, _| d.title(es_i18n::msg().settings.title).w(px(780.)).child(shown.clone()));
+    view
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section {
+    Display,
+    Study,
+    Desktop,
+    About,
+}
+
+pub struct SettingsView {
+    /// The app (None in the UI tests, which have the workspace alone: 화면 and 데스크톱 앱 then show little).
+    app: Option<WeakEntity<EasyStudy>>,
+    ws: Option<WeakEntity<Workspace>>,
+    pub section: Section,
+    /// The access code, once 보기 was clicked (read from the library's .auth.json then).
+    code: Option<String>,
+    _subs: Vec<Subscription>,
+}
+
+impl SettingsView {
+    /// `connection`: the app's workspace (the app itself is being updated while this is made: it is not read here).
+    pub fn new(app: Option<Entity<EasyStudy>>, connection: Option<Entity<Workspace>>, cx: &mut Context<Self>) -> Self {
+        let mut subs = Vec::new();
+        if let Some(app) = &app {
+            subs.push(cx.observe(app, |_, _, cx| cx.notify()));
+        }
+        if let Some(ws) = &connection {
+            subs.push(cx.observe(ws, |_, _, cx| cx.notify()));
+        }
+        SettingsView { app: app.map(|a| a.downgrade()), ws: connection.map(|w| w.downgrade()), section: Section::Display, code: None, _subs: subs }
+    }
+
+    fn app(&self) -> Option<Entity<EasyStudy>> {
+        self.app.as_ref()?.upgrade()
+    }
+
+    fn ws(&self) -> Option<Entity<Workspace>> {
+        self.ws.as_ref()?.upgrade()
+    }
+
+    fn copy(text: String, window: &mut Window, cx: &mut App) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        window.push_notification(Notification::success(es_i18n::msg().settings.copied), cx);
+    }
+
+    /// The switch or 접속 코드 새로 만들기: at once when this computer's server does not run, else after the question
+    /// (the server restarts; the dialog closes with the connection).
+    fn change_share(&mut self, share: Option<bool>, reset_code: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(app) = self.app() else { return };
+        if app.read(cx).local.is_none() {
+            app.update(cx, |a, _| a.set_share(share, reset_code));
+            cx.notify();
+            return;
+        }
+        let m = &es_i18n::msg().settings;
+        let app = app.downgrade();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let app = app.clone();
+            alert
+                .title(m.restart_title)
+                .description(m.restart_message)
+                .show_cancel(true)
+                .cancel_text(es_i18n::msg().common.cancel)
+                .ok_text(m.restart)
+                .ok_variant(ButtonVariant::Primary)
+                .on_ok(move |_, window, cx| {
+                    window.close_all_dialogs(cx);
+                    let _ = app.update(cx, |a, cx| a.restart_local(share, reset_code, window, cx));
+                    true
+                })
+        });
+    }
+
+    fn nav(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let m = &es_i18n::msg().settings;
+        let theme = cx.theme().clone();
+        let item = |id: &'static str, section: Section, label: &'static str, cx: &mut Context<Self>| {
+            let on = self.section == section;
+            div()
+                .id(id)
+                .px_3()
+                .py_1p5()
+                .rounded_md()
+                .text_sm()
+                .cursor(CursorStyle::PointingHand)
+                .when(on, |d| d.bg(theme.accent).font_weight(FontWeight::SEMIBOLD))
+                .when(!on, |d| d.hover(|s| s.bg(theme.accent)))
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.section = section;
+                    cx.notify();
+                }))
+        };
+        v_flex()
+            .flex_none()
+            .w(px(150.))
+            .gap_0p5()
+            .pr_3()
+            .border_r_1()
+            .border_color(theme.border)
+            .child(item("settings-display", Section::Display, m.display, cx))
+            .child(item("settings-study", Section::Study, m.study, cx))
+            .child(item("settings-desktop", Section::Desktop, m.desktop, cx))
+            .child(item("settings-about", Section::About, m.about, cx))
+    }
+
+    fn display(&self, cx: &mut Context<Self>) -> AnyElement {
+        let m = &es_i18n::msg().settings;
+        let Some(app) = self.app() else { return hint(m.language_hint, cx).into_any_element() };
+        let current = app.read(cx).config.theme();
+        let choice = |id: &'static str, label: &'static str, theme: Theme| {
+            let app = app.downgrade();
+            Radio::new(id).label(label).checked(current == theme).on_click(move |_, window, cx| {
+                let _ = app.update(cx, |a, cx| a.set_theme(theme, window, cx));
+            })
+        };
+        let options = [
+            choice("settings-theme-system", m.theme_system, Theme::System),
+            choice("settings-theme-light", m.theme_light, Theme::Light),
+            choice("settings-theme-dark", m.theme_dark, Theme::Dark),
+        ];
+        v_flex()
+            .gap_4()
+            .child(field(m.theme, Some(m.theme_hint), h_flex().gap_4().children(options), cx))
+            .child(hint(m.language_hint, cx))
+            .into_any_element()
+    }
+
+    fn study(&self, cx: &mut Context<Self>) -> AnyElement {
+        let m = &es_i18n::msg().settings;
+        let ws = self.ws();
+        let picker = match &ws {
+            None => hint(m.llm_offline, cx).into_any_element(),
+            Some(ws) => {
+                let (providers, choice) = {
+                    let w = ws.read(cx);
+                    (w.health.providers.clone(), w.llm_choice())
+                };
+                let target = ws.downgrade();
+                let on_change: crate::llm::OnChoice = Rc::new(move |choice, _, cx| {
+                    let _ = target.update(cx, |w, cx| w.set_choice(choice, cx));
+                });
+                crate::llm::provider_picker("settings-llm", Some(&providers), choice.as_ref(), on_change, cx)
+            }
+        };
+        v_flex().gap_4().child(field(m.llm, Some(m.llm_hint), picker, cx)).into_any_element()
+    }
+
+    fn desktop(&self, cx: &mut Context<Self>) -> AnyElement {
+        let m = &es_i18n::msg().settings;
+        let theme = cx.theme().clone();
+        let Some(app) = self.app() else { return div().into_any_element() };
+        let remote = self.ws().and_then(|w| w.read(cx).remote.clone());
+        let (auto, share, running_shared, urls, library) = {
+            let a = app.read(cx);
+            let library = a.local.as_ref().map(|s| s.library.clone()).unwrap_or_else(|| config::library(&a.dirs, &a.config).path);
+            (!a.config.mode.is_empty(), a.config.share, a.local_url.as_ref().is_some_and(|(_, shared)| *shared), a.share_urls.clone(), library)
+        };
+        let place = match &remote {
+            Some(origin) => (m.connected_remote)(origin.trim_end_matches('/')),
+            None => m.connected_local.to_string(),
+        };
+        let startup = {
+            let app = app.downgrade();
+            let radio = |id: &'static str, label: &'static str, on: bool| {
+                let app = app.clone();
+                Radio::new(id).label(label).checked(auto == on).on_click(move |_, _, cx| {
+                    let _ = app.update(cx, |a, cx| a.set_startup(on, cx));
+                })
+            };
+            v_flex().gap_1p5().child(radio("settings-startup-auto", m.startup_auto, true)).child(radio("settings-startup-ask", m.startup_ask, false))
+        };
+        let connection = v_flex()
+            .gap_2()
+            .child(div().text_sm().child(place))
+            .child(startup)
+            .child(Button::new("settings-change-connection").small().outline().label(m.change_connection).on_click(|_, window, cx| {
+                window.close_all_dialogs(cx);
+                window.dispatch_action(Box::new(ChangeConnection), cx);
+            }));
+        let mut body = v_flex().gap_5().child(field(m.connection, None, connection, cx));
+        if remote.is_none() {
+            let mut sharing = v_flex()
+                .gap_2()
+                .child(Checkbox::new("settings-share").label(m.share_allow).checked(share).on_click(cx.listener(|this, on: &bool, window, cx| this.change_share(Some(*on), false, window, cx))))
+                .child(hint(m.share_about, cx));
+            if share && !running_shared {
+                sharing = sharing.child(hint(m.share_restart_for_addresses, cx));
+            }
+            if running_shared {
+                let addresses: Vec<AnyElement> = if urls.is_empty() {
+                    vec![hint(m.share_no_addresses, cx).into_any_element()]
+                } else {
+                    urls.iter()
+                        .enumerate()
+                        .map(|(i, url)| {
+                            let copied = url.clone();
+                            h_flex()
+                                .gap_2()
+                                .child(div().text_sm().font_family(theme.mono_font_family.clone()).child(url.clone()))
+                                .child(Button::new(("settings-copy-url", i)).xsmall().ghost().icon(gpui_kit::assets::IconName::Copy).on_click(move |_, window, cx| Self::copy(copied.clone(), window, cx)))
+                                .into_any_element()
+                        })
+                        .collect()
+                };
+                let code = match &self.code {
+                    Some(code) => {
+                        let copied = code.clone();
+                        h_flex()
+                            .gap_2()
+                            .child(div().text_sm().font_family(theme.mono_font_family.clone()).child(code.clone()))
+                            .child(Button::new("settings-copy-code").xsmall().ghost().icon(gpui_kit::assets::IconName::Copy).on_click(move |_, window, cx| Self::copy(copied.clone(), window, cx)))
+                            .into_any_element()
+                    }
+                    None => Button::new("settings-show-code")
+                        .xsmall()
+                        .outline()
+                        .label(m.share_show_code)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.code = server::access_code(&library);
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                };
+                sharing = sharing
+                    .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(m.share_addresses))
+                    .children(addresses)
+                    .child(h_flex().gap_2().items_center().child(div().text_sm().font_weight(FontWeight::MEDIUM).child(m.share_code)).child(code))
+                    .child(
+                        Button::new("settings-reset-code")
+                            .small()
+                            .outline()
+                            .label(m.share_reset_code)
+                            .on_click(cx.listener(|this, _, window, cx| this.change_share(None, true, window, cx))),
+                    );
+            }
+            sharing = sharing.child(hint(m.share_hint, cx));
+            body = body.child(field(m.share_title, None, sharing, cx));
+        }
+        body.into_any_element()
+    }
+
+    fn about(&self, cx: &mut Context<Self>) -> AnyElement {
+        let m = &es_i18n::msg().settings;
+        let theme = cx.theme().clone();
+        let app = self.app();
+        let (server_version, local_library) = {
+            let ws = self.ws();
+            let ws = ws.as_ref().map(|w| w.read(cx));
+            let version = ws.map(|w| w.health.version.clone().unwrap_or_else(|| m.unknown.to_string()));
+            let local = ws.is_some_and(|w| w.remote.is_none());
+            let library = app.as_ref().filter(|_| local).map(|a| {
+                let a = a.read(cx);
+                config::library(&a.dirs, &a.config).path
+            });
+            (version, library)
+        };
+        let row = |label: &'static str, value: AnyElement| h_flex().gap_3().child(div().w(px(110.)).text_sm().text_color(theme.muted_foreground).child(label)).child(value);
+        let mut versions = v_flex().gap_1p5().child(row(m.app_version, div().text_sm().child(VERSION).into_any_element()));
+        if let Some(version) = server_version {
+            versions = versions.child(row(m.server_version, div().text_sm().child(version).into_any_element()));
+        }
+        if let (Some(library), Some(app)) = (local_library, app) {
+            let shown = library.display().to_string();
+            let app = app.downgrade();
+            versions = versions.child(row(
+                m.library_folder,
+                h_flex()
+                    .gap_2()
+                    .min_w_0()
+                    .child(div().min_w_0().truncate().text_sm().child(shown.clone()))
+                    .child(Button::new("settings-copy-library").xsmall().ghost().icon(gpui_kit::assets::IconName::Copy).on_click(move |_, window, cx| Self::copy(shown.clone(), window, cx)))
+                    .child(Button::new("settings-open-library").xsmall().outline().label(m.open_folder).on_click(move |_, _, cx| {
+                        let _ = app.update(cx, |a, cx| a.open_library_folder(cx));
+                    }))
+                    .into_any_element(),
+            ));
+        }
+        let keys = shortcut_keys();
+        let shortcuts = v_flex().gap_1().children(m.keys.iter().zip(keys.iter()).map(|(what, keys)| {
+            h_flex()
+                .gap_3()
+                .text_sm()
+                .child(div().w(px(150.)).flex_none().font_family(theme.mono_font_family.clone()).text_color(theme.muted_foreground).child(*keys))
+                .child(div().child(*what))
+        }));
+        v_flex().gap_5().child(versions).child(field(m.shortcuts, Some(m.shortcuts_hint), shortcuts, cx)).into_any_element()
+    }
+}
+
+/// The keys of es_i18n Settings::keys, in the same order.
+fn shortcut_keys() -> [&'static str; 10] {
+    if cfg!(target_os = "macos") {
+        ["↓ · J · PageDown", "↑ · K · PageUp", "⌘= · ⌘- · ⌘0", "Esc", "⌘Z", "⇧⌘Z", "Delete", "⌘K", "⌘,", "⇧⌘K"]
+    } else {
+        ["↓ · J · PageDown", "↑ · K · PageUp", "Ctrl+= · Ctrl+- · Ctrl+0", "Esc", "Ctrl+Z", "Ctrl+Y", "Delete", "Ctrl+K", "Ctrl+,", "Ctrl+Shift+K"]
+    }
+}
+
+/// A setting: its name, what it does, the control.
+fn field(label: &'static str, about: Option<&'static str>, control: impl IntoElement, cx: &App) -> impl IntoElement {
+    v_flex().gap_2().child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(label)).child(control).children(about.map(|a| hint(a, cx)))
+}
+
+fn hint(text: &'static str, cx: &App) -> Div {
+    div().text_xs().text_color(cx.theme().muted_foreground).child(text)
+}
+
+impl Render for SettingsView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let content = match self.section {
+            Section::Display => self.display(cx),
+            Section::Study => self.study(cx),
+            Section::Desktop => self.desktop(cx),
+            Section::About => self.about(cx),
+        };
+        h_flex()
+            .items_start()
+            .h(px(460.))
+            .child(self.nav(cx))
+            .child(div().id("settings-content").flex_1().min_w_0().h_full().pl_5().overflow_y_scroll().child(content))
+    }
+}

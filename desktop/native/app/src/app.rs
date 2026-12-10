@@ -54,6 +54,10 @@ pub struct EasyStudy {
     pub local: Option<LocalServer>,
     /// Its URL once ready, and whether it is shared (the login is on: the app sends the access code).
     pub local_url: Option<(String, bool)>,
+    /// The addresses other devices can use while it runs shared (its ready line's `share.urls`).
+    pub share_urls: Vec<String>,
+    /// The next start of this computer's server makes a new access code (접속 코드 새로 만들기).
+    reset_code: bool,
     /// A port the server could not bind this launch.
     avoid_port: Option<u16>,
     /// The app on the server it is connected to.
@@ -101,6 +105,8 @@ impl EasyStudy {
             pending_library: None,
             local: None,
             local_url: None,
+            share_urls: Vec::new(),
+            reset_code: false,
             avoid_port: None,
             connection: None,
             images,
@@ -198,7 +204,7 @@ impl EasyStudy {
             log_dir: self.dirs.log_dir(),
             port,
             share: self.config.share,
-            reset_code: false,
+            reset_code: std::mem::take(&mut self.reset_code),
             path_env: String::new(),
             lang: es_i18n::lang().id(),
         };
@@ -248,6 +254,7 @@ impl EasyStudy {
             Event::Ready(ready) => {
                 config::log(&self.dirs, &format!("server ready {}{}", ready.url, if ready.share.is_some() { " (shared)" } else { "" }));
                 let shared = ready.share.is_some();
+                self.share_urls = ready.share.clone().unwrap_or_default();
                 self.local_url = Some((ready.url.clone(), shared));
                 self.open_local(ready.url, shared, window, cx);
             }
@@ -396,8 +403,64 @@ impl EasyStudy {
         cx.notify();
     }
 
+    /// What opens at launch: the connection in use (자동) or the chooser.
+    pub fn set_startup(&mut self, auto: bool, cx: &mut Context<Self>) {
+        let remote = self.connection.as_ref().is_some_and(|w| w.read(cx).remote.is_some());
+        let mode = match (auto, remote) {
+            (false, _) => "",
+            (true, true) => "remote",
+            (true, false) => "local",
+        };
+        self.config = config::update(&self.dirs, |c| c.mode = mode.into());
+        cx.notify();
+    }
+
+    /// 다른 기기에서 접속 허용 / 접속 코드 새로 만들기 while this computer's server does not run: its next start.
+    pub fn set_share(&mut self, share: Option<bool>, reset_code: bool) {
+        if let Some(on) = share {
+            self.config = config::update(&self.dirs, |c| c.share = on);
+        }
+        self.reset_code |= reset_code;
+        config::log(&self.dirs, &format!("sharing {:?}, new code {reset_code}: applies at the next local start", share));
+    }
+
+    /// The same, with this computer's server running: it stops, then starts again with the change (the chooser shows
+    /// meanwhile; the app opens again on it once it is ready).
+    pub fn restart_local(&mut self, share: Option<bool>, reset_code: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_share(share, reset_code);
+        let remember = self.config.mode == "local";
+        self.attempt += 1;
+        self.connection = None;
+        self.images.set_client(None);
+        self.local_url = None;
+        self.share_urls.clear();
+        self.busy = Some(es_i18n::msg().server.starting.into());
+        cx.notify();
+        let stopping = self.local.take();
+        let dirs = self.dirs.clone();
+        config::log(&self.dirs, "restarting the server (sharing changed)");
+        cx.spawn_in(window, async move |this, cx| {
+            if let Some(server) = stopping {
+                let pid = server.pid;
+                let how = cx.background_executor().spawn(async move { server.stop() }).await;
+                config::log(&dirs, &format!("server pid {pid} stopped ({})", how.unwrap_or_default()));
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.busy = None;
+                this.connect_local(remember, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// ⌘, (the menu, the top bar's ⚙): the settings dialog.
+    pub fn open_settings(&mut self, _: &crate::OpenSettings, window: &mut Window, cx: &mut Context<Self>) {
+        crate::settings::open(Some(cx.entity()), self.connection.clone(), window, cx);
+    }
+
     pub fn stop_local(&mut self) {
         self.local_url = None;
+        self.share_urls.clear();
         if let Some(server) = self.local.take() {
             let dirs = self.dirs.clone();
             std::thread::spawn(move || {
@@ -465,6 +528,7 @@ impl Render for EasyStudy {
             .id("easy-study")
             .key_context("EasyStudy")
             .on_action(cx.listener(Self::change_connection))
+            .on_action(cx.listener(Self::open_settings))
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)

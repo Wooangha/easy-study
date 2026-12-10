@@ -292,6 +292,24 @@ impl Workspace {
         .detach();
     }
 
+    /// The LLM of new chats and digests: the one stored for this server, else the first usable one.
+    pub fn llm_choice(&self) -> Option<es_core::providers::ProviderChoice> {
+        es_core::providers::effective_choice(&self.health.providers, self.ui.get().choice.as_ref())
+    }
+
+    /// 설정 › 공부 (and the chat's 새 대화): kept for this server; the open 정리본 uses it from now on.
+    pub fn set_choice(&mut self, choice: es_core::providers::ProviderChoice, cx: &mut Context<Self>) {
+        self.ui.server().choice = Some(choice.clone());
+        self.ui.save();
+        if let Some(digest) = &self.digest {
+            digest.update(cx, |d, cx| {
+                d.choice = Some(choice);
+                cx.notify();
+            });
+        }
+        cx.notify();
+    }
+
     pub fn open_lecture(&mut self, doc_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.open_lecture_at(doc_id, None, window, cx);
     }
@@ -556,6 +574,9 @@ impl Workspace {
             .when(!server_version.is_empty() && matches!(self.screen, Screen::Library), |bar| {
                 bar.child(div().text_xs().text_color(theme.muted_foreground).child(format!("server {server_version} · app {VERSION}")))
             })
+            .child(Button::new("open-settings").small().ghost().icon(IconName::Settings).tooltip(m.settings.title).on_click(|_, window, cx| {
+                window.dispatch_action(Box::new(crate::OpenSettings), cx);
+            }))
             .child(Button::new("change-connection").small().outline().label(m.main.change_connection).on_click(|_, window, cx| {
                 window.dispatch_action(Box::new(ChangeConnection), cx);
             }))

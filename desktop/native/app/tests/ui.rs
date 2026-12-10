@@ -105,6 +105,7 @@ fn main() {
     zoom(&mut cx, window, &ws, out.as_ref());
     digest(&mut cx, window, &ws, &seeded, &home, out.as_ref());
     annotations(&mut cx, window, &ws, &check, out.as_ref());
+    settings(&mut cx, window, &ws, out.as_ref());
 
     // Back to the library: the lecture's course is chosen, and the next launch reopens it there.
     cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.back_to_library(window, cx))).unwrap();
@@ -1076,6 +1077,37 @@ fn draw(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
         window.draw(cx).clear(cx);
     })
     .unwrap();
+}
+
+/// 설정 (⌘,): 공부 with the LLM picker (a model chosen there is kept for the server and used by 정리본), 정보.
+fn settings(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Workspace>, out: Option<&PathBuf>) {
+    use easy_study::settings::{self, Section};
+    use gpui_kit::component::WindowExt;
+    let view = cx.update_window(window, |_, window, cx| settings::open(None, Some(ws.clone()), window, cx)).unwrap();
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.section = Section::Study;
+            cx.notify();
+        })
+    });
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "settings-study");
+    let providers = cx.update(|cx| ws.read(cx).health.providers.clone());
+    if let Some(p) = providers.iter().find(|p| p.available && p.models.len() > 1) {
+        let model = p.models.iter().map(|m| m.id.clone()).find(|id| *id != p.default_model).unwrap();
+        let choice = es_core::providers::ProviderChoice { provider: p.id.clone(), model: model.clone(), effort: String::new() };
+        cx.update(|cx| ws.update(cx, |w, cx| w.set_choice(choice.clone(), cx)));
+        assert_eq!(cx.update(|cx| ws.read(cx).llm_choice()).map(|c| c.model), Some(model));
+    }
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.section = Section::About;
+            cx.notify();
+        })
+    });
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "settings-about");
+    cx.update_window(window, |_, window, cx| window.close_all_dialogs(cx)).unwrap();
 }
 
 fn snapshot(cx: &mut HeadlessAppContext, window: AnyWindowHandle, out: Option<&PathBuf>, name: &str) {
