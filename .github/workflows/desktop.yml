@@ -537,6 +537,22 @@ jobs:
           cargo run --release -p xtask -- package --bin-dir target/${{ matrix.target }}/release --version "$v" \
             --target ${{ matrix.target }} --types "$types" --appimage-runtime "$RUNNER_TEMP/appimage-runtime"
           if [ "${{ runner.os }}" = Linux ]; then ldd target/${{ matrix.target }}/release/easy-study; fi
+      # The workspace's tests (es-core's golden vectors, es-shell, es-api against a test server, es-audio without any
+      # device) and the UI test (app/tests/ui.rs: the app headless against the bundled server, with the fake CLIs,
+      # microphone, whisper and ffmpeg; it skips itself without a GPU renderer). Clippy once.
+      - name: Native app — tests
+        if: matrix.smoke
+        working-directory: desktop/native
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then run="xvfb-run -a"; else run=""; fi
+          $run cargo test --release --target ${{ matrix.target }} --workspace --exclude es-spikes
+      - name: Native app — clippy
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        working-directory: desktop/native
+        run: |
+          rustup component add clippy --toolchain "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
+          cargo clippy --release --target ${{ matrix.target }} --workspace --exclude es-spikes --all-targets -- -D warnings
       - name: Native app — what the bundle carries (macOS)
         if: runner.os == 'macOS'
         run: |
