@@ -948,6 +948,7 @@ fn annotations(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity
     settle(cx, window, |cx| viewer.read(cx).selection.as_ref().is_some_and(|s| s.ids == [memo_id.clone()]));
     wait_for_images(cx, window);
     snapshot(cx, window, out, "memo-menu");
+    dark_snapshot(cx, window, out, "memo-menu-dark");
     // ⋯ in its head opens the web's memo menu (첨부, 연결, 튜터에게 숨기기, 접기, 메모 삭제); Esc closes it.
     let dots = point(card.right() - px(17.), card.top() + px(16.));
     left_click(cx, window, dots);
