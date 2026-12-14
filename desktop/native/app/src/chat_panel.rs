@@ -1139,7 +1139,7 @@ impl ChatPanel {
             Button::new(SharedString::from(format!("retry-prime-{}", message.id)))
                 .xsmall()
                 .outline()
-                .icon(IconName::BookOpen)
+                .icon(IconName::Library)
                 .label(m.retry_prime)
                 .tooltip(m.retry_prime_title)
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1157,7 +1157,7 @@ impl ChatPanel {
                     .mb(px(4.))
                     .text_size(px(12.))
                     .text_color(t.muted)
-                    .child(Icon::new(if prime { IconName::BookOpen } else { IconName::GraduationCap }).size(px(14.)).flex_none())
+                    .child(Icon::new(if prime { IconName::ClipboardList } else { IconName::GraduationCap }).size(px(14.)).flex_none())
                     .child(div().flex_none().font_weight(FontWeight::BOLD).text_color(t.text_2).child(if prime { m.overview } else { m.tutor }))
                     .when(!meta.is_empty(), |row| row.child(div().min_w_0().truncate().text_size(px(11.)).child(meta.join(" · "))))
                     .children(copy),
@@ -1203,7 +1203,7 @@ impl ChatPanel {
         };
         let icon = match (card.icon, card.title) {
             (_, PrimeTitle::Sending) => IconName::LoaderCircle,
-            (PrimeIcon::Deck, _) => IconName::BookOpen,
+            (PrimeIcon::Deck, _) => IconName::Library,
             (PrimeIcon::Failed, _) => IconName::TriangleAlert,
             (PrimeIcon::Stopped, _) => IconName::Square,
         };
@@ -1212,13 +1212,25 @@ impl ChatPanel {
             PrimeTone::Failed => (t.danger, t.danger_soft, t.danger, t.danger),
             PrimeTone::Aborted => (t.warn, t.warn_soft, t.warn, t.warn),
         };
-        let details = prime_card_details(message.context.as_ref(), &card).iter().map(|c| context_chip(c).1).collect::<Vec<_>>();
+        // What was attached, each with its icon as the web's ContextChipText (개요 이미지 3장 · 🖼 p.2·3·4 첨부).
+        let details = prime_card_details(message.context.as_ref(), &card);
+        let detail_line = (!details.is_empty()).then(|| {
+            let mut line = h_flex().flex_wrap().justify_center().gap(px(4.)).text_size(px(11.5)).text_color(detail);
+            for (i, chip) in details.iter().enumerate() {
+                let (icon, text) = context_chip(chip);
+                if i > 0 {
+                    line = line.child("·");
+                }
+                line = line.child(h_flex().gap(px(3.)).children(icon.map(|i| Icon::new(i).size(px(11.)))).child(text));
+            }
+            line
+        });
         h_flex()
             .w_full()
             .justify_center()
             .child(system_card(
                 h_flex().gap(px(5.)).font_weight(FontWeight::SEMIBOLD).child(crate::assets::media_icon(icon).size(px(13.)).flex_none()).child(title),
-                (!details.is_empty()).then(|| div().text_size(px(11.5)).text_color(detail).child(details.join(" · "))),
+                detail_line,
                 (border, bg, fg),
                 false,
             ))
@@ -1233,7 +1245,7 @@ impl ChatPanel {
         let side = |c: &es_core::types::LlmChoice| llm_label(&self.providers, &c.provider, &c.model, c.effort.as_deref().unwrap_or(""));
         let title = (m.switch_marker_title)(&es_i18n::format_time(&change.at), &side(&change.from), &side(&change.to));
         let card = system_card(
-            h_flex().gap(px(5.)).font_weight(FontWeight::SEMIBOLD).child(Icon::new(IconName::Replace).size(px(13.)).flex_none()).child((m.switch_marker)(&side(&change.to))),
+            h_flex().gap(px(5.)).font_weight(FontWeight::SEMIBOLD).child(Icon::new(IconName::Shuffle).size(px(13.)).flex_none()).child((m.switch_marker)(&side(&change.to))),
             None,
             (user_border, t.accent_soft, t.accent),
             true,
@@ -1494,7 +1506,7 @@ impl ChatPanel {
                         .font_weight(FontWeight::SEMIBOLD)
                         .cursor_pointer()
                         .hover(move |s| s.bg(strong))
-                        .child(Icon::new(IconName::BookOpen).size(px(14.)))
+                        .child(Icon::new(IconName::Library).size(px(14.)))
                         .child(m.prime_all)
                         .on_click(cx.listener(|this, _, _, cx| {
                             let (slide, n) = (this.target(), this.neighbors);
@@ -1866,14 +1878,14 @@ fn context_chip(chip: &ContextChip) -> (Option<IconName>, String) {
     match chip {
         ContextChip::Recovered(Recovery::ResumeInvalid) => (Some(IconName::RefreshCw), m.ctx_resume_invalid.into()),
         ContextChip::Recovered(Recovery::ContextOverflow) => (Some(IconName::RefreshCw), m.ctx_context_overflow.into()),
-        ContextChip::DeckUpdated => (Some(IconName::FileText), m.ctx_deck_updated.into()),
-        ContextChip::Switched => (Some(IconName::Replace), m.ctx_switched.into()),
+        ContextChip::DeckUpdated => (Some(IconName::FileUp), m.ctx_deck_updated.into()),
+        ContextChip::Switched => (Some(IconName::Shuffle), m.ctx_switched.into()),
         ContextChip::Rollover => (Some(IconName::RefreshCw), m.ctx_rollover.into()),
-        ContextChip::Primed => (Some(IconName::BookOpen), m.ctx_primed.into()),
+        ContextChip::Primed => (Some(IconName::Library), m.ctx_primed.into()),
         ContextChip::Overview(n) => (None, (m.ctx_overview)(*n)),
         ContextChip::Attached(s) => (Some(IconName::Image), (m.ctx_attached)(&pages(s))),
-        ContextChip::Reused(s) => (Some(IconName::RotateCw), (m.ctx_reused)(&pages(s))),
-        ContextChip::Attachments(n) => (Some(IconName::Link), (m.ctx_attachments)(*n)),
+        ContextChip::Reused(s) => (Some(IconName::RotateCcw), (m.ctx_reused)(&pages(s))),
+        ContextChip::Attachments(n) => (Some(IconName::Paperclip), (m.ctx_attachments)(*n)),
         ContextChip::Memos(n) => (Some(IconName::NotebookPen), (m.ctx_memos)(*n)),
     }
 }

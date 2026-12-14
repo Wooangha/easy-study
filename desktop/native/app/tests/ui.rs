@@ -474,12 +474,20 @@ fn digest(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Work
     cx.update(|cx| digest.update(cx, |_, cx| cx.emit(DigestEvent::GoTo(3))));
     settle(cx, window, |cx| viewer_of_app(ws, cx).is_some_and(|v| v.read(cx).focused == 3) && digest.read(cx).focused == 3);
 
-    // Folded away (kept), and back.
-    cx.update(|cx| ws.update(cx, |w, cx| w.toggle_side(cx)));
+    // Folded away (kept) by the button the divider shows under the mouse, and back by the one on the strip left at
+    // the edge (the web's .split-toggle).
+    let width = cx.update(|cx| ws.read(cx).ui.layout().side_width).unwrap_or((1280. * 0.42f32).round().clamp(320., 900.));
+    let middle = (46. + 840.) / 2.;
+    let on_divider = point(px(1280. - width), px(middle));
+    pointer(cx, window, PlatformInput::MouseMove(MouseMoveEvent { position: on_divider, pressed_button: None, modifiers: Modifiers::default() }));
+    settle(cx, window, |_| true);
+    snapshot(cx, window, out, "divider-hover");
+    left_click(cx, window, on_divider);
     settle(cx, window, |_| true);
     cx.update(|cx| assert!(ws.read(cx).ui.layout().side_hidden));
     snapshot(cx, window, out, "digest-hidden");
-    cx.update(|cx| ws.update(cx, |w, cx| w.toggle_side(cx)));
+    left_click(cx, window, point(px(1280. - 12.), px(middle)));
+    settle(cx, window, |cx| !ws.read(cx).ui.layout().side_hidden);
     cx.update(|cx| digest.update(cx, |d, cx| d.set_all(false, cx)));
     settle(cx, window, |cx| !ws.read(cx).ui.layout().side_hidden && !ws.read(cx).ui.layout().digest_all);
 }
@@ -1674,6 +1682,16 @@ fn press(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &'static str
     .unwrap();
     cx.run_until_parked();
     draw(cx, window);
+}
+
+/// The mouse moved to `at`, then a left click there.
+fn left_click(cx: &mut HeadlessAppContext, window: AnyWindowHandle, at: Point<Pixels>) {
+    let none = Modifiers::default();
+    pointer(cx, window, PlatformInput::MouseMove(MouseMoveEvent { position: at, pressed_button: None, modifiers: none }));
+    draw(cx, window);
+    let down = MouseDownEvent { button: MouseButton::Left, position: at, modifiers: none, click_count: 1, first_mouse: false };
+    pointer(cx, window, PlatformInput::MouseDown(down));
+    pointer(cx, window, PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: at, modifiers: none, click_count: 1 }));
 }
 
 fn pointer(cx: &mut HeadlessAppContext, window: AnyWindowHandle, event: PlatformInput) {

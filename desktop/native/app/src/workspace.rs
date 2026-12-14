@@ -9,11 +9,10 @@ use es_api::{Client, Course, DocMeta, HealthResponse, LibraryLayout};
 use es_core::layout::layout_entries;
 use es_core::organizer::Organizer;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -88,6 +87,9 @@ pub struct Workspace {
     pub ui: UiState,
     /// Courses, groups and sections: what the server confirmed and the changes on their way (organize.rs).
     pub organizer: Organizer,
+    /// The pointer is at the divider between the slides and the side panel: its fold button shows (the web's
+    /// .split-toggle, seen by a mouse only there).
+    divider_hover: bool,
     /// The name field open in the library.
     pub naming: Option<Naming>,
     /// The names of the PDFs being uploaded.
@@ -177,6 +179,7 @@ impl Workspace {
             screen: Screen::Library,
             ui,
             organizer: Organizer::default(),
+            divider_hover: false,
             naming: None,
             uploading: Vec::new(),
             drop_spot: None,
@@ -831,12 +834,58 @@ impl Workspace {
         })
     }
 
+    /// The web's .split-toggle: a round chevron on the divider that folds the side panel away (toward it) and, on the
+    /// strip left at the edge, unfolds it (toward the slides).
+    fn split_toggle(&self, folded: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let t = crate::palette::tokens(cx);
+        let m = &es_i18n::msg().main;
+        let label = if folded { m.show_side } else { m.hide_side };
+        let accent = t.accent;
+        h_flex()
+            .id("toggle-side")
+            .flex_none()
+            .size(px(22.))
+            .justify_center()
+            .rounded_full()
+            .border_1()
+            .border_color(t.border_strong)
+            .bg(t.surface)
+            .text_color(t.text_2)
+            .shadow_sm()
+            .cursor_pointer()
+            .occlude()
+            .hover(move |s| s.text_color(accent).border_color(accent))
+            .child(Icon::new(if folded { IconName::ChevronLeft } else { IconName::ChevronRight }).size(px(13.)))
+            .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.divider_hover = false;
+                this.toggle_side(cx);
+            }))
+    }
+
     fn render_lecture(&self, viewer: Entity<Viewer>, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let Some(digest) = self.digest.clone().filter(|_| !self.ui.layout().side_hidden) else {
-            return viewer.into_any_element();
-        };
+        let Some(digest) = self.digest.clone() else { return viewer.into_any_element() };
         let m = es_i18n::msg();
         let t = crate::palette::tokens(cx);
+        if self.ui.layout().side_hidden {
+            // Folded: the slides take everything and the divider is a strip at the edge with only the button.
+            return h_flex()
+                .size_full()
+                .child(div().flex_1().min_w_0().h_full().child(viewer))
+                .child(
+                    v_flex()
+                        .flex_none()
+                        .w(px(24.))
+                        .h_full()
+                        .items_center()
+                        .justify_center()
+                        .border_l_1()
+                        .border_color(t.border)
+                        .bg(t.surface)
+                        .child(self.split_toggle(true, cx)),
+                )
+                .into_any_element();
+        }
         // The web's .tab-count: a small rounded count or state after a tab's name.
         let count = move |content: AnyElement, bg: Hsla, fg: Hsla, bold: bool| {
             h_flex()
@@ -960,8 +1009,11 @@ impl Workspace {
                     .children(tools),
             )
             .child(div().flex_1().min_h_0().child(content));
-        let width = self.ui.layout().side_width.unwrap_or_else(|| (f32::from(window.viewport_size().width) * SIDE_SHARE).round().clamp(SIDE_MIN, SIDE_MAX));
-        h_resizable("lecture-split")
+        let view_w = f32::from(window.viewport_size().width);
+        let width = self.ui.layout().side_width.unwrap_or_else(|| (view_w * SIDE_SHARE).round().clamp(SIDE_MIN, SIDE_MAX));
+        let side_w = width.clamp(SIDE_MIN, SIDE_MAX);
+        let divider = view_w - side_w;
+        let split = h_resizable("lecture-split")
             .child(resizable_panel().child(viewer))
             .child(resizable_panel().size(px(width)).size_range(px(SIDE_MIN)..px(SIDE_MAX)).fixed().child(side))
             .on_resize({
@@ -973,12 +1025,37 @@ impl Workspace {
                         this.ui.save();
                     });
                 }
-            })
-            .into_any_element()
+            });
+        let toggle = self.divider_hover.then(|| div().absolute().left(px(divider - 11.)).top(relative(0.5)).mt(px(-11.)).child(self.split_toggle(false, cx)));
+        // Where the pointer is, watched before anything takes it (the divider's own handle keeps the moves over it).
+        let ws = cx.entity().downgrade();
+        let watcher = canvas(
+            |_, _, _| {},
+            move |area, _, window, _| {
+                window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                    if phase != DispatchPhase::Capture {
+                        return;
+                    }
+                    let near = area.contains(&e.position) && (f32::from(e.position.x - area.right()) + side_w).abs() <= 14.;
+                    let _ = ws.update(cx, |this, cx| {
+                        if this.divider_hover != near {
+                            this.divider_hover = near;
+                            cx.notify();
+                        }
+                    });
+                })
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+        div().relative().size_full().child(split).child(watcher).children(toggle).into_any_element()
     }
 
     /// The web's .topbar: the book and easy-study (back to the library), the lecture picker, the recording, then
-    /// the side panel's switch (in a lecture), the other computer it is connected to (if so) and the gear. Versions
+    /// 노트 파일 (in a lecture), the other computer it is connected to (if so) and the gear (the side panel folds at
+    /// the divider, as the web's). Versions
     /// and 연결 대상 바꾸기 are in 설정 and in the app menu.
     fn render_top_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let m = es_i18n::msg();
@@ -1022,18 +1099,6 @@ impl Workspace {
             .children(self.render_record_control(cx))
             .child(div().flex_1())
             .when_some(self.notes_file_button(cx), |bar, button| bar.child(button))
-            .when(in_lecture, |bar| {
-                let hidden = self.ui.layout().side_hidden;
-                bar.child(
-                    Button::new("toggle-side")
-                        .small()
-                        .ghost()
-                        .icon(IconName::PanelRight)
-                        .selected(!hidden)
-                        .tooltip(if hidden { m.main.show_side } else { m.main.hide_side })
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_side(cx))),
-                )
-            })
             .when_some(remote, |bar, place| bar.child(div().flex_none().text_size(px(12.)).text_color(t.muted).child(place)))
             .child(
                 // .icon-btn
