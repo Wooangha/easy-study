@@ -11,7 +11,7 @@ use es_core::organizer::Organizer;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme, Icon, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -391,53 +391,44 @@ impl Workspace {
         let list = targets.iter().map(|(_, t)| format!("• {t}")).collect::<Vec<_>>().join("\n");
         let message = format!("{list}\n{}", m.digest_confirm_note);
         let (title, ws, client) = ((m.digest_confirm_title)(targets.len(), &who), cx.entity().downgrade(), self.client.clone());
-        window.open_alert_dialog(cx, move |alert, _, _| {
+        crate::palette::confirm(window, cx, title.clone(), message.clone(), es_i18n::msg().chat.digest_confirm_label, false, move |window, cx| {
             let (ws, client, targets, choice) = (ws.clone(), client.clone(), targets.clone(), choice.clone());
-            alert
-                .title(title.clone())
-                .description(message.clone())
-                .show_cancel(true)
-                .cancel_text(es_i18n::msg().common.cancel)
-                .ok_text(es_i18n::msg().chat.digest_confirm_label)
-                .on_ok(move |_, window, cx| {
-                    let (client, targets, choice) = (client.clone(), targets.clone(), choice.clone());
-                    let _ = ws.update(cx, |_, cx| {
-                        cx.spawn_in(window, async move |this, cx| {
-                            let (started, failed) = cx
-                                .background_executor()
-                                .spawn(async move {
-                                    let (mut started, mut failed) = (0usize, Vec::new());
-                                    for (id, title) in &targets {
-                                        let request = es_api::StartDigestRequest {
-                                            provider: choice.provider.clone(),
-                                            model: Some(choice.model.clone()).filter(|m| !m.is_empty()),
-                                            effort: Some(choice.effort.clone()).filter(|e| !e.is_empty()),
-                                            force: None,
-                                        };
-                                        match client.start_digest(id, &request) {
-                                            // 409: running already.
-                                            Ok(_) | Err(es_api::ApiError::Status { status: 409, .. }) => started += 1,
-                                            Err(e) => failed.push(format!("{title}: {e}")),
-                                        }
-                                    }
-                                    (started, failed)
-                                })
-                                .await;
-                            let _ = this.update_in(cx, |this, window, cx| {
-                                let m = &es_i18n::msg().chat;
-                                if started > 0 {
-                                    crate::toast::success((m.digests_started)(started), cx);
+            let (client, targets, choice) = (client.clone(), targets.clone(), choice.clone());
+            let _ = ws.update(cx, |_, cx| {
+                cx.spawn_in(window, async move |this, cx| {
+                    let (started, failed) = cx
+                        .background_executor()
+                        .spawn(async move {
+                            let (mut started, mut failed) = (0usize, Vec::new());
+                            for (id, title) in &targets {
+                                let request = es_api::StartDigestRequest {
+                                    provider: choice.provider.clone(),
+                                    model: Some(choice.model.clone()).filter(|m| !m.is_empty()),
+                                    effort: Some(choice.effort.clone()).filter(|e| !e.is_empty()),
+                                    force: None,
+                                };
+                                match client.start_digest(id, &request) {
+                                    // 409: running already.
+                                    Ok(_) | Err(es_api::ApiError::Status { status: 409, .. }) => started += 1,
+                                    Err(e) => failed.push(format!("{title}: {e}")),
                                 }
-                                if !failed.is_empty() {
-                                    crate::toast::error((m.digests_failed)(&failed.join("\n")), cx);
-                                }
-                                this.reload(false, window, cx);
-                            });
+                            }
+                            (started, failed)
                         })
-                        .detach();
+                        .await;
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        let m = &es_i18n::msg().chat;
+                        if started > 0 {
+                            crate::toast::success((m.digests_started)(started), cx);
+                        }
+                        if !failed.is_empty() {
+                            crate::toast::error((m.digests_failed)(&failed.join("\n")), cx);
+                        }
+                        this.reload(false, window, cx);
                     });
-                    true
                 })
+                .detach();
+            });
         });
     }
 

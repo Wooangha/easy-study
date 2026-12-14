@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use es_shell::config::{self, Theme};
 use es_shell::server;
-use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants};
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::radio::Radio;
@@ -140,20 +140,10 @@ impl SettingsView {
         }
         let m = &es_i18n::msg().settings;
         let app = app.downgrade();
-        window.open_alert_dialog(cx, move |alert, _, _| {
+        crate::palette::confirm(window, cx, m.restart_title, m.restart_message, m.restart, false, move |window, cx| {
             let app = app.clone();
-            alert
-                .title(m.restart_title)
-                .description(m.restart_message)
-                .show_cancel(true)
-                .cancel_text(es_i18n::msg().common.cancel)
-                .ok_text(m.restart)
-                .ok_variant(ButtonVariant::Primary)
-                .on_ok(move |_, window, cx| {
-                    window.close_all_dialogs(cx);
-                    let _ = app.update(cx, |a, cx| a.restart_local(share, reset_code, window, cx));
-                    true
-                })
+            window.close_all_dialogs(cx);
+            let _ = app.update(cx, |a, cx| a.restart_local(share, reset_code, window, cx));
         });
     }
 

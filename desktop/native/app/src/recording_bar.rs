@@ -13,7 +13,7 @@ use es_core::recording::timeline::{Span, format_clock};
 use es_core::recording::uploader::{UploadError, UploaderFatal};
 use es_core::types::{CreateLiveRecordingRequest, RecordingInfo};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -319,24 +319,14 @@ impl Workspace {
             return;
         }
         let ws = cx.entity().downgrade();
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let m = &es_i18n::msg().recording.consent;
+        let m = &es_i18n::msg().recording.consent;
+        crate::palette::confirm(window, cx, m.title, m.message, m.confirm_label, false, move |window, cx| {
             let (ws, doc_id) = (ws.clone(), doc_id.clone());
-            alert
-                .title(m.title)
-                .description(m.message)
-                .show_cancel(true)
-                .cancel_text(es_i18n::msg().common.cancel)
-                .ok_text(m.confirm_label)
-                .on_ok(move |_, window, cx| {
-                    let doc_id = doc_id.clone();
-                    let _ = ws.update(cx, |this, cx| {
-                        this.ui.layout_mut().recording_consent = true;
-                        this.ui.save();
-                        this.begin_recording(doc_id, slide, window, cx);
-                    });
-                    true
-                })
+            let _ = ws.update(cx, |this, cx| {
+                this.ui.layout_mut().recording_consent = true;
+                this.ui.save();
+                this.begin_recording(doc_id, slide, window, cx);
+            });
         });
     }
 
@@ -411,38 +401,29 @@ impl Workspace {
         let (title, message) =
             if blocking { (m.title_blocking.to_string(), format!("{message} {}", m.blocking_note)) } else { ((m.title)(&info.title), message) };
         let ws = cx.entity().downgrade();
-        window.open_alert_dialog(cx, move |alert, _, _| {
+        crate::palette::confirm(window, cx, title.clone(), message.clone(), es_i18n::msg().recording.actions.finish_elsewhere.confirm_label, false, move |window, cx| {
             let (ws, info) = (ws.clone(), info.clone());
-            alert
-                .title(title.clone())
-                .description(message.clone())
-                .show_cancel(true)
-                .cancel_text(es_i18n::msg().common.cancel)
-                .ok_text(es_i18n::msg().recording.actions.finish_elsewhere.confirm_label)
-                .on_ok(move |_, window, cx| {
-                    let info = info.clone();
-                    let _ = ws.update(cx, |this, cx| {
-                        let client = this.client.clone();
-                        cx.spawn_in(window, async move |this, cx| {
-                            let (doc, rid) = (info.doc_id.clone(), info.id.clone());
-                            let result = cx.background_executor().spawn(async move { client.finish_recording_on_server(&doc, &rid) }).await;
-                            let _ = this.update_in(cx, |this, _, cx| {
-                                let m = &es_i18n::msg().recording.actions;
-                                match result {
-                                    Ok(next) => {
-                                        this.feeds.update(cx, |f, cx| f.update_info(&next, cx));
-                                        let text = if blocking { (m.finished_blocking)(&info.title) } else { (m.finished)(&info.title) };
-                                        crate::toast::success(text, cx);
-                                    }
-                                    Err(e) => crate::toast::error((m.finish_failed)(&e.to_string()), cx),
-                                }
-                                cx.notify();
-                            });
-                        })
-                        .detach();
+            let info = info.clone();
+            let _ = ws.update(cx, |this, cx| {
+                let client = this.client.clone();
+                cx.spawn_in(window, async move |this, cx| {
+                    let (doc, rid) = (info.doc_id.clone(), info.id.clone());
+                    let result = cx.background_executor().spawn(async move { client.finish_recording_on_server(&doc, &rid) }).await;
+                    let _ = this.update_in(cx, |this, _, cx| {
+                        let m = &es_i18n::msg().recording.actions;
+                        match result {
+                            Ok(next) => {
+                                this.feeds.update(cx, |f, cx| f.update_info(&next, cx));
+                                let text = if blocking { (m.finished_blocking)(&info.title) } else { (m.finished)(&info.title) };
+                                crate::toast::success(text, cx);
+                            }
+                            Err(e) => crate::toast::error((m.finish_failed)(&e.to_string()), cx),
+                        }
+                        cx.notify();
                     });
-                    true
                 })
+                .detach();
+            });
         });
     }
 

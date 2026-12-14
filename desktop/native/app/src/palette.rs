@@ -84,14 +84,27 @@ pub fn tokens(cx: &App) -> Tokens {
     of(if cx.theme().mode.is_dark() { DARK } else { LIGHT })
 }
 
-/// A deletion's question, as the web's confirm dialog: 취소 and a red OK (`.primary-btn.is-danger`; the kit's own
-/// danger button is a pale one). Enter answers yes, Esc no. An empty description is left out.
+/// A deletion's question (palette::confirm with the red OK).
 pub fn confirm_deletion(
     window: &mut Window,
     cx: &mut App,
     title: impl Into<SharedString>,
     description: impl Into<SharedString>,
     ok: impl Into<SharedString>,
+    then: impl Fn(&mut Window, &mut App) + 'static,
+) {
+    confirm(window, cx, title, description, ok, true, then);
+}
+
+/// A question as the web's confirm dialog: 취소 (.ghost-btn) and the OK (.primary-btn, red when it deletes: the kit's
+/// own danger button is a pale one). Enter answers yes, Esc no. An empty description is left out.
+pub fn confirm(
+    window: &mut Window,
+    cx: &mut App,
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    ok: impl Into<SharedString>,
+    danger: bool,
     then: impl Fn(&mut Window, &mut App) + 'static,
 ) {
     let (title, description, ok) = (title.into(), description.into(), ok.into());
@@ -128,11 +141,11 @@ pub fn confirm_deletion(
                     )
                     .child(
                         button("confirm-ok", ok.clone())
-                            .border_color(t.danger)
-                            .bg(t.danger)
+                            .border_color(if danger { t.danger } else { t.accent })
+                            .bg(if danger { t.danger } else { t.accent })
                             .text_color(t.accent_contrast)
                             .font_weight(FontWeight::SEMIBOLD)
-                            .hover(|s| s.bg(Hsla { l: t.danger.l * 0.85, ..t.danger }))
+                            .hover(move |s| s.bg(if danger { Hsla { l: t.danger.l * 0.85, ..t.danger } } else { t.accent_strong }))
                             .on_click(move |_, window, cx| {
                                 window.close_dialog(cx);
                                 click(window, cx);

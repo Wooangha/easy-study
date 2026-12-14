@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use es_shell::{Dirs, config};
 use es_update::{AfterUpdate, Checked, Client, Downloaded, How, Install, Kind, Phase, Problem, Reason, Verify};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, WindowExt, h_flex};
+use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -402,18 +402,9 @@ impl EasyStudy {
             Busy::Recording => crate::toast::info(m.blocked_recording, cx),
             Busy::Work => {
                 let app = cx.entity().downgrade();
-                window.open_alert_dialog(cx, move |alert, _, _| {
+                crate::palette::confirm(window, cx, m.confirm_title, m.busy_warning, m.install_restart, false, move |window, cx| {
                     let app = app.clone();
-                    alert
-                        .title(m.confirm_title)
-                        .description(m.busy_warning)
-                        .show_cancel(true)
-                        .cancel_text(es_i18n::msg().common.cancel)
-                        .ok_text(m.install_restart)
-                        .on_ok(move |_, window, cx| {
-                            let _ = app.update(cx, |a, cx| a.download_update(window, cx));
-                            true
-                        })
+                    let _ = app.update(cx, |a, cx| a.download_update(window, cx));
                 });
             }
             Busy::Nothing => self.download_update(window, cx),

@@ -11,7 +11,6 @@ use std::time::Duration;
 use es_api::{ApiError, Client, DocMeta, VersionPlan, slide_path};
 use es_core::versions::{PlanView, old_to_new_of, plan_view, remap_remembered};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::dialog::DialogId;
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, WindowExt, h_flex, v_flex};
@@ -469,33 +468,23 @@ impl Workspace {
     pub fn undo_version(&mut self, doc_id: String, from_rev: u32, window: &mut Window, cx: &mut Context<Self>) {
         let m = &es_i18n::msg().versions;
         let ws = cx.entity().downgrade();
-        window.open_alert_dialog(cx, move |alert, _, _| {
+        crate::palette::confirm(window, cx, m.undo_confirm_title, m.undo_confirm_message, m.undo, false, move |window, cx| {
             let (ws, doc_id) = (ws.clone(), doc_id.clone());
-            alert
-                .title(m.undo_confirm_title)
-                .description(m.undo_confirm_message)
-                .show_cancel(true)
-                .cancel_text(es_i18n::msg().common.cancel)
-                .ok_text(m.undo)
-                .ok_variant(ButtonVariant::Primary)
-                .on_ok(move |_, window, cx| {
-                    let doc_id = doc_id.clone();
-                    let _ = ws.update(cx, |w, cx| {
-                        let client = w.client.clone();
-                        cx.spawn_in(window, async move |this, cx| {
-                            let result = cx.background_executor().spawn(async move { client.undo_last_version(&doc_id, from_rev) }).await;
-                            let _ = this.update_in(cx, |this, window, cx| match result {
-                                Ok(meta) => {
-                                    this.version_applied(meta, None, window, cx);
-                                    crate::toast::success(m.undone_toast, cx);
-                                }
-                                Err(e) => crate::toast::error((m.undo_failed)(&e.to_string()), cx),
-                            });
-                        })
-                        .detach();
+            let doc_id = doc_id.clone();
+            let _ = ws.update(cx, |w, cx| {
+                let client = w.client.clone();
+                cx.spawn_in(window, async move |this, cx| {
+                    let result = cx.background_executor().spawn(async move { client.undo_last_version(&doc_id, from_rev) }).await;
+                    let _ = this.update_in(cx, |this, window, cx| match result {
+                        Ok(meta) => {
+                            this.version_applied(meta, None, window, cx);
+                            crate::toast::success(m.undone_toast, cx);
+                        }
+                        Err(e) => crate::toast::error((m.undo_failed)(&e.to_string()), cx),
                     });
-                    true
                 })
+                .detach();
+            });
         });
     }
 }

@@ -12,9 +12,8 @@ use es_api::{ApiError, Client, DigestInfo, DigestSlide, DocMeta, ProviderInfo, S
 use es_core::digest::{ContinueLabel, DigestView, Finished, NoteHint, StatusLabel, continue_label, digest_note, digest_view, finished, status_label};
 use es_core::providers::{ProviderChoice, effort_name, provider_label};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::text::{MarkdownExtensions, TextViewState};
-use gpui_kit::component::{Icon, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -202,19 +201,9 @@ impl DigestPanel {
         }
         let m = &es_i18n::msg().digest;
         let panel = cx.entity().downgrade();
-        window.open_alert_dialog(cx, move |alert, _, _| {
+        crate::palette::confirm(window, cx, m.redo_confirm_title, m.redo_confirm_message, m.redo, false, move |window, cx| {
             let panel = panel.clone();
-            alert
-                .title(m.redo_confirm_title)
-                .description(m.redo_confirm_message)
-                .show_cancel(true)
-                .cancel_text(es_i18n::msg().common.cancel)
-                .ok_text(m.redo)
-                .ok_variant(ButtonVariant::Primary)
-                .on_ok(move |_, window, cx| {
-                    let _ = panel.update(cx, |this, cx| this.send_start(true, window, cx));
-                    true
-                })
+            let _ = panel.update(cx, |this, cx| this.send_start(true, window, cx));
         });
     }
 
