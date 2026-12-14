@@ -10,7 +10,6 @@ use es_core::layout::layout_entries;
 use es_core::organizer::Organizer;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Icon, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
@@ -385,7 +384,7 @@ impl Workspace {
     fn digest_lectures(&mut self, targets: Vec<(String, String)>, window: &mut Window, cx: &mut Context<Self>) {
         let m = &es_i18n::msg().chat;
         let Some(choice) = self.llm_choice() else {
-            window.push_notification(Notification::error(es_i18n::msg().llm.no_llm), cx);
+            crate::toast::error(es_i18n::msg().llm.no_llm, cx);
             return;
         };
         let who = crate::digest::llm_label(&self.health.providers, &choice.provider, &choice.model, &choice.effort);
@@ -427,10 +426,10 @@ impl Workspace {
                             let _ = this.update_in(cx, |this, window, cx| {
                                 let m = &es_i18n::msg().chat;
                                 if started > 0 {
-                                    window.push_notification(Notification::success((m.digests_started)(started)), cx);
+                                    crate::toast::success((m.digests_started)(started), cx);
                                 }
                                 if !failed.is_empty() {
-                                    window.push_notification(Notification::error((m.digests_failed)(&failed.join("\n"))), cx);
+                                    crate::toast::error((m.digests_failed)(&failed.join("\n")), cx);
                                 }
                                 this.reload(false, window, cx);
                             });
@@ -616,8 +615,8 @@ impl Workspace {
         self.recorder.update(cx, |r, cx| r.slide_viewed(Some(&doc.id), start, cx));
         cx.subscribe_in(&viewer.read(cx).annotations.clone(), window, |this, _, event: &crate::annotations::AnnotationsEvent, window, cx| match event {
             crate::annotations::AnnotationsEvent::Notice(text, error) => {
-                let note = if *error { Notification::error(text.clone()) } else { Notification::info(text.clone()) };
-                window.push_notification(note, cx);
+                let kind = if *error { crate::toast::Kind::Error } else { crate::toast::Kind::Info };
+                crate::toast::push(kind, text.clone(), cx);
             }
             crate::annotations::AnnotationsEvent::DeckChanged { old_to_new, .. } => this.deck_changed(old_to_new.clone(), window, cx),
         })
@@ -1129,6 +1128,7 @@ impl Render for Workspace {
             Screen::Lecture(viewer) => self.render_lecture(viewer.clone(), window, cx),
         };
         v_flex_full()
+            .relative()
             .key_context("Workspace")
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::toggle_picker))
@@ -1144,6 +1144,7 @@ impl Render for Workspace {
             .child(self.render_top_bar(window, cx))
             .children(self.render_recording_strip(cx))
             .child(div().flex_1().min_h_0().child(body))
+            .children(crate::toast::layer(cx))
     }
 }
 
@@ -1173,9 +1174,9 @@ pub(crate) fn open_markdown(
                     Ok::<_, String>(file)
                 })
                 .await;
-            let _ = cx.update(|window, cx| match saved {
+            let _ = cx.update(|_, cx| match saved {
                 Ok(file) => cx.open_with_system(&file),
-                Err(e) => window.push_notification(Notification::error((es_i18n::msg().main.open_file_failed)(&e)), cx),
+                Err(e) => crate::toast::error((es_i18n::msg().main.open_file_failed)(&e), cx),
             });
         })
         .detach();

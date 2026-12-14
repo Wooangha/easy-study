@@ -28,8 +28,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
-use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{Icon, Sizable, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -448,7 +447,7 @@ impl RecordingsPanel {
         put: MarkersPut,
         action: &MarkerAction,
         result: es_api::Result<es_core::types::RecordingTranscript>,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let m = &es_i18n::msg().recording;
@@ -465,7 +464,7 @@ impl RecordingsPanel {
                         MarkerLabel::Slide(n) => (m.detail.marked_slide)(n),
                         MarkerLabel::OffSlide => m.detail.marked_off.to_string(),
                     };
-                    window.push_notification(Notification::success(text), cx);
+                    crate::toast::success(text, cx);
                 }
                 // The list shows "수동 마커" and the alignment.
                 self.refresh(cx);
@@ -474,7 +473,7 @@ impl RecordingsPanel {
                 if current {
                     self.markers.failed(put);
                 }
-                window.push_notification(Notification::error((m.markers.save_failed)(&e.to_string())), cx);
+                crate::toast::error((m.markers.save_failed)(&e.to_string()), cx);
             }
         }
         cx.notify();
@@ -510,7 +509,7 @@ impl RecordingsPanel {
         let (client, doc, rid) = (self.client.clone(), self.doc.id.clone(), info.id.clone());
         cx.spawn_in(window, async move |this, cx| {
             let result = cx.background_executor().spawn(async move { client.rename_recording(&doc, &rid, &title) }).await;
-            let _ = this.update_in(cx, |this, window, cx| match result {
+            let _ = this.update_in(cx, |this, _, cx| match result {
                 Ok(next) => {
                     this.list.patch(&next);
                     this.feeds.update(cx, |f, cx| f.update_info(&next, cx));
@@ -518,7 +517,7 @@ impl RecordingsPanel {
                 }
                 Err(e) => {
                     let text = (es_i18n::msg().recording.detail.rename_failed)(&e.to_string());
-                    window.push_notification(Notification::error(text), cx);
+                    crate::toast::error(text, cx);
                 }
             });
         })
@@ -542,14 +541,14 @@ impl RecordingsPanel {
         cx.spawn_in(window, async move |this, cx| {
             let r = rid.clone();
             let result = cx.background_executor().spawn(async move { client.delete_recording(&doc, &r) }).await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update_in(cx, |this, _, cx| {
                 let d = &es_i18n::msg().recording.detail;
                 match result {
                     Ok(()) => {
                         this.list.remove_locally(&rid);
-                        window.push_notification(Notification::success((d.deleted)(&info.title)), cx);
+                        crate::toast::success((d.deleted)(&info.title), cx);
                     }
-                    Err(e) => window.push_notification(Notification::error((d.delete_failed)(&e.to_string())), cx),
+                    Err(e) => crate::toast::error((d.delete_failed)(&e.to_string()), cx),
                 }
                 this.sync_selection(cx);
                 this.refresh(cx);
@@ -571,16 +570,16 @@ impl RecordingsPanel {
             let (d, r) = (doc.clone(), rid.clone());
             // No model: the server aligns with a small, fast one (not the chat's).
             let result = cx.background_executor().spawn(async move { client.align_with_ai(&d, &r, &provider, None) }).await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update_in(cx, |this, _, cx| {
                 this.ai_busy = false;
                 let m = &es_i18n::msg().recording.ai_align;
                 match result {
                     Ok(()) => {
                         this.ai_open = false;
                         this.feeds.update(cx, |f, cx| f.start_aligning(&doc, &rid, cx));
-                        window.push_notification(Notification::success(m.started), cx);
+                        crate::toast::success(m.started, cx);
                     }
-                    Err(e) => window.push_notification(Notification::error((m.failed)(&e.to_string())), cx),
+                    Err(e) => crate::toast::error((m.failed)(&e.to_string()), cx),
                 }
                 cx.notify();
             });
@@ -600,7 +599,7 @@ impl RecordingsPanel {
     pub fn play_request(&mut self, rid: &str, t: f64, window: &mut Window, cx: &mut Context<Self>) {
         match self.list.list() {
             Some(list) if !list.iter().any(|r| r.id == rid) => {
-                window.push_notification(Notification::info(es_i18n::msg().annot.recording_missing), cx);
+                crate::toast::info(es_i18n::msg().annot.recording_missing, cx);
             }
             _ => {
                 self.pick(rid.to_string(), cx);
@@ -610,11 +609,11 @@ impl RecordingsPanel {
     }
 
     /// Play from `t` (a recording without audio says so).
-    fn play_from(&mut self, t: f64, window: &mut Window, cx: &mut Context<Self>) {
+    fn play_from(&mut self, t: f64, _window: &mut Window, cx: &mut Context<Self>) {
         let playable = self.selected(cx).is_some_and(|i| i.playback.is_some());
         match self.player.as_ref().map(|(p, _)| p.clone()) {
             Some(player) if playable => player.update(cx, |p, cx| p.play_from(t, cx)),
-            _ => window.push_notification(Notification::info(es_i18n::msg().recording.detail.no_playable_file), cx),
+            _ => crate::toast::info(es_i18n::msg().recording.detail.no_playable_file, cx),
         }
     }
 

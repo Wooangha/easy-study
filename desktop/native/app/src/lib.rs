@@ -33,6 +33,7 @@ pub mod settings;
 pub mod smoke;
 pub mod versions;
 pub mod state;
+pub mod toast;
 pub mod updates;
 pub mod viewer;
 pub mod workspace;

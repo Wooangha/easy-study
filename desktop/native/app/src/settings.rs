@@ -11,7 +11,6 @@ use es_shell::server;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::radio::Radio;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, WindowExt, h_flex, v_flex};
@@ -125,9 +124,9 @@ impl SettingsView {
         self.ws.as_ref()?.upgrade()
     }
 
-    fn copy(text: String, window: &mut Window, cx: &mut App) {
+    fn copy(text: String, _window: &mut Window, cx: &mut App) {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
-        window.push_notification(Notification::success(es_i18n::msg().settings.copied), cx);
+        crate::toast::success(es_i18n::msg().settings.copied, cx);
     }
 
     /// The switch or 접속 코드 새로 만들기: at once when this computer's server does not run, else after the question
@@ -229,12 +228,12 @@ impl SettingsView {
             .children(notice)
             .child(asr)
             .child(
-                h_flex().child(Button::new("settings-recording-notice").small().ghost().label(m.show_notice_again).on_click(move |_, window, cx| {
+                h_flex().child(Button::new("settings-recording-notice").small().ghost().label(m.show_notice_again).on_click(move |_, _, cx| {
                     let _ = weak.update(cx, |w, _| {
                         w.ui.layout_mut().recording_consent = false;
                         w.ui.save();
                     });
-                    window.push_notification(Notification::success(es_i18n::msg().settings.notice_reset), cx);
+                    crate::toast::success(es_i18n::msg().settings.notice_reset, cx);
                 })),
             )
             .into_any_element()

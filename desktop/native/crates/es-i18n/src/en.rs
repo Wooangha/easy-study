@@ -547,7 +547,7 @@ pub static TEXTS: Texts = Texts {
             )
         },
         start_session: "＋ Start a new chat (sends the slides)",
-        tip_keys: "Press J/K or ↑/↓ to move between slides and / to type a question",
+        tip_keys: "Press j/k or ↑/↓ to move between slides and / to type a question",
         tip_pin: "Pin a slide to keep asking about it while you scroll",
         tip_notes: "Every Q&A is saved to a file; the ‘Notes’ tab shows them again by slide",
         tip_digest: "The ‘Digest’ tab has the LLM's transcription and explanation of each slide",

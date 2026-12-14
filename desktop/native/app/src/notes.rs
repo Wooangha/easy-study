@@ -8,9 +8,8 @@ use es_api::{Client, NoteEntry, NotesResponse, ProviderInfo, slide_path};
 use es_core::notes::{Expand, NoteAnswer, NotesBody, NotesFilter, PartialNote, QUESTION_LINE_MAX, card_open_by_default, first_line, multi_line, note_answer, note_count, notes_body};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::text::{MarkdownExtensions, TextViewState};
-use gpui_kit::component::{Icon, Sizable, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -116,11 +115,11 @@ impl NotesPanel {
         }
     }
 
-    fn copy_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn copy_path(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.notes.as_ref().map(|n| n.markdown_path.clone()) else { return };
         cx.write_to_clipboard(ClipboardItem::new_string(path));
         let m = &es_i18n::msg().chat;
-        window.push_notification(Notification::success(if self.remote { m.path_copied_remote } else { m.path_copied }), cx);
+        crate::toast::success(if self.remote { m.path_copied_remote } else { m.path_copied }, cx);
     }
 
     fn view(&mut self, id: &str, text: &str, cx: &mut Context<Self>) -> Entity<TextViewState> {

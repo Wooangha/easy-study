@@ -19,10 +19,9 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -171,11 +170,11 @@ impl AsrPanel {
         let client = self.client.clone();
         cx.spawn_in(window, async move |this, cx| {
             let result = cx.background_executor().spawn(async move { client.download_asr_model(&id) }).await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update_in(cx, |this, _, cx| {
                 this.pending = None;
                 if let Err(e) = result {
                     let text = (es_i18n::msg().recording.asr_settings.model_download_failed)(&e.to_string());
-                    window.push_notification(Notification::error(text), cx);
+                    crate::toast::error(text, cx);
                 }
                 this.refresh(cx);
                 cx.notify();
@@ -204,14 +203,13 @@ impl AsrPanel {
         let client = self.client.clone();
         cx.spawn_in(window, async move |this, cx| {
             let result = cx.background_executor().spawn(async move { client.delete_asr_model(&id) }).await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update_in(cx, |this, _, cx| {
                 this.pending = None;
                 let t = &es_i18n::msg().recording.asr_settings;
-                let toast = match result {
-                    Ok(()) => Notification::success(t.model_removed),
-                    Err(e) => Notification::error((t.model_remove_failed)(&e.to_string())),
-                };
-                window.push_notification(toast, cx);
+                match result {
+                    Ok(()) => crate::toast::success(t.model_removed, cx),
+                    Err(e) => crate::toast::error((t.model_remove_failed)(&e.to_string()), cx),
+                }
                 this.refresh(cx);
                 cx.notify();
             });

@@ -13,7 +13,6 @@ use es_core::recording::timeline::{Span, format_clock};
 use es_core::recording::uploader::{UploadError, UploaderFatal};
 use es_core::types::{CreateLiveRecordingRequest, RecordingInfo};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Icon, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -23,6 +22,7 @@ use crate::palette::tokens;
 use crate::recorder::{Notice, RecorderError, RecorderEvent, StartError, store_error_text};
 use crate::recordings_panel::{PlayerPrefs, RecordingsPanel, RecordingsPanelEvent};
 use crate::state::SideTab;
+use crate::toast::Kind;
 use crate::workspace::{Screen, Workspace};
 
 /// "1분 5초" and the like.
@@ -76,13 +76,14 @@ fn mic_problem_text(p: &MicProblem) -> String {
     }
 }
 
-/// A recorder notice as a toast.
-fn notice_toast(notice: &Notice) -> Notification {
+/// A recorder notice as a toast: its kind, text and how long it shows (web recorder.ts: the backlog and a lost part
+/// 10 s).
+fn notice_toast(notice: &Notice) -> (Kind, String, u64) {
     let m = &es_i18n::msg().recording.recorder;
-    match notice {
-        Notice::Saved { title, transcribing: false } => Notification::success((m.saved)(title)),
-        Notice::Saved { title, transcribing: true } => Notification::success((m.saved_transcribing)(title)),
-        Notice::AllUploaded(title) => Notification::success((m.all_uploaded)(title)),
+    let (kind, text) = match notice {
+        Notice::Saved { title, transcribing: false } => (Kind::Success, (m.saved)(title)),
+        Notice::Saved { title, transcribing: true } => (Kind::Success, (m.saved_transcribing)(title)),
+        Notice::AllUploaded(title) => (Kind::Success, (m.all_uploaded)(title)),
         Notice::Fatal { title, notice } => {
             let text = match notice.reason {
                 UploaderFatal::Gone => (m.gone)(title),
@@ -90,21 +91,25 @@ fn notice_toast(notice: &Notice) -> Notification {
                 UploaderFatal::LocalMissing => (m.local_missing)(title),
                 other => (m.cannot_upload)(title, &fatal_text(other)),
             };
-            if notice.error { Notification::error(text) } else { Notification::info(text) }
+            (if notice.error { Kind::Error } else { Kind::Info }, text)
         }
-        Notice::StoreFailed(StoreFailure::Full) => Notification::error(m.store_failed_quota),
-        Notice::StoreFailed(StoreFailure::Other(e)) => Notification::error((m.store_failed)(e)),
-        Notice::StoringAgain => Notification::success(m.storing_again),
-        Notice::Backlog(span) => Notification::warning((m.backlog)(&span_text(*span))),
-        Notice::LastPartLost(span) => Notification::error((m.last_part_lost)(&span_text(*span))),
-    }
+        Notice::StoreFailed(StoreFailure::Full) => (Kind::Error, m.store_failed_quota.to_string()),
+        Notice::StoreFailed(StoreFailure::Other(e)) => (Kind::Error, (m.store_failed)(e)),
+        Notice::StoringAgain => (Kind::Success, m.storing_again.to_string()),
+        Notice::Backlog(span) => return (Kind::Info, (m.backlog)(&span_text(*span)), 10_000),
+        Notice::LastPartLost(span) => return (Kind::Error, (m.last_part_lost)(&span_text(*span)), 10_000),
+    };
+    (kind, text, if kind == Kind::Error { 8000 } else { 4000 })
 }
 
 impl Workspace {
     /// The recorder's news: toasts, and the feeds told what the server said.
-    pub(crate) fn on_recorder_event(&mut self, event: &RecorderEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn on_recorder_event(&mut self, event: &RecorderEvent, _window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            RecorderEvent::Notice(notice) => window.push_notification(notice_toast(notice), cx),
+            RecorderEvent::Notice(notice) => {
+                let (kind, text, ms) = notice_toast(notice);
+                crate::toast::push_for(kind, text, ms, cx);
+            }
             RecorderEvent::Info(info) => {
                 self.feeds.update(cx, |f, cx| f.update_info(info, cx));
                 if let Some(panel) = self.recordings.clone().filter(|p| p.read(cx).doc.id == info.doc_id) {
@@ -375,7 +380,7 @@ impl Workspace {
             StartError::CannotStore(e) => (m.cannot_store)(&e),
             StartError::CannotContinue => m.cannot_continue.to_string(),
         };
-        window.push_notification(Notification::error(text), cx);
+        crate::toast::error(text, cx);
     }
 
     /// Right after a start: say so when the recording cannot be transcribed yet (engine or model missing).
@@ -391,7 +396,7 @@ impl Workspace {
                 es_core::recording::labels::TranscriptionBlocker::Engine(reason) => (m.blocked_engine)(reason.as_deref().unwrap_or(m.engine_missing)),
                 es_core::recording::labels::TranscriptionBlocker::Model { label, size } => (m.blocked_model)(&label, &size),
             };
-            let _ = cx.update(|window, cx| window.push_notification(Notification::info(text), cx));
+            let _ = cx.update(|_, cx| crate::toast::info(text, cx));
         })
         .detach();
     }
@@ -419,15 +424,15 @@ impl Workspace {
                         cx.spawn_in(window, async move |this, cx| {
                             let (doc, rid) = (info.doc_id.clone(), info.id.clone());
                             let result = cx.background_executor().spawn(async move { client.finish_recording_on_server(&doc, &rid) }).await;
-                            let _ = this.update_in(cx, |this, window, cx| {
+                            let _ = this.update_in(cx, |this, _, cx| {
                                 let m = &es_i18n::msg().recording.actions;
                                 match result {
                                     Ok(next) => {
                                         this.feeds.update(cx, |f, cx| f.update_info(&next, cx));
                                         let text = if blocking { (m.finished_blocking)(&info.title) } else { (m.finished)(&info.title) };
-                                        window.push_notification(Notification::success(text), cx);
+                                        crate::toast::success(text, cx);
                                     }
-                                    Err(e) => window.push_notification(Notification::error((m.finish_failed)(&e.to_string())), cx),
+                                    Err(e) => crate::toast::error((m.finish_failed)(&e.to_string()), cx),
                                 }
                                 cx.notify();
                             });
@@ -443,14 +448,14 @@ impl Workspace {
         self.recorder.update(cx, |r, cx| r.pause(cx)).detach();
     }
 
-    fn resume_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn resume_recording(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if let Err(e) = self.recorder.update(cx, |r, cx| r.resume(cx)) {
             let text = match e {
                 RecorderError::ResumeStoreFailed => es_i18n::msg().recording.recorder.resume_store_failed.to_string(),
                 RecorderError::Mic(e) => mic_error_text(&e),
                 RecorderError::ReadFailed(e) => (es_i18n::msg().recording.recorder.read_failed)(&e),
             };
-            window.push_notification(Notification::error(text), cx);
+            crate::toast::error(text, cx);
         }
     }
 
@@ -460,7 +465,7 @@ impl Workspace {
             if let Err(RecorderError::ReadFailed(e)) = task.await {
                 let m = &es_i18n::msg().recording;
                 let text = (m.actions.stop_failed)(&(m.recorder.read_failed)(&e));
-                let _ = cx.update(|window, cx| window.push_notification(Notification::error(text), cx));
+                let _ = cx.update(|_, cx| crate::toast::error(text, cx));
             }
         })
         .detach();

@@ -13,7 +13,6 @@ use es_core::digest::{ContinueLabel, DigestView, Finished, NoteHint, StatusLabel
 use es_core::providers::{ProviderChoice, effort_name, provider_label};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::ButtonVariant;
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::text::{MarkdownExtensions, TextViewState};
 use gpui_kit::component::{Icon, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
@@ -128,10 +127,10 @@ impl DigestPanel {
     fn take(&mut self, info: DigestInfo, window: &mut Window, cx: &mut Context<Self>) {
         let m = &es_i18n::msg().digest;
         match finished(self.info.as_ref().map(|i| i.status.as_str()), &info) {
-            Some(Finished::Done) => window.push_notification(Notification::success(m.done), cx),
-            Some(Finished::DoneWithFailures(n)) => window.push_notification(Notification::warning((m.done_with_failures)(n)), cx),
+            Some(Finished::Done) => crate::toast::success(m.done, cx),
+            Some(Finished::DoneWithFailures(n)) => crate::toast::info((m.done_with_failures)(n), cx),
             Some(Finished::Failed) => {
-                window.push_notification(Notification::error((m.failed)(info.error.as_deref().unwrap_or_default())), cx)
+                crate::toast::error((m.failed)(info.error.as_deref().unwrap_or_default()), cx)
             }
             None => {}
         }
@@ -240,10 +239,10 @@ impl DigestPanel {
                 match result {
                     Ok(info) => this.take(info, window, cx),
                     Err(ApiError::Status { status: 409, .. }) => {
-                        window.push_notification(Notification::info(m.already_running), cx);
+                        crate::toast::info(m.already_running, cx);
                         this.refresh(window, cx);
                     }
-                    Err(e) => window.push_notification(Notification::error((m.start_failed)(&e.to_string())), cx),
+                    Err(e) => crate::toast::error((m.start_failed)(&e.to_string()), cx),
                 }
                 cx.notify();
             });
@@ -264,7 +263,7 @@ impl DigestPanel {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.pending = false;
                 if let Err(e) = result {
-                    window.push_notification(Notification::error((es_i18n::msg().digest.abort_failed)(&e.to_string())), cx);
+                    crate::toast::error((es_i18n::msg().digest.abort_failed)(&e.to_string()), cx);
                 }
                 this.refresh(window, cx);
             });
@@ -449,9 +448,9 @@ impl DigestPanel {
                         row.child(
                             ui::path("digest-path", path.clone(), cx, &t)
                                 .tooltip(ui::tip(m.copy_path))
-                                .on_click(move |_, window, cx| {
+                                .on_click(move |_, _, cx| {
                                     cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
-                                    window.push_notification(Notification::success(es_i18n::msg().digest.path_copied), cx);
+                                    crate::toast::success(es_i18n::msg().digest.path_copied, cx);
                                 }),
                         )
                     }),

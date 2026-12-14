@@ -12,8 +12,6 @@ use es_core::recording::labels::{FileProblem, max_upload_size};
 use es_core::recording::uploads::{PickedFile, UploadList, UploadOutcome, UploadResult, UploadSettings, upload_outcome};
 use futures::StreamExt;
 use futures::channel::mpsc;
-use gpui_kit::component::WindowExt;
-use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
 
 /// An upload finished: the lecture's recordings changed.
@@ -57,7 +55,7 @@ impl RecordingUploads {
                 FileProblem::Empty => (m.empty)(&file.name),
                 FileProblem::TooLarge => (m.too_large)(&file.name, &max_upload_size()),
             };
-            window.push_notification(Notification::error(text), cx);
+            crate::toast::error(text, cx);
         }
         if plan.accepted.is_empty() {
             cx.notify();
@@ -120,7 +118,7 @@ impl RecordingUploads {
         .detach();
     }
 
-    fn done(&mut self, id: u64, doc_id: &str, doc_title: &str, result: es_api::Result<es_core::types::RecordingInfo>, window: &mut Window, cx: &mut Context<Self>) {
+    fn done(&mut self, id: u64, doc_id: &str, doc_title: &str, result: es_api::Result<es_core::types::RecordingInfo>, _window: &mut Window, cx: &mut Context<Self>) {
         let canceled = self.canceled.remove(&id).is_some_and(|c| c.load(Ordering::Relaxed));
         let Some(upload) = self.list.finish(id) else { return };
         let outcome = match &result {
@@ -130,16 +128,15 @@ impl RecordingUploads {
             Err(_) => UploadResult::Other,
         };
         let m = &es_i18n::msg().recording.uploads;
-        let toast = match upload_outcome(&upload.name, outcome) {
-            UploadOutcome::Uploaded { title } => Notification::success((m.uploaded)(&title, doc_title)),
-            UploadOutcome::Canceled => Notification::info((m.canceled)(&upload.name)),
-            UploadOutcome::TooLarge => Notification::error((m.too_large)(&upload.name)),
+        match upload_outcome(&upload.name, outcome) {
+            UploadOutcome::Uploaded { title } => crate::toast::success((m.uploaded)(&title, doc_title), cx),
+            UploadOutcome::Canceled => crate::toast::info((m.canceled)(&upload.name), cx),
+            UploadOutcome::TooLarge => crate::toast::error((m.too_large)(&upload.name), cx),
             UploadOutcome::Failed => {
                 let error = result.as_ref().err().map(|e| e.to_string()).unwrap_or_default();
-                Notification::error((m.failed)(&upload.name, &error))
+                crate::toast::error((m.failed)(&upload.name, &error), cx)
             }
-        };
-        window.push_notification(toast, cx);
+        }
         cx.emit(UploadsChanged(doc_id.to_string()));
     }
 

@@ -9,10 +9,8 @@ use std::path::PathBuf;
 use es_core::layout::{LectureMove, UnitChange, UnitTarget, find_group, layout_entries};
 use es_core::organizer::{Done, FailKind, Failure, Gone, Job, Move, Op};
 use es_core::types::LayoutItem;
-use gpui_kit::component::WindowExt;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::Sizable;
 use gpui_kit::*;
 
@@ -235,7 +233,7 @@ impl Workspace {
                     Ok(_) => {}
                     Err(failure) if op != Op::Refresh => {
                         let text = (es_i18n::msg().organize.failed)(fail_text(op.fail_kind()), &failure_text(&failure));
-                        window.push_notification(Notification::error(text), cx);
+                        crate::toast::error(text, cx);
                     }
                     Err(_) => {}
                 }
@@ -342,13 +340,13 @@ impl Workspace {
         let client = self.client.clone();
         cx.spawn_in(window, async move |this, cx| {
             let result = cx.background_executor().spawn(async move { client.rename_doc(&doc_id, &title).map_err(|e| (doc_id, e)) }).await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update_in(cx, |this, _, cx| {
                 match result {
                     Ok(doc) => this.set_doc_title(&doc.id, &doc.title),
                     Err((doc_id, e)) => {
                         this.set_doc_title(&doc_id, &old);
                         let m = es_i18n::msg();
-                        window.push_notification(Notification::error((m.organize.failed)(m.organize.fail.rename_lecture, &e.to_string())), cx);
+                        crate::toast::error((m.organize.failed)(m.organize.fail.rename_lecture, &e.to_string()), cx);
                     }
                 }
                 cx.notify();
@@ -387,7 +385,7 @@ impl Workspace {
                     }
                     Err(e) => {
                         let m = es_i18n::msg();
-                        window.push_notification(Notification::error((m.organize.failed)(m.organize.fail.delete_lecture, &e.to_string())), cx);
+                        crate::toast::error((m.organize.failed)(m.organize.fail.delete_lecture, &e.to_string()), cx);
                     }
                 }
                 cx.notify();
@@ -432,7 +430,7 @@ impl Workspace {
         for path in paths {
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             if !name.to_lowercase().ends_with(".pdf") || !path.is_file() {
-                window.push_notification(Notification::warning((m.organize.not_pdf)(&name)), cx);
+                crate::toast::error((m.organize.not_pdf)(&name), cx);
                 continue;
             }
             self.uploading.push(name.clone());
@@ -463,7 +461,7 @@ impl Workspace {
                             }
                             this.poll_processing(window, cx);
                         }
-                        Err(e) => window.push_notification(Notification::error((es_i18n::msg().organize.upload_failed)(&name, &e)), cx),
+                        Err(e) => crate::toast::error((es_i18n::msg().organize.upload_failed)(&name, &e), cx),
                     }
                     cx.notify();
                 });

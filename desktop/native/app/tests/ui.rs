@@ -99,6 +99,7 @@ fn main() {
     assert_eq!(tree, 3, "2026-2학기, 선형대수, 빈 그룹");
     wait_for_images(&mut cx, window);
     snapshot(&mut cx, window, out.as_ref(), "library");
+    dark_snapshot(&mut cx, window, out.as_ref(), "library-dark");
 
     // A folded group and section, 미분류.
     cx.update(|cx| {
@@ -117,6 +118,7 @@ fn main() {
     settle(&mut cx, window, |cx| matches!(ws.read(cx).screen, Screen::Lecture(_)));
     wait_for_images(&mut cx, window);
     snapshot(&mut cx, window, out.as_ref(), "lecture");
+    dark_snapshot(&mut cx, window, out.as_ref(), "lecture-dark");
     let viewer = match &cx.update(|cx| match &ws.read(cx).screen {
         Screen::Lecture(v) => Some(v.clone()),
         Screen::Library => None,
@@ -539,11 +541,11 @@ fn organise(
     assert_eq!(check.courses().unwrap().iter().find(|c| c.id == made.id).unwrap().doc_ids, std::slice::from_ref(&reference));
     let pdf = home.join("자료구조 1강 - 배열.pdf");
     std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../samples/sample-lecture.pdf"), &pdf).unwrap();
-    let shown = notifications(cx, window);
+    let shown = notifications(cx);
     cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.upload_files(vec![pdf, home.join("notes.txt")], Some(made.id.clone()), window, cx)))
         .unwrap();
     // Counted now: a message hides itself after a few seconds, and the conversion below can take longer (Windows CI).
-    assert_eq!(notifications(cx, window), shown + 1, "not a PDF");
+    assert_eq!(notifications(cx), shown + 1, "not a PDF");
     settle(cx, window, |cx| idle(cx) && ws.read(cx).docs().iter().any(|d| d.title.starts_with("자료구조 1강") && d.status == "ready"));
     let uploaded = cx.update(|cx| ws.read(cx).docs().iter().find(|d| d.title.starts_with("자료구조 1강")).unwrap().id.clone());
     // The server files it by title; the app shows that once it loads the lists again (when the conversion ends).
@@ -611,7 +613,7 @@ fn organise(
     .unwrap();
     settle(cx, window, |cx| idle(cx));
     cx.update(|cx| assert!(es_core::layout::find_group(&ws.read(cx).lib.layout, &empty.id).is_none(), "loaded again: the group is gone"));
-    assert!(notifications(cx, window) >= 1, "the refused rename");
+    assert!(notifications(cx) >= 1, "the refused rename");
     wait_for_images(cx, window);
     snapshot(cx, window, out, "refused");
 }
@@ -1106,6 +1108,7 @@ fn chat(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Worksp
     });
     cx.update(|cx| assert_eq!(ws.read(cx).ui.get().chats.values().next(), Some(&first), "remembered for the lecture"));
     snapshot(cx, window, out, "chat-answer");
+    dark_snapshot(cx, window, out, "chat-answer-dark");
 
     // A quick question in the same chat.
     let quick = es_i18n::msg().chat.quick_prompts[0];
@@ -1626,9 +1629,8 @@ fn seed(client: &Client) -> Seeded {
 /// Runs the app's tasks (and the requests they wait for) until `done`, drawing the window.
 #[track_caller]
 /// The messages the window shows now.
-fn notifications(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> usize {
-    use gpui_kit::component::WindowExt;
-    cx.update_window(window, |_, window, cx| window.notifications(cx).len()).unwrap()
+fn notifications(cx: &mut HeadlessAppContext) -> usize {
+    cx.update(|cx| easy_study::toast::shown(cx).len())
 }
 
 fn settle(cx: &mut HeadlessAppContext, window: AnyWindowHandle, done: impl Fn(&App) -> bool) {
@@ -1763,6 +1765,20 @@ fn settings(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Wo
     wait_for_images(cx, window);
     snapshot(cx, window, out, "settings-about");
     cx.update_window(window, |_, window, cx| window.close_all_dialogs(cx)).unwrap();
+}
+
+/// The screen in the dark theme, then light again (only when snapshots are kept).
+fn dark_snapshot(cx: &mut HeadlessAppContext, window: AnyWindowHandle, out: Option<&PathBuf>, name: &str) {
+    use gpui_kit::component::{Theme, ThemeMode};
+    if out.is_none() {
+        return;
+    }
+    let set = |cx: &mut HeadlessAppContext, mode| cx.update_window(window, |_, window, cx| Theme::change(mode, Some(window), cx)).unwrap();
+    set(cx, ThemeMode::Dark);
+    settle(cx, window, |_| true);
+    snapshot(cx, window, out, name);
+    set(cx, ThemeMode::Light);
+    settle(cx, window, |_| true);
 }
 
 fn snapshot(cx: &mut HeadlessAppContext, window: AnyWindowHandle, out: Option<&PathBuf>, name: &str) {

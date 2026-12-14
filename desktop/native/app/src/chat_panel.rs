@@ -29,7 +29,6 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{InputEvent, Paste, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::popover::{Popover, PopoverState};
 use gpui_kit::component::text::{MarkdownExtensions, TextViewState};
 use gpui_kit::component::tooltip::Tooltip;
@@ -115,10 +114,10 @@ impl ChatPanel {
                 }
                 cx.notify();
             }),
-            cx.subscribe_in(&chat, window, |this, _, event: &ChatEvent, window, cx| match event {
+            cx.subscribe_in(&chat, window, |this, _, event: &ChatEvent, _, cx| match event {
                 ChatEvent::Notice { text, ok } => {
-                    let note = if *ok { Notification::success(text.clone()) } else { Notification::error(text.clone()) };
-                    window.push_notification(note, cx);
+                    let kind = if *ok { crate::toast::Kind::Success } else { crate::toast::Kind::Error };
+                    crate::toast::push(kind, text.clone(), cx);
                 }
                 ChatEvent::Selected(sid) => {
                     this.switched = None;
@@ -190,7 +189,7 @@ impl ChatPanel {
             return;
         }
         if is_uploading(&self.chips.items) {
-            window.push_notification(Notification::warning(es_i18n::msg().attach.still_uploading), cx);
+            crate::toast::push_for(crate::toast::Kind::Info, es_i18n::msg().attach.still_uploading, 3000, cx);
             return;
         }
         let attachments: Vec<Attachment> = ready_attachments(&self.chips.items).into_iter().cloned().collect();
@@ -207,7 +206,7 @@ impl ChatPanel {
             return;
         }
         if self.chat.read(cx).session_id.is_none() && self.choice.is_none() {
-            window.push_notification(Notification::error(es_i18n::msg().llm.no_llm), cx);
+            crate::toast::error(es_i18n::msg().llm.no_llm, cx);
             return;
         }
         if quick.is_none() {
@@ -250,9 +249,9 @@ impl ChatPanel {
         cx.notify();
     }
 
-    fn add_chip(&mut self, chip: Chip, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn add_chip(&mut self, chip: Chip, _window: &mut Window, cx: &mut Context<Self>) -> bool {
         if free_slots(&self.chips.items) == 0 {
-            window.push_notification(Notification::warning((es_i18n::msg().attach.limit)(MAX_ATTACHMENTS, 1)), cx);
+            crate::toast::error((es_i18n::msg().attach.limit)(MAX_ATTACHMENTS, 1), cx);
             return false;
         }
         let added = self.chips.apply(ChipAction::Add(chip));
@@ -267,7 +266,7 @@ impl ChatPanel {
         for (name, bytes) in files {
             if bytes.len() > MAX_ATTACHMENT_BYTES {
                 let size = format!("{:.1} MB", bytes.len() as f64 / 1024. / 1024.);
-                window.push_notification(Notification::error((a.too_large_file)(MAX_ATTACHMENT_MB, &name, &size)), cx);
+                crate::toast::error((a.too_large_file)(MAX_ATTACHMENT_MB, &name, &size), cx);
                 continue;
             }
             if es_api::image_content_type(&bytes).is_none() {
@@ -285,7 +284,7 @@ impl ChatPanel {
             cx.spawn_in(window, async move |this, cx| {
                 let file_name = (!label.is_empty()).then_some(label.clone());
                 let result = cx.background_executor().spawn(async move { client.upload_attachment(&doc, bytes, file_name.as_deref()) }).await;
-                let _ = this.update_in(cx, |p, window, cx| {
+                let _ = this.update_in(cx, |p, _, cx| {
                     match result {
                         Ok(attachment) => {
                             p.chips.apply(ChipAction::Ready { key, attachment });
@@ -293,7 +292,7 @@ impl ChatPanel {
                         Err(e) => {
                             p.chips.apply(ChipAction::Remove { keys: vec![key] });
                             let shown = if label.is_empty() { es_i18n::msg().attach.image.to_string() } else { label };
-                            window.push_notification(Notification::error((es_i18n::msg().attach.attach_failed)(&shown, &e.to_string())), cx);
+                            crate::toast::error((es_i18n::msg().attach.attach_failed)(&shown, &e.to_string()), cx);
                         }
                     }
                     cx.notify();
@@ -302,7 +301,7 @@ impl ChatPanel {
             .detach();
         }
         if !refused.is_empty() {
-            window.push_notification(Notification::error((a.only_images)(SUPPORTED_IMAGE_FORMATS, &refused.join(", "))), cx);
+            crate::toast::error((a.only_images)(SUPPORTED_IMAGE_FORMATS, &refused.join(", ")), cx);
         }
     }
 
@@ -366,7 +365,7 @@ impl ChatPanel {
                     Ok(attachment) => {
                         p.chips.apply(ChipAction::Ready { key, attachment });
                         if ask && p.chat.read(cx).running() {
-                            window.push_notification(Notification::info(es_i18n::msg().attach.region_attached_busy), cx);
+                            crate::toast::info(es_i18n::msg().attach.region_attached_busy, cx);
                         } else if ask {
                             p.send(Some(es_i18n::msg().attach.explain_region), window, cx);
                         }
@@ -375,7 +374,7 @@ impl ChatPanel {
                         p.chips.apply(ChipAction::Remove { keys: vec![key] });
                         let a = &es_i18n::msg().attach;
                         let failed = if from_item { a.annotation_failed } else { a.region_failed };
-                        window.push_notification(Notification::error(failed(&e.to_string())), cx);
+                        crate::toast::error(failed(&e.to_string()), cx);
                     }
                 }
                 cx.notify();
@@ -390,10 +389,10 @@ impl ChatPanel {
         let plan = annotation_attach_plan(&self.chips.items, &refs);
         let a = &es_i18n::msg().attach;
         if plan.refused > 0 {
-            window.push_notification(Notification::warning((a.limit)(MAX_ATTACHMENTS, plan.refused)), cx);
+            crate::toast::error((a.limit)(MAX_ATTACHMENTS, plan.refused), cx);
         } else if plan.attached > 0 {
             let text = if plan.attached == items.len() { a.already_attached.to_string() } else { (a.some_already_attached)(plan.attached) };
-            window.push_notification(Notification::info(text), cx);
+            crate::toast::push_for(crate::toast::Kind::Info, text, 2500, cx);
         }
         let units: Vec<(AnnotationItem, RegionRect, Vec<String>)> = plan
             .take
@@ -1076,9 +1075,9 @@ impl ChatPanel {
                 .hover(move |s| s.text_color(hover_fg))
                 .child(es_i18n::msg().common.copy)
                 .tooltip(|window, cx| Tooltip::new(es_i18n::msg().chat.copy_title).build(window, cx))
-                .on_click(move |_, window, cx| {
+                .on_click(move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                    window.push_notification(Notification::success(es_i18n::msg().chat.copied), cx);
+                    crate::toast::success(es_i18n::msg().chat.copied, cx);
                 })
         });
         let body = match view.body {
@@ -1480,7 +1479,7 @@ impl ChatPanel {
                     .text_left()
                     .text_size(px(12.))
                     .text_color(t.muted)
-                    .child(with_keys(m.tip_keys, &t))
+                    .child(with_keys(m.tip_keys, &t, cx.theme().mono_font_family.clone()))
                     .child(h_flex().items_start().gap(px(4.)).child(Icon::new(IconName::Pin).size(px(12.)).flex_none().mt(px(3.))).child(div().min_w_0().child(m.tip_pin)))
                     .child(div().child(m.tip_notes))
                     .child(div().child(m.tip_digest))
@@ -2140,14 +2139,14 @@ fn system_card(title: impl IntoElement, detail: Option<Div>, (border, bg, fg): (
         .children(detail)
 }
 
-/// A tip with its keys drawn as keys (web <kbd>): J, K, ↑ and ↓ where they stand alone.
-fn with_keys(text: &str, t: &Tokens) -> Div {
+/// A tip with its keys drawn as keys (web <kbd>, in the monospace font): j, k, ↑ and ↓ where they stand alone.
+fn with_keys(text: &str, t: &Tokens, mono: SharedString) -> Div {
     const KEYS: [char; 6] = ['J', 'K', 'j', 'k', '↑', '↓'];
     let chars: Vec<char> = text.chars().collect();
     let mut parts: Vec<(bool, String)> = Vec::new();
     for (i, c) in chars.iter().enumerate() {
         let alone = |j: Option<usize>| j.and_then(|j| chars.get(j)).is_none_or(|n| !n.is_alphanumeric());
-        // "/" between two spaces is the key; in J/K and ↑/↓ it is a separator.
+        // "/" between two spaces is the key; in j/k and ↑/↓ it is a separator.
         let spaced = |j: Option<usize>| j.and_then(|j| chars.get(j)).is_none_or(|n| n.is_whitespace());
         let key = (KEYS.contains(c) && alone(i.checked_sub(1)) && alone(Some(i + 1)))
             || (*c == '/' && spaced(i.checked_sub(1)) && spaced(Some(i + 1)));
@@ -2165,6 +2164,7 @@ fn with_keys(text: &str, t: &Tokens) -> Div {
             .border_b_2()
             .border_color(t.border_strong)
             .bg(t.surface)
+            .font_family(mono.clone())
             .text_size(px(10.2))
             .line_height(px(15.))
             .child(s)

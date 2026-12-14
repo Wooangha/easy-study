@@ -14,8 +14,7 @@ use es_shell::server::{self, Event, LocalServer, StartOptions};
 use es_shell::{Dirs, sessions};
 use futures::StreamExt;
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{Theme as KitTheme, ThemeMode, WindowExt};
+use gpui_kit::component::{Theme as KitTheme, ThemeMode};
 use gpui_kit::*;
 
 use crate::images::ServerImages;
@@ -99,16 +98,15 @@ impl EasyStudy {
         subs.push(cx.observe_window_appearance(window, |this, window, cx| this.apply_theme(window, cx)));
         let updates = cx.new(|cx| crate::updates::Updates::new(dirs.clone(), &config, smoke.on(), cx));
         subs.push(cx.observe(&updates, |_, _, cx| cx.notify()));
-        subs.push(cx.subscribe_in(&updates, window, |_, _, event: &crate::updates::UpdatesEvent, window, cx| {
-            let note = match event {
-                crate::updates::UpdatesEvent::Info(text) => Notification::info(text.clone()),
-                crate::updates::UpdatesEvent::Error(text) => Notification::error(text.clone()),
-            };
-            window.push_notification(note, cx);
+        subs.push(cx.subscribe_in(&updates, window, |_, _, event: &crate::updates::UpdatesEvent, _, cx| {
+            match event {
+                crate::updates::UpdatesEvent::Info(text) => crate::toast::info(text.clone(), cx),
+                crate::updates::UpdatesEvent::Error(text) => crate::toast::error(text.clone(), cx),
+            }
         }));
         if let Some(text) = updates.update(cx, |u, _| u.welcome.take()) {
             cx.spawn_in(window, async move |_, cx| {
-                let _ = cx.update(|window, cx| window.push_notification(Notification::info(text), cx));
+                let _ = cx.update(|_, cx| crate::toast::info(text, cx));
             })
             .detach();
         }
@@ -569,8 +567,11 @@ impl Render for EasyStudy {
             None => self.render_chooser(window, cx).into_any_element(),
         };
         let banner = self.render_update_banner(cx);
+        // A workspace draws the messages itself, under its top bar.
+        let toasts = if self.connection.is_none() { crate::toast::layer(cx) } else { None };
         div()
             .id("easy-study")
+            .relative()
             .flex()
             .flex_col()
             .key_context("EasyStudy")
@@ -584,6 +585,7 @@ impl Render for EasyStudy {
             .text_color(cx.theme().foreground)
             .children(banner)
             .child(div().flex_1().min_h_0().child(body))
+            .children(toasts)
     }
 }
 

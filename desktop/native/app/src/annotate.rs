@@ -28,10 +28,9 @@ use es_core::text_select::text_highlight_from_drag;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::json;
@@ -468,11 +467,11 @@ impl Viewer {
                     return;
                 }
                 let Some(layout) = self.annotations.update(cx, |a, cx| a.text_layout(slide, cx)) else {
-                    window.push_notification(Notification::info(m.layout_pending), cx);
+                    crate::toast::info(m.layout_pending, cx);
                     return;
                 };
                 let Some(fit) = text_highlight_from_drag(from, to, &layout) else {
-                    window.push_notification(Notification::info(m.no_text), cx);
+                    crate::toast::info(m.no_text, cx);
                     return;
                 };
                 let text = cap_text(&fit.text);
@@ -710,7 +709,7 @@ impl Viewer {
         self.write(slide, vec![update(id, json!({ "tags": tags }))], cx);
     }
 
-    fn add_link(&mut self, slide: u32, id: &str, link: MemoLink, window: &mut Window, cx: &mut Context<Self>) {
+    fn add_link(&mut self, slide: u32, id: &str, link: MemoLink, _window: &mut Window, cx: &mut Context<Self>) {
         let Some((_, links)) = self.memo_of(slide, id, cx) else { return };
         match with_link(&links, link) {
             Some(links) => {
@@ -719,7 +718,7 @@ impl Viewer {
                     e.linking = false;
                 }
             }
-            None => window.push_notification(Notification::warning((es_i18n::msg().annot.too_many_links)(es_api::MAX_MEMO_LINKS)), cx),
+            None => crate::toast::error((es_i18n::msg().annot.too_many_links)(es_api::MAX_MEMO_LINKS), cx),
         }
     }
 

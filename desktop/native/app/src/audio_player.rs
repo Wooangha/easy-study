@@ -36,10 +36,9 @@ use es_core::types::{RecordingInfo, RecordingPlayback};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme, Disableable, Sizable, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -841,11 +840,11 @@ impl AudioPlayer {
         let m = &es_i18n::msg().recording.rate;
         match commit_typed_rate(&text, self.rate) {
             TypedRate::Empty => {}
-            TypedRate::NotANumber => window.push_notification(Notification::info(m.not_a_number), cx),
+            TypedRate::NotANumber => crate::toast::info(m.not_a_number, cx),
             TypedRate::Rate { rate, clamped, changed } => {
                 if clamped {
                     let text = (m.clamped)(&format_rate(MIN_RATE), &format_rate(MAX_RATE), &format_rate(rate));
-                    window.push_notification(Notification::info(text), cx);
+                    crate::toast::info(text, cx);
                 }
                 if changed {
                     self.set_rate(rate, cx);

@@ -17,7 +17,6 @@ use std::time::{Duration, Instant};
 use es_shell::{Dirs, config};
 use es_update::{AfterUpdate, Checked, Client, Downloaded, How, Install, Kind, Phase, Problem, Reason, Verify};
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{ActiveTheme, Sizable, WindowExt, h_flex};
 use gpui_kit::*;
 
@@ -399,7 +398,7 @@ impl EasyStudy {
             return;
         }
         match self.update_busy(cx) {
-            Busy::Recording => window.push_notification(Notification::warning(m.blocked_recording), cx),
+            Busy::Recording => crate::toast::info(m.blocked_recording, cx),
             Busy::Work => {
                 let app = cx.entity().downgrade();
                 window.open_alert_dialog(cx, move |alert, _, _| {
@@ -495,7 +494,7 @@ impl EasyStudy {
                         cx.notify();
                     });
                     if !cancelled {
-                        window.push_notification(Notification::error(text), cx);
+                        crate::toast::error(text, cx);
                     }
                 }
             });
@@ -508,7 +507,7 @@ impl EasyStudy {
     fn install_downloaded(&mut self, downloaded: Arc<Downloaded>, window: &mut Window, cx: &mut Context<Self>) {
         let m = &es_i18n::msg().update;
         if let Busy::Recording = self.update_busy(cx) {
-            window.push_notification(Notification::warning((m.kept_download)(m.blocked_recording)), cx);
+            crate::toast::info((m.kept_download)(m.blocked_recording), cx);
             return;
         }
         let updates = self.updates.clone();
@@ -558,7 +557,7 @@ impl EasyStudy {
                         (u.phase, u.error) = (Phase::Error, Some(text.clone()));
                         cx.notify();
                     });
-                    window.push_notification(Notification::error(text), cx);
+                    crate::toast::error(text, cx);
                     if was_local {
                         this.reconnect_local(remember, window, cx);
                     }

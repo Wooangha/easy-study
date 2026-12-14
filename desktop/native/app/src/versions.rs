@@ -13,7 +13,6 @@ use es_core::versions::{PlanView, old_to_new_of, plan_view, remap_remembered};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants};
 use gpui_kit::component::dialog::DialogId;
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
@@ -384,7 +383,7 @@ impl Workspace {
         let doc = self.doc(doc_id)?.clone();
         let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         if !file_name.to_lowercase().ends_with(".pdf") || !path.is_file() {
-            window.push_notification(Notification::warning((es_i18n::msg().organize.not_pdf)(&file_name)), cx);
+            crate::toast::error((es_i18n::msg().organize.not_pdf)(&file_name), cx);
             return None;
         }
         let workspace = cx.entity().downgrade();
@@ -438,7 +437,7 @@ impl Workspace {
             self.open_lecture(&id, window, cx);
         }
         if old_to_new.is_some() {
-            window.push_notification(Notification::success((es_i18n::msg().versions.applied)(&title)), cx);
+            crate::toast::success((es_i18n::msg().versions.applied)(&title), cx);
         }
         cx.notify();
     }
@@ -465,9 +464,9 @@ impl Workspace {
                             let _ = this.update_in(cx, |this, window, cx| match result {
                                 Ok(meta) => {
                                     this.version_applied(meta, None, window, cx);
-                                    window.push_notification(Notification::success(m.undone_toast), cx);
+                                    crate::toast::success(m.undone_toast, cx);
                                 }
-                                Err(e) => window.push_notification(Notification::error((m.undo_failed)(&e.to_string())), cx),
+                                Err(e) => crate::toast::error((m.undo_failed)(&e.to_string()), cx),
                             });
                         })
                         .detach();
