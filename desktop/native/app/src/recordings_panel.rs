@@ -29,12 +29,13 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{Icon, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::asr_settings::{AsrPanel, AsrPanelEvent};
+use crate::notes::ui::{self, Tone as BtnTone};
+use crate::palette::tokens;
 use crate::audio_player::{AudioPlayer, AudioPlayerEvent};
 use crate::feeds::{FeedsChanged, RecordingFeeds};
 use crate::recording_uploads::RecordingUploads;
@@ -630,9 +631,9 @@ impl RecordingsPanel {
 
     // ---- rendering ----------------------------------------------------------------------------------------------
 
-    /// The files of this lecture being uploaded: name, percent, cancel, progress.
+    /// `.rec-upload`: the files of this lecture being uploaded — name, percent, cancel, progress.
     fn render_uploads(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let theme = cx.theme().clone();
+        let t = tokens(cx);
         let rows: Vec<(u64, String, f64)> = self.uploads.read(cx).list.of_doc(&self.doc.id).map(|u| (u.id, u.name.clone(), u.fraction)).collect();
         if rows.is_empty() {
             return None;
@@ -641,21 +642,24 @@ impl RecordingsPanel {
         Some(
             v_flex()
                 .flex_none()
-                .px_3()
-                .pb_2()
-                .gap_1p5()
+                .gap(px(8.))
                 .children(rows.into_iter().map(|(id, name, fraction)| {
                     let uploads = uploads.clone();
                     v_flex()
-                        .gap_0p5()
+                        .gap(px(5.))
+                        .px(px(10.))
+                        .py(px(8.))
+                        .rounded(px(10.))
+                        .border_1()
+                        .border_color(t.border)
                         .child(
                             h_flex()
-                                .gap_2()
-                                .text_sm()
-                                .child(Icon::new(IconName::Upload).small())
+                                .gap(px(8.))
+                                .text_size(px(13.))
+                                .child(Icon::new(IconName::Upload).size(px(15.)))
                                 .child(div().flex_1().min_w_0().truncate().child(name))
-                                .child(div().text_xs().text_color(theme.muted_foreground).child(format!("{}%", (fraction * 100.).round())))
-                                .child(Button::new(("rec-upload-cancel", id as usize)).xsmall().ghost().label(es_i18n::msg().common.cancel).on_click(move |_, _, cx| {
+                                .child(div().text_size(px(12.)).text_color(t.muted).child(format!("{}%", (fraction * 100.).round())))
+                                .child(ui::tiny_button(("rec-upload-cancel", id as usize), None, es_i18n::msg().common.cancel, &t).on_click(move |_, _, cx| {
                                     let _ = uploads.update(cx, |u, _| u.cancel(id));
                                 })),
                         )
@@ -670,9 +674,11 @@ impl RecordingsPanel {
         (self.markers.markers(), self.markers.pending())
     }
 
+    /// `.notes-toolbar.rec-toolbar`: 녹음 시작 (or the running recording's chip), 녹음 파일 올리기, 설정, 새로고침.
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let m = &es_i18n::msg().recording;
-        let theme = cx.theme().clone();
+        let t = tokens(cx);
+        let extra = ui::extra(cx);
         let snap = &self.recorder.read(cx).snapshot;
         let here = recorder_here(snap, &self.doc.id);
         let record: AnyElement = match here {
@@ -684,18 +690,25 @@ impl RecordingsPanel {
                     _ => m.status.recording,
                 };
                 let rid = snap.recording_id.clone();
+                let hover = t.surface_2;
                 h_flex()
                     .id("rec-live-chip")
-                    .gap_1p5()
-                    .px_2()
-                    .py_0p5()
-                    .rounded_md()
-                    .text_sm()
+                    .flex_none()
+                    .h(px(24.))
+                    .gap(px(6.))
+                    .px(px(8.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(extra.rec)
+                    .bg(t.surface)
+                    .text_color(extra.rec)
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::BOLD)
                     .cursor(CursorStyle::PointingHand)
-                    .hover(|s| s.bg(theme.accent))
-                    .child(div().size(px(8.)).rounded_full().bg(if paused { theme.muted_foreground } else { theme.danger }))
+                    .hover(move |s| s.bg(hover))
+                    .child(div().flex_none().size(px(10.)).rounded_full().bg(if paused { t.warn } else { extra.rec }))
                     .child(format!("{state} {}", format_clock(snap.seconds)))
-                    .tooltip(|window, cx| Tooltip::new(es_i18n::msg().recording.panel.live_chip_title).build(window, cx))
+                    .tooltip(ui::tip(m.panel.live_chip_title))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(rid) = rid.clone() {
                             this.pick(rid, cx);
@@ -705,75 +718,67 @@ impl RecordingsPanel {
             }
             _ => {
                 let elsewhere = here == RecorderHere::Elsewhere;
-                Button::new("rec-panel-start")
-                    .xsmall()
-                    .outline()
-                    .icon(IconName::Mic)
-                    .label(m.panel.start)
-                    .disabled(elsewhere || snap.phase == es_core::recording::recorder::RecorderPhase::Starting)
-                    .tooltip(if elsewhere { m.panel.recording_elsewhere } else { m.panel.start_title })
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(RecordingsPanelEvent::Start)))
+                let enabled = !elsewhere && snap.phase != es_core::recording::recorder::RecorderPhase::Starting;
+                ui::small_button("rec-panel-start", Some(IconName::Mic), Some(m.panel.start.into()), BtnTone::Accent, enabled, &t)
+                    .tooltip(ui::tip(if elsewhere { m.panel.recording_elsewhere } else { m.panel.start_title }))
+                    .when(enabled, |b| b.on_click(cx.listener(|_, _, _, cx| cx.emit(RecordingsPanelEvent::Start))))
                     .into_any_element()
             }
         };
-        h_flex()
-            .flex_none()
-            .w_full()
-            .gap_1()
-            .px_2()
-            .py_1p5()
+        let no_ffmpeg = es_core::recording::panel::upload_disabled(self.asr.read(cx).status().map(|s| s.ffmpeg_available));
+        ui::toolbar(&t)
             .child(record)
-            .child({
-                let no_ffmpeg = es_core::recording::panel::upload_disabled(self.asr.read(cx).status().map(|s| s.ffmpeg_available));
-                Button::new("rec-upload")
-                    .xsmall()
-                    .ghost()
-                    .icon(IconName::Upload)
-                    .label(m.panel.upload)
-                    .disabled(no_ffmpeg)
-                    .tooltip(if no_ffmpeg { m.panel.upload_no_ffmpeg } else { m.panel.upload_title })
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(RecordingsPanelEvent::Upload)))
-            })
+            .child(
+                ui::small_button("rec-upload", Some(IconName::Upload), Some(m.panel.upload.into()), BtnTone::Plain, !no_ffmpeg, &t)
+                    .tooltip(ui::tip(if no_ffmpeg { m.panel.upload_no_ffmpeg } else { m.panel.upload_title }))
+                    .when(!no_ffmpeg, |b| b.on_click(cx.listener(|_, _, _, cx| cx.emit(RecordingsPanelEvent::Upload)))),
+            )
             .child(div().flex_1())
             .child(
-                Button::new("rec-settings")
-                    .xsmall()
-                    .ghost()
-                    .icon(IconName::Settings)
-                    .label(es_i18n::msg().settings.title)
-                    .selected(self.settings_open)
-                    .tooltip(m.panel.settings_title)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.settings_open = !this.settings_open;
-                        cx.notify();
-                    })),
+                ui::small_button(
+                    "rec-settings",
+                    Some(IconName::Settings),
+                    Some(es_i18n::msg().settings.title.into()),
+                    if self.settings_open { BtnTone::Active } else { BtnTone::Plain },
+                    true,
+                    &t,
+                )
+                .tooltip(ui::tip(m.panel.settings_title))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.settings_open = !this.settings_open;
+                    cx.notify();
+                })),
             )
             .child(
-                Button::new("rec-refresh")
-                    .xsmall()
-                    .ghost()
-                    .icon(IconName::RefreshCw)
-                    .tooltip(m.panel.refresh)
+                ui::small_button("rec-refresh", Some(IconName::RefreshCw), None, BtnTone::Plain, true, &t)
+                    .tooltip(ui::tip(m.panel.refresh))
                     .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
             )
     }
 
+    /// `.rec-list`: a bordered row per recording — its kind, title, status and when; the selected one in the accent.
     fn render_list(&self, selected: Option<&str>, cx: &mut Context<Self>) -> AnyElement {
         let m = &es_i18n::msg();
-        let theme = cx.theme().clone();
+        let t = tokens(cx);
         if let Some(error) = self.list.error() {
             return h_flex()
-                .px_3()
-                .gap_2()
-                .text_sm()
-                .text_color(theme.danger)
-                .child(Icon::new(IconName::TriangleAlert).small())
-                .child((m.recording.panel.list_failed)(error))
-                .child(Button::new("rec-list-retry").xsmall().ghost().label(m.common.retry).on_click(cx.listener(|this, _, _, cx| this.refresh(cx))))
+                .items_start()
+                .gap(px(8.))
+                .px(px(12.))
+                .py(px(8.))
+                .rounded(px(8.))
+                .bg(t.danger_soft)
+                .text_color(t.danger)
+                .text_size(px(13.))
+                .child(Icon::new(IconName::TriangleAlert).size(px(15.)).flex_none().mt(px(2.)))
+                .child(div().flex_1().min_w_0().child((m.recording.panel.list_failed)(error)))
+                .child(
+                    ui::small_button("rec-list-retry", None, Some(m.common.retry.into()), BtnTone::Plain, true, &t).on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+                )
                 .into_any_element();
         }
         let Some(list) = self.list.list() else {
-            return div().px_3().text_sm().text_color(theme.muted_foreground).child(m.main.loading).into_any_element();
+            return ui::quiet(m.main.loading, &t).into_any_element();
         };
         if list.is_empty() {
             if self.uploads.read(cx).list.of_doc(&self.doc.id).next().is_some() {
@@ -783,8 +788,7 @@ impl RecordingsPanel {
         }
         let feeds = self.feeds.read(cx);
         v_flex()
-            .px_2()
-            .gap_0p5()
+            .gap(px(4.))
             .children(list.iter().enumerate().map(|(i, listed)| {
                 let on = selected == Some(listed.id.as_str());
                 let fresh = if on { feeds.snapshot(&self.doc.id, &listed.id).and_then(|f| f.info.clone()) } else { None };
@@ -792,8 +796,8 @@ impl RecordingsPanel {
                 let rid = r.id.clone();
                 let duration = duration_line(&r);
                 let mut sub = format!("{} {} · {}", es_i18n::format_date(&r.created_at), es_i18n::format_time(&r.created_at), duration.total);
-                if let Some(t) = &duration.transcribed {
-                    sub = format!("{} {} · {}", es_i18n::format_date(&r.created_at), es_i18n::format_time(&r.created_at), (m.recording.duration_live)(&duration.total, t));
+                if let Some(d) = &duration.transcribed {
+                    sub = format!("{} {} · {}", es_i18n::format_date(&r.created_at), es_i18n::format_time(&r.created_at), (m.recording.duration_live)(&duration.total, d));
                 }
                 if r.language == es_core::types::RecordingLanguage::Auto && r.detected_language.is_some() {
                     sub.push_str(&format!(" · {}", language_text(&r)));
@@ -801,30 +805,33 @@ impl RecordingsPanel {
                 let fraction = (r.status == es_core::types::RecordingStatus::Ready && r.transcript_status == TranscriptStatus::Running)
                     .then(|| transcript_fraction(&r))
                     .flatten();
+                let (hover_bg, hover_border) = (t.surface_2, t.border_strong);
                 v_flex()
                     .id(("rec-row", i))
                     .w_full()
-                    .gap_0p5()
-                    .px_2()
-                    .py_1p5()
-                    .rounded_md()
+                    .gap(px(3.))
+                    .px(px(10.))
+                    .py(px(7.))
+                    .rounded(px(9.))
+                    .border_1()
                     .cursor(CursorStyle::PointingHand)
-                    .when(on, |row| row.bg(theme.accent))
-                    .when(!on, |row| row.hover(|s| s.bg(theme.accent.opacity(0.5))))
+                    .map(|row| if on { row.border_color(t.accent).bg(t.accent_soft) } else { row.border_color(t.border).bg(t.surface).hover(move |s| s.bg(hover_bg).border_color(hover_border)) })
                     .child(
                         h_flex()
-                            .gap_1p5()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(Icon::new(if r.source == RecordingSource::Live { IconName::Mic } else { IconName::Upload }).small())
+                            .gap(px(5.))
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.text)
+                            .child(Icon::new(if r.source == RecordingSource::Live { IconName::Mic } else { IconName::Upload }).size(px(15.)))
                             .child(div().min_w_0().truncate().child(r.title.clone())),
                     )
                     .child(
                         h_flex()
-                            .gap_2()
                             .flex_wrap()
+                            .gap_x(px(8.))
+                            .gap_y(px(4.))
                             .child(status_badge(&r, cx))
-                            .child(div().text_xs().text_color(theme.muted_foreground).child(sub)),
+                            .child(div().text_size(px(12.)).text_color(t.muted).child(sub)),
                     )
                     .when_some(fraction, |row, f| row.child(progress_bar(f, cx)))
                     .on_click(cx.listener(move |this, _, _, cx| this.pick(rid.clone(), cx)))
@@ -832,40 +839,51 @@ impl RecordingsPanel {
             .into_any_element()
     }
 
+    /// `.rec-empty`: no recording yet — what 녹음 시작 and 녹음 파일 올리기 do, and the tips.
     fn render_empty(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let m = &es_i18n::msg().recording.panel;
-        let theme = cx.theme().clone();
-        let (before, between, _after) = m.empty_body;
-        let tip = |icon: IconName, text: &'static str| {
-            h_flex().gap_2().items_start().text_sm().child(Icon::new(icon).small().text_color(theme.muted_foreground)).child(div().flex_1().child(text))
+        let t = tokens(cx);
+        let (before, between, after) = m.empty_body;
+        let bold = |icon: IconName, text: &'static str| {
+            h_flex().flex_none().gap(px(3.)).font_weight(FontWeight::BOLD).text_color(t.text).child(Icon::new(icon).size(px(15.))).child(text)
         };
         v_flex()
-            .px_4()
-            .py_6()
-            .gap_3()
+            .gap(px(8.))
+            .pt(px(18.))
+            .px(px(8.))
+            .pb(px(12.))
             .items_center()
-            .child(Icon::new(IconName::Mic).large().text_color(theme.muted_foreground))
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(m.empty_title))
+            .text_center()
+            .text_color(t.text_2)
+            .child(Icon::new(IconName::Mic).size(px(39.)).text_color(t.text_2))
+            .child(div().text_size(px(16.)).font_weight(FontWeight::BOLD).text_color(t.text).child(m.empty_title))
             .child(
-                div()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child(format!("{before}{}{between}", m.start).trim_end().to_string()),
+                h_flex()
+                    .max_w(px(440.))
+                    .flex_wrap()
+                    .justify_center()
+                    .child(before)
+                    .child(bold(IconName::Mic, m.start))
+                    .child(between)
+                    .child(bold(IconName::Upload, m.upload))
+                    .child(after),
             )
-            .child(
-                v_flex()
-                    .w_full()
-                    .gap_1p5()
-                    .child(tip(IconName::MessageCircle, m.tip_ask))
-                    .child(tip(IconName::GalleryVerticalEnd, m.tip_slides))
-                    .child(tip(IconName::Play, m.tip_replay))
-                    .child(tip(IconName::Lock, m.tip_local)),
-            )
+            .child(ui::tips(
+                [
+                    (IconName::MessageCircle, m.tip_ask.into()),
+                    (IconName::GalleryVerticalEnd, m.tip_slides.into()),
+                    (IconName::Play, m.tip_replay.into()),
+                    (IconName::Lock, m.tip_local.into()),
+                ],
+                &t,
+            ))
     }
 
+    /// `.rec-detail`: the selected recording — its head, its badges, notes, markers, 현재 슬라이드 | 전체, the transcript
+    /// and the player.
     fn render_detail(&mut self, info: &RecordingInfo, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let m = &es_i18n::msg().recording;
-        let theme = cx.theme().clone();
+        let t = tokens(cx);
         let feed = self.feeds.read(cx).snapshot(&self.doc.id, &info.id).cloned();
         let segments: Vec<TranscriptSegment> = feed.as_ref().map(|f| f.segments.clone()).unwrap_or_default();
         let aligning = feed.as_ref().is_some_and(|f| f.aligning);
@@ -875,25 +893,29 @@ impl RecordingsPanel {
         // The head: the title (or its name field), "AI 정밀 정렬", the menu.
         let title: AnyElement = match &self.renaming {
             Some(input) => div().flex_1().child(Input::new(input).small()).into_any_element(),
-            None => div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(info.title.clone()).into_any_element(),
+            None => div().flex_1().min_w_0().truncate().text_size(px(14.)).font_weight(FontWeight::BOLD).text_color(t.text).child(info.title.clone()).into_any_element(),
         };
         let align = align_button(info, aligning);
-        let align_btn = Button::new("rec-align")
-            .xsmall()
-            .ghost()
-            .icon(if align == AlignButton::Aligning { IconName::Hourglass } else { IconName::Bot })
-            .label(if align == AlignButton::Aligning { m.detail.aligning } else { m.detail.align })
-            .selected(self.ai_open)
-            .disabled(align != AlignButton::Ready)
-            .tooltip(match align {
-                AlignButton::Ready => m.detail.align_title,
-                AlignButton::Aligning => m.detail.aligning_title,
-                AlignButton::AfterTranscript => m.detail.align_after_transcript,
-            })
-            .on_click(cx.listener(|this, _, _, cx| {
+        let align_on = align == AlignButton::Ready;
+        let align_btn = ui::small_button(
+            "rec-align",
+            Some(if align == AlignButton::Aligning { IconName::Hourglass } else { IconName::Bot }),
+            Some(if align == AlignButton::Aligning { m.detail.aligning } else { m.detail.align }.into()),
+            if self.ai_open { BtnTone::Active } else { BtnTone::Plain },
+            align_on,
+            &t,
+        )
+        .tooltip(ui::tip(match align {
+            AlignButton::Ready => m.detail.align_title,
+            AlignButton::Aligning => m.detail.aligning_title,
+            AlignButton::AfterTranscript => m.detail.align_after_transcript,
+        }))
+        .when(align_on, |b| {
+            b.on_click(cx.listener(|this, _, _, cx| {
                 this.ai_open = !this.ai_open;
                 cx.notify();
-            }));
+            }))
+        });
         let menu_items = detail_menu(info, &self.recorder.read(cx).snapshot, &markers);
         let panel = cx.entity().downgrade();
         let menu_info = info.clone();
@@ -920,10 +942,14 @@ impl RecordingsPanel {
             menu
         };
         let head = h_flex()
-            .gap_1()
+            .flex_none()
+            .gap(px(8.))
+            .pt(px(8.))
+            .px(px(12.))
+            .pb(px(2.))
             .child(title)
             .child(align_btn)
-            .child(Button::new("rec-menu").xsmall().ghost().icon(IconName::EllipsisVertical).tooltip((m.detail.menu)(&info.title)).dropdown_menu(menu));
+            .child(Button::new("rec-menu").xsmall().outline().icon(IconName::Ellipsis).tooltip((m.detail.menu)(&info.title)).dropdown_menu(menu));
 
         // Status, alignment, manual markers, language and model.
         let alignment = alignment_label(info.alignment).map(|kind| {
@@ -935,87 +961,94 @@ impl RecordingsPanel {
             badge(text.to_string(), Tone::Muted, None, Some(title.to_string()), "rec-align-badge", cx)
         });
         let meta = h_flex()
-            .gap_2()
+            .flex_none()
             .flex_wrap()
+            .gap_x(px(8.))
+            .gap_y(px(4.))
+            .pt(px(2.))
+            .px(px(12.))
+            .pb(px(6.))
             .child(status_badge(info, cx))
             .children(alignment)
             .when(info.has_manual_markers, |row| row.child(badge(m.detail.manual_markers.into(), Tone::Muted, Some(IconName::MapPin), None, "rec-manual", cx)))
-            .child(div().text_xs().text_color(theme.muted_foreground).child(format!("{} · {}", language_text(info), info.model)));
+            .child(div().text_size(px(12.)).text_color(t.muted).child(format!("{} · {}", language_text(info), info.model)));
 
-        let mut detail = v_flex().w_full().gap_2().px_3().pt_2().border_t_1().border_color(theme.border).child(head).child(meta);
+        let mut detail = v_flex().flex_none().w_full().child(head).child(meta);
         if let Some(error) = &info.error {
-            detail = detail.child(div().text_sm().text_color(theme.danger).child(error.clone()));
+            detail = detail.child(div().px(px(12.)).pb(px(6.)).child(ui::msg_error(None, error.clone(), &t)));
         }
         if self.ai_open && !aligning {
             detail = detail.child(self.render_ai_form(cx));
         }
         if info.has_manual_markers && markers.is_empty() {
-            detail = detail.child(
-                h_flex().gap_1().text_xs().text_color(theme.muted_foreground).child(Icon::new(IconName::MapPin).xsmall()).child(m.detail.markers_elsewhere),
-            );
+            detail = detail.child(div().px(px(12.)).pb(px(6.)).child(ui::msg_note(Some(IconName::MapPin), m.detail.markers_elsewhere, &t)));
         }
         if !markers.is_empty() {
             detail = detail.child(self.render_marker_chips(&markers, window, cx));
         }
 
-        // "현재 슬라이드 (p.N)" / "전체", and the number of sentences.
+        // `.rec-transcript-bar`: "현재 슬라이드 (p.N)" | "전체", and the number of sentences.
         let mode = self.mode;
-        let mode_button = |id: &'static str, label: String, which: TranscriptMode| {
-            Button::new(id).xsmall().ghost().label(label).selected(mode == which).on_click(cx.listener(move |this, _, _, cx| this.set_mode(which, cx)))
-        };
         detail = detail.child(
             h_flex()
-                .gap_1()
-                .child(mode_button("rec-mode-current", (m.detail.current_slide)(self.focused), TranscriptMode::Current))
-                .child(mode_button("rec-mode-all", m.detail.all.to_string(), TranscriptMode::All))
-                .child(div().flex_1())
-                .when(!segments.is_empty(), |row| row.child(div().text_xs().text_color(theme.muted_foreground).child((m.detail.sentences)(segments.len())))),
+                .flex_none()
+                .gap(px(8.))
+                .pt(px(4.))
+                .px(px(12.))
+                .pb(px(8.))
+                .border_b_1()
+                .border_color(t.border)
+                .child(
+                    ui::segmented(&t)
+                        .child(
+                            ui::segment("rec-mode-current", (m.detail.current_slide)(self.focused), mode == TranscriptMode::Current, &t)
+                                .on_click(cx.listener(|this, _, _, cx| this.set_mode(TranscriptMode::Current, cx))),
+                        )
+                        .child(ui::segment("rec-mode-all", m.detail.all, mode == TranscriptMode::All, &t).on_click(cx.listener(|this, _, _, cx| this.set_mode(TranscriptMode::All, cx)))),
+                )
+                .when(!segments.is_empty(), |row| row.child(div().text_size(px(12.)).text_color(t.muted).child((m.detail.sentences)(segments.len())))),
         );
-        if let Some(error) = feed.as_ref().and_then(|f| f.error.clone()) {
-            detail = detail.child(
-                h_flex()
-                    .gap_2()
-                    .text_sm()
-                    .text_color(theme.danger)
-                    .child(Icon::new(IconName::TriangleAlert).small())
-                    .child((m.detail.transcript_failed)(&error)),
-            );
-        }
+        let error = feed.as_ref().and_then(|f| f.error.clone()).map(|error| ui::inline_error((m.detail.transcript_failed)(&error), &t).mb(px(8.)));
         let loaded = feed.as_ref().is_none_or(|f| f.loaded);
         let transcript = if loaded {
             self.render_transcript(&segments, live, &markers, can_mark(&segments, aligning, info), cx)
         } else {
-            div().text_sm().text_color(theme.muted_foreground).child(es_i18n::msg().main.loading).into_any_element()
+            ui::quiet(es_i18n::msg().main.loading, &t).into_any_element()
         };
         let player_row = match self.player.as_ref().map(|(p, _)| p.clone()) {
             Some(player) => {
                 let d = &m.detail;
+                let toggle = |id: &'static str, label: &'static str, title: &'static str, on: bool| {
+                    Checkbox::new(id).small().label(label).checked(on).tooltip(title).text_size(px(12.)).text_color(t.text_2)
+                };
                 let toggles = vec![
-                    Checkbox::new("rec-follow")
-                        .small()
-                        .label(d.follow)
-                        .checked(self.prefs.follow)
-                        .tooltip(d.follow_title)
-                        .on_click(cx.listener(|this, on: &bool, _, cx| this.set_follow(*on, cx)))
-                        .into_any_element(),
-                    Checkbox::new("rec-replay")
-                        .small()
-                        .label(d.replay)
-                        .checked(self.prefs.replay)
-                        .tooltip(d.replay_title)
-                        .on_click(cx.listener(|this, on: &bool, _, cx| this.set_replay(*on, cx)))
-                        .into_any_element(),
+                    toggle("rec-follow", d.follow, d.follow_title, self.prefs.follow).on_click(cx.listener(|this, on: &bool, _, cx| this.set_follow(*on, cx))).into_any_element(),
+                    toggle("rec-replay", d.replay, d.replay_title, self.prefs.replay).on_click(cx.listener(|this, on: &bool, _, cx| this.set_replay(*on, cx))).into_any_element(),
                 ];
                 player.update(cx, |p, cx| p.render_controls(toggles, window, cx))
             }
-            None => div().text_xs().text_color(theme.muted_foreground).child(if player_preparing(info) { m.detail.preparing } else { m.detail.no_playable_file }).into_any_element(),
+            None => div().text_size(px(12.)).text_color(t.muted).child(if player_preparing(info) { m.detail.preparing } else { m.detail.no_playable_file }).into_any_element(),
         };
         self.keep_active_in_view();
         v_flex()
             .size_full()
+            .border_t_1()
+            .border_color(t.border)
             .child(detail)
-            .child(div().id("rec-transcript").flex_1().min_h_0().px_3().py_2().overflow_y_scroll().track_scroll(&self.scroll).child(transcript))
-            .child(div().flex_none().px_3().py_2().border_t_1().border_color(theme.border).child(player_row))
+            .child(
+                div()
+                    .id("rec-transcript")
+                    .flex_1()
+                    .min_h_0()
+                    .pt(px(8.))
+                    .px(px(12.))
+                    .pb(px(16.))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .children(error)
+                    .child(transcript),
+            )
+            .child(div().flex_none().px(px(12.)).py(px(8.)).border_t_1().border_color(t.border).bg(t.surface).child(player_row))
             .into_any_element()
     }
 
@@ -1035,48 +1068,64 @@ impl RecordingsPanel {
         self.scroll.set_offset(point(offset.x, (offset.y - shift).min(px(0.))));
     }
 
+    /// `.rec-markers`: "구간 표시" and a warn chip per marker (its time and slide play from it; × takes it away).
     fn render_marker_chips(&self, markers: &[AlignmentMarker], _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let m = &es_i18n::msg().recording;
-        let theme = cx.theme().clone();
+        let t = tokens(cx);
         h_flex()
-            .gap_1()
+            .flex_none()
             .flex_wrap()
-            .child(div().text_xs().text_color(theme.muted_foreground).child(if self.markers.pending() { m.detail.markers_realigning } else { m.detail.markers }))
+            .gap_x(px(6.))
+            .gap_y(px(4.))
+            .px(px(12.))
+            .pb(px(6.))
+            .child(div().text_size(px(12.)).text_color(t.muted).child(if self.markers.pending() { m.detail.markers_realigning } else { m.detail.markers }))
             .children(markers.iter().enumerate().map(|(i, mk)| {
                 let label = match marker_label(mk) {
                     MarkerLabel::Slide(n) => (m.markers.to_slide)(n),
                     MarkerLabel::OffSlide => m.markers.to_off.to_string(),
                 };
-                let t = mk.t;
+                let at = mk.t;
                 h_flex()
-                    .gap_0p5()
-                    .pl_1p5()
-                    .rounded_md()
+                    .items_stretch()
+                    .rounded_full()
                     .border_1()
-                    .border_color(theme.border)
-                    .text_xs()
+                    .border_color(t.warn)
+                    .bg(t.warn_soft)
+                    .text_color(t.warn)
+                    .text_size(px(11.5))
+                    .overflow_hidden()
                     .child(
                         div()
                             .id(("rec-marker", i))
+                            .pl(px(8.))
+                            .pr(px(6.))
+                            .py(px(1.))
                             .cursor(CursorStyle::PointingHand)
-                            .child(format!("{} {label}", format_clock(t)))
-                            .tooltip(|window, cx| Tooltip::new(es_i18n::msg().recording.transcript.play_from_here).build(window, cx))
-                            .on_click(cx.listener(move |this, _, window, cx| this.play_from(t, window, cx))),
+                            .child(format!("{} {label}", format_clock(at)))
+                            .tooltip(ui::tip(m.transcript.play_from_here))
+                            .on_click(cx.listener(move |this, _, window, cx| this.play_from(at, window, cx))),
                     )
                     .child(
-                        Button::new(("rec-marker-x", i))
-                            .xsmall()
-                            .ghost()
-                            .icon(IconName::Close)
-                            .tooltip(m.transcript.remove_marker)
-                            .on_click(cx.listener(move |this, _, window, cx| this.mark(MarkerAction::Remove { t }, window, cx))),
+                        div()
+                            .id(("rec-marker-x", i))
+                            .px(px(7.))
+                            .py(px(1.))
+                            .border_l_1()
+                            .border_color(t.warn)
+                            .font_weight(FontWeight::BOLD)
+                            .cursor(CursorStyle::PointingHand)
+                            .child("×")
+                            .tooltip(ui::tip(m.transcript.remove_marker))
+                            .on_click(cx.listener(move |this, _, window, cx| this.mark(MarkerAction::Remove { t: at }, window, cx))),
                     )
             }))
     }
 
+    /// `.rec-ai`: what AI 정밀 정렬 does, the LLM to run it on and 시작.
     fn render_ai_form(&self, cx: &mut Context<Self>) -> AnyElement {
         let m = &es_i18n::msg().recording.ai_align;
-        let theme = cx.theme().clone();
+        let t = tokens(cx);
         let available: Vec<&ProviderInfo> = self.providers.iter().filter(|p| p.available).collect();
         let chosen = self
             .ai_provider
@@ -1085,22 +1134,18 @@ impl RecordingsPanel {
             .or_else(|| ai_align_provider(&self.providers, self.choice.as_deref()));
         let (before, after) = m.intro;
         let mut form = v_flex()
-            .gap_2()
-            .p_2()
-            .rounded_md()
-            .border_1()
-            .border_color(theme.border)
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .text_sm()
-                    .child(before)
-                    .child(Icon::new(IconName::MapPin).xsmall())
-                    .child(after),
-            );
+            .flex_none()
+            .gap(px(6.))
+            .mx(px(12.))
+            .mb(px(8.))
+            .px(px(12.))
+            .py(px(8.))
+            .rounded(px(10.))
+            .bg(t.surface_2)
+            .child(h_flex().flex_wrap().text_size(px(12.)).text_color(t.text_2).child(before).child(Icon::new(IconName::MapPin).size(px(13.))).child(after));
         if available.is_empty() {
             return form
-                .child(h_flex().gap_1().text_sm().text_color(theme.warning).child(Icon::new(IconName::TriangleAlert).small()).child(m.no_llm))
+                .child(h_flex().gap(px(4.)).text_size(px(13.)).text_color(t.warn).child(Icon::new(IconName::TriangleAlert).size(px(14.))).child(m.no_llm))
                 .into_any_element();
         }
         let options: Vec<(String, String)> = available.iter().map(|p| (p.id.clone(), p.label.clone())).collect();
@@ -1129,118 +1174,126 @@ impl RecordingsPanel {
             AlignModel::Model(label) => (m.model)(&label),
             AlignModel::Default => (m.model)(es_i18n::msg().recording.default_model),
         });
+        let enabled = !self.ai_busy && chosen.is_some();
+        let (accent, accent_strong) = (t.accent, t.accent_strong);
         form = form.child(
             h_flex()
-                .gap_2()
+                .flex_wrap()
+                .gap(px(8.))
                 .child(picker)
                 .child(
-                    Button::new("rec-ai-start")
-                        .xsmall()
-                        .primary()
-                        .label(if self.ai_busy { m.starting } else { m.start })
-                        .disabled(self.ai_busy || chosen.is_none())
-                        .on_click(cx.listener(|this, _, window, cx| this.start_ai_align(window, cx))),
+                    h_flex()
+                        .id("rec-ai-start")
+                        .px(px(12.))
+                        .py(px(5.))
+                        .rounded(px(8.))
+                        .bg(accent)
+                        .text_color(t.accent_contrast)
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(if self.ai_busy { m.starting } else { m.start })
+                        .map(|b| {
+                            if enabled {
+                                b.cursor_pointer().hover(move |s| s.bg(accent_strong)).on_click(cx.listener(|this, _, window, cx| this.start_ai_align(window, cx)))
+                            } else {
+                                b.opacity(0.5)
+                            }
+                        }),
                 )
-                .children(model.map(|t| div().text_xs().text_color(theme.muted_foreground).child(t))),
+                .children(model.map(|text| div().text_size(px(12.)).text_color(t.muted).child(text))),
         );
         form.into_any_element()
     }
 
+    /// `.tr-list`: the lines in groups by the slide they were said on (or the focused slide's, or what to do instead).
     fn render_transcript(&self, segments: &[TranscriptSegment], live: bool, markers: &[AlignmentMarker], can_mark: bool, cx: &mut Context<Self>) -> AnyElement {
         let m = &es_i18n::msg().recording.transcript;
-        let theme = cx.theme().clone();
+        let t = tokens(cx);
         let focused = self.focused;
         match transcript_view(segments, self.mode, focused, self.doc.page_count, live) {
             TranscriptView::Empty { live } => {
-                div().text_sm().text_color(theme.muted_foreground).child(if live { m.empty_live } else { m.empty }).into_any_element()
+                div().py(px(18.)).px(px(4.)).text_center().text_color(t.muted).child(if live { m.empty_live } else { m.empty }).into_any_element()
             }
             TranscriptView::NoneOnSlide { prev, next, next_label } => v_flex()
-                .gap_2()
-                .text_sm()
+                .py(px(18.))
+                .px(px(4.))
+                .gap(px(10.))
+                .items_center()
+                .text_color(t.muted)
+                .child(h_flex().gap(px(6.)).child(slide_chip(focused, false, cx)).child(if live { m.nothing_on_slide_yet } else { m.nothing_on_slide }))
                 .child(
                     h_flex()
-                        .gap_1()
-                        .child(slide_chip(focused, cx))
-                        .child(div().text_color(theme.muted_foreground).child(if live { m.nothing_on_slide_yet } else { m.nothing_on_slide })),
-                )
-                .child(
-                    h_flex()
-                        .gap_1()
+                        .w_full()
+                        .justify_between()
+                        .gap(px(8.))
                         .child(
-                            Button::new("rec-prev-slide")
-                                .xsmall()
-                                .ghost()
-                                .icon(IconName::ChevronLeft)
-                                .label(format!("p.{}", focused.saturating_sub(1).max(1)))
-                                .disabled(prev.is_none())
-                                .on_click(cx.listener(move |_, _, _, cx| {
-                                    if let Some(p) = prev {
-                                        cx.emit(RecordingsPanelEvent::GoTo(p));
-                                    }
-                                })),
+                            ui::small_button("rec-prev-slide", Some(IconName::ChevronLeft), Some(format!("p.{}", focused.saturating_sub(1).max(1)).into()), BtnTone::Plain, prev.is_some(), &t)
+                                .when_some(prev, |b, p| b.on_click(cx.listener(move |_, _, _, cx| cx.emit(RecordingsPanelEvent::GoTo(p))))),
                         )
                         .child(
-                            Button::new("rec-next-slide")
-                                .xsmall()
-                                .ghost()
-                                .label(format!("p.{next_label}"))
-                                .icon(IconName::ChevronRight)
-                                .disabled(next.is_none())
-                                .on_click(cx.listener(move |_, _, _, cx| {
-                                    if let Some(n) = next {
-                                        cx.emit(RecordingsPanelEvent::GoTo(n));
-                                    }
-                                })),
+                            ui::small_button("rec-next-slide", None, Some(format!("p.{next_label}").into()), BtnTone::Plain, next.is_some(), &t)
+                                .child(Icon::new(IconName::ChevronRight).size(px(14.)))
+                                .when_some(next, |b, n| b.on_click(cx.listener(move |_, _, _, cx| cx.emit(RecordingsPanelEvent::GoTo(n))))),
                         ),
                 )
                 .into_any_element(),
             TranscriptView::Groups(groups) => v_flex()
-                .gap_3()
+                .gap(px(10.))
                 .children(groups.into_iter().enumerate().map(|(gi, g)| {
                     let start = g.start;
+                    let (hover_bg, hover_fg) = (t.surface_2, t.text);
                     let head = h_flex()
-                        .gap_2()
+                        .gap(px(8.))
+                        .mb(px(2.))
+                        .py(px(2.))
                         .child(match g.slide {
                             Some(slide) => div()
                                 .id(("rec-group-slide", gi))
                                 .cursor(CursorStyle::PointingHand)
-                                .child(slide_chip(slide, cx))
-                                .tooltip(|window, cx| Tooltip::new(es_i18n::msg().recording.transcript.go_to_slide).build(window, cx))
+                                .child(slide_chip(slide, slide == focused, cx))
+                                .tooltip(ui::tip(m.go_to_slide))
                                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(RecordingsPanelEvent::GoTo(slide))))
                                 .into_any_element(),
                             None => div()
                                 .id(("rec-group-off", gi))
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
+                                .px(px(8.))
+                                .py(px(1.))
+                                .rounded_full()
+                                .bg(t.surface_3)
+                                .text_color(t.muted)
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::BOLD)
                                 .child(m.off_slide)
-                                .tooltip(|window, cx| Tooltip::new(es_i18n::msg().recording.transcript.off_slide_title).build(window, cx))
+                                .tooltip(ui::tip(m.off_slide_title))
                                 .into_any_element(),
                         })
                         .child(
                             h_flex()
                                 .id(("rec-group-time", gi))
-                                .gap_0p5()
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
+                                .gap(px(2.))
+                                .px(px(4.))
+                                .py(px(2.))
+                                .rounded(px(4.))
+                                .text_size(px(11.))
+                                .text_color(t.muted)
                                 .cursor(CursorStyle::PointingHand)
-                                .child(Icon::new(IconName::Play).xsmall())
+                                .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                                .child(Icon::new(IconName::Play).size(px(11.)))
                                 .child(format_clock(start))
                                 .on_click(cx.listener(move |this, _, window, cx| this.play_from(start, window, cx))),
                         );
                     let lines = g.segments.into_iter().map(|s| self.render_line(s, markers, can_mark, cx));
-                    v_flex()
-                        .gap_1()
-                        .when(g.slide == Some(focused), |b| b.pl_2().border_l_2().border_color(theme.primary))
-                        .child(head)
-                        .children(lines)
+                    v_flex().child(head).children(lines)
                 }))
                 .into_any_element(),
         }
     }
 
+    /// `.tr-seg`: a line's time and text (a click plays from it), its marker, and — under the pointer or while it
+    /// plays — "여기부터 p.N" and its menu.
     fn render_line(&self, s: &TranscriptSegment, markers: &[AlignmentMarker], can_mark: bool, cx: &mut Context<Self>) -> AnyElement {
         let m = &es_i18n::msg().recording;
-        let theme = cx.theme().clone();
+        let t = tokens(cx);
         let focused = self.focused;
         let marks = line_marks(markers, s, focused);
         let start = s.start;
@@ -1252,33 +1305,44 @@ impl RecordingsPanel {
             };
             h_flex()
                 .id(("rec-line-marker", s.id as usize))
-                .gap_0p5()
-                .px_1()
-                .rounded_sm()
-                .bg(theme.accent)
-                .text_xs()
-                .child(Icon::new(IconName::MapPin).xsmall())
+                .flex_none()
+                .gap(px(2.))
+                .px(px(6.))
+                .rounded_full()
+                .bg(t.warn_soft)
+                .text_color(t.warn)
+                .text_size(px(11.))
+                .font_weight(FontWeight::BOLD)
+                .child(Icon::new(IconName::MapPin).size(px(11.)))
                 .child(mk.slide.map_or_else(|| m.transcript.marker_off.to_string(), |n| format!("p.{n}")))
-                .tooltip(move |window, cx| Tooltip::new((es_i18n::msg().recording.transcript.marker_title)(&label)).build(window, cx))
+                .tooltip(ui::tip((m.transcript.marker_title)(&label)))
         });
         let active = self.active == Some(s.id);
         let bounds = self.active_bounds.clone();
+        let group: SharedString = format!("rec-seg-{}", s.id).into();
         let main = h_flex()
             .id(("rec-line", s.id as usize))
             .flex_1()
             .min_w_0()
-            .gap_2()
+            .gap(px(8.))
             .items_start()
-            .rounded_sm()
+            .px(px(6.))
+            .py(px(3.))
             .when(active, |row| {
-                row.relative().bg(theme.accent).child(
-                    canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {}).absolute().top_0().left_0().size_full(),
-                )
+                row.relative().child(canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
             })
             .cursor(CursorStyle::PointingHand)
-            .child(div().flex_none().w(px(44.)).text_xs().text_color(theme.muted_foreground).child(format_clock(start)))
-            .child(h_flex().flex_1().min_w_0().flex_wrap().gap_1().children(chip).child(div().text_sm().child(s.text.clone())))
-            .tooltip(move |window, cx| Tooltip::new((es_i18n::msg().recording.transcript.play_from)(&format_clock(start))).build(window, cx))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(38.))
+                    .pt(px(3.))
+                    .text_size(px(11.))
+                    .map(|d| if active { d.text_color(t.accent).font_weight(FontWeight::BOLD) } else { d.text_color(t.muted) })
+                    .child(format_clock(start)),
+            )
+            .child(h_flex().flex_1().min_w_0().flex_wrap().gap(px(5.)).children(chip).child(div().text_size(px(13.5)).line_height(px(21.6)).text_color(t.text).child(s.text.clone())))
+            .tooltip(ui::tip((m.transcript.play_from)(&format_clock(start))))
             .on_click(cx.listener(move |this, _, window, cx| this.play_from(start, window, cx)));
         let actions = can_mark.then(|| {
             let panel = cx.entity().downgrade();
@@ -1305,16 +1369,30 @@ impl RecordingsPanel {
                 }
                 menu
             };
+            let warn = t.warn;
             h_flex()
                 .flex_none()
-                .gap_0p5()
+                .gap(px(2.))
+                .pt(px(2.))
+                .pr(px(2.))
+                .when(!active, |a| a.invisible().group_hover(group.clone(), |s| s.visible()))
                 .when(marks.mark_here, |row| {
                     row.child(
-                        Button::new(("rec-mark", s.id as usize))
-                            .xsmall()
-                            .ghost()
-                            .label((m.markers.from_slide)(focused))
-                            .tooltip((m.transcript.mark_title)(focused))
+                        div()
+                            .id(("rec-mark", s.id as usize))
+                            .px(px(6.))
+                            .py(px(2.))
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(t.border)
+                            .bg(t.surface)
+                            .text_color(t.warn)
+                            .text_size(px(11.))
+                            .whitespace_nowrap()
+                            .cursor_pointer()
+                            .hover(move |s| s.border_color(warn))
+                            .child((m.markers.from_slide)(focused))
+                            .tooltip(ui::tip((m.transcript.mark_title)(focused)))
                             .on_click(cx.listener(move |this, _, window, cx| this.mark(MarkerAction::Add { t: start, slide: Some(focused) }, window, cx))),
                     )
                 })
@@ -1327,25 +1405,43 @@ impl RecordingsPanel {
                         .dropdown_menu(menu),
                 )
         });
-        h_flex().w_full().gap_1().items_start().child(main).children(actions).into_any_element()
+        let hover = t.surface_2;
+        h_flex()
+            .id(("rec-seg", s.id as usize))
+            .group(group.clone())
+            .w_full()
+            .items_start()
+            .rounded(px(7.))
+            .map(|row| if active { row.bg(t.accent_soft) } else { row.hover(move |s| s.bg(hover)) })
+            .child(main)
+            .children(actions)
+            .into_any_element()
     }
 }
 
 impl Render for RecordingsPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = tokens(cx);
         let selected = self.selected(cx);
         let list = self.render_list(selected.as_ref().map(|s| s.id.as_str()), cx);
         let detail = selected.as_ref().map(|info| self.render_detail(info, window, cx));
         let notice = self.asr.read(cx).render_notice(cx);
         let uploads = self.render_uploads(cx);
-        v_flex()
-            .size_full()
-            .child(self.render_toolbar(cx))
-            .when(self.settings_open, |p| p.child(div().flex_none().px_3().pb_2().child(self.asr.clone())))
-            .children(notice.map(|n| div().flex_none().px_3().pb_2().child(n)))
+        // `.rec-top`: the settings, the notice, the uploads and the list, scrolled together under the toolbar.
+        let top = v_flex()
+            .id("rec-list")
+            .flex_none()
+            .max_h(relative(if selected.is_some() { 0.46 } else { 1. }))
+            .overflow_y_scroll()
+            .pt(px(10.))
+            .pb(px(10.))
+            .px(px(12.))
+            .gap(px(8.))
+            .when(self.settings_open, |p| p.child(self.asr.clone()))
+            .children(notice)
             .children(uploads)
-            .child(div().id("rec-list").flex_none().max_h(relative(0.4)).overflow_y_scroll().pb_2().child(list))
-            .children(detail.map(|d| div().flex_1().min_h_0().child(d)))
+            .child(list);
+        v_flex().size_full().bg(t.surface).child(self.render_toolbar(cx)).child(top).children(detail.map(|d| div().flex_1().min_h_0().child(d)))
     }
 }
 
@@ -1392,36 +1488,53 @@ fn status_badge(info: &RecordingInfo, cx: &App) -> AnyElement {
     badge(text, s.tone, icon, title, SharedString::from(format!("rec-status-{}", info.id)), cx)
 }
 
+/// `.rec-badge`: a status or alignment pill in its tone's soft color.
 fn badge(text: String, tone: Tone, icon: Option<IconName>, title: Option<String>, id: impl Into<ElementId>, cx: &App) -> AnyElement {
-    let theme = cx.theme();
-    let color = match tone {
-        Tone::Live | Tone::Error => theme.danger,
-        Tone::Running => theme.info,
-        Tone::Ok => theme.success,
-        Tone::Warn => theme.warning,
-        Tone::Muted => theme.muted_foreground,
+    let t = tokens(cx);
+    let extra = ui::extra(cx);
+    let (bg, fg) = match tone {
+        Tone::Live => (extra.rec_soft, extra.rec),
+        Tone::Error => (t.danger_soft, t.danger),
+        Tone::Running => (t.accent_soft, t.accent),
+        Tone::Ok => (t.ok_soft, t.ok),
+        Tone::Warn => (t.warn_soft, t.warn),
+        Tone::Muted => (t.surface_3, t.text_2),
     };
     h_flex()
         .id(id)
-        .gap_0p5()
-        .px_1p5()
-        .rounded_sm()
-        .border_1()
-        .border_color(color.opacity(0.4))
-        .text_xs()
-        .text_color(color)
-        .children(icon.map(|i| Icon::new(i).xsmall()))
+        .flex_none()
+        .gap(px(3.))
+        .px(px(8.))
+        .py(px(1.))
+        .rounded_full()
+        .bg(bg)
+        .text_color(fg)
+        .text_size(px(11.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .whitespace_nowrap()
+        .children(icon.map(|i| Icon::new(i).size(px(12.))))
         .child(text)
-        .when_some(title, |b, t| b.tooltip(move |window, cx| Tooltip::new(t.clone()).build(window, cx)))
+        .when_some(title, |b, title| b.tooltip(ui::tip(title)))
         .into_any_element()
 }
 
-fn slide_chip(slide: u32, cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    div().px_1p5().rounded_sm().bg(theme.secondary).text_xs().font_weight(FontWeight::MEDIUM).child(format!("p.{slide}"))
+/// `.slide-chip` (static); `on` fills it with the accent (the focused slide's group).
+fn slide_chip(slide: u32, on: bool, cx: &App) -> Div {
+    let t = tokens(cx);
+    div()
+        .flex_none()
+        .px(px(7.))
+        .rounded_full()
+        .border_1()
+        .map(|c| if on { c.border_color(t.accent).bg(t.accent).text_color(t.accent_contrast) } else { c.border_color(t.border).bg(t.surface_2).text_color(t.accent) })
+        .text_size(px(11.))
+        .line_height(px(17.6))
+        .font_weight(FontWeight::BOLD)
+        .child(format!("p.{slide}"))
 }
 
+/// `.progress`: a 6px track with the accent fill.
 fn progress_bar(fraction: f64, cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    div().w_full().h(px(3.)).rounded_full().bg(theme.muted).child(div().h_full().rounded_full().w(relative(fraction.clamp(0., 1.) as f32)).bg(theme.primary))
+    let t = tokens(cx);
+    div().w_full().h(px(6.)).rounded_full().bg(t.surface_3).overflow_hidden().child(div().h_full().rounded_full().w(relative(fraction.clamp(0., 1.) as f32)).bg(t.accent))
 }
