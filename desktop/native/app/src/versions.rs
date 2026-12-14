@@ -11,10 +11,10 @@ use std::time::Duration;
 use es_api::{ApiError, Client, DocMeta, VersionPlan, slide_path};
 use es_core::versions::{PlanView, old_to_new_of, plan_view, remap_remembered};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants};
+use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::dialog::DialogId;
 use gpui_kit::component::progress::Progress;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -25,7 +25,8 @@ const POLL: Duration = Duration::from_millis(800);
 const DIALOG_WIDTH: f32 = 640.;
 /// A changed slide's two thumbnails, and the new / removed ones.
 const CHANGE_THUMB: f32 = 128.;
-const GRID_THUMB: f32 = 110.;
+/// The web's .version-grid: four columns of 142 px in the 600 px body.
+const GRID_THUMB: f32 = 142.;
 
 pub enum Phase {
     Uploading,
@@ -208,17 +209,10 @@ impl NewVersion {
 
     fn render_plan(&self, view: &PlanView, created_at: &str, cx: &App) -> impl IntoElement {
         let (m, theme) = (&es_i18n::msg().versions, cx.theme());
-        let chip = |text: String, color: Option<Hsla>| {
-            div()
-                .px_2p5()
-                .rounded_full()
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .map(|c| match color {
-                    Some(color) => c.bg(color.opacity(0.14)).text_color(color),
-                    None => c.bg(theme.secondary).text_color(theme.secondary_foreground),
-                })
-                .child(text)
+        let t = crate::palette::tokens(cx);
+        // The web's .version-chip: the count of each kind in its soft color.
+        let chip = |text: String, bg: Hsla, fg: Hsla| {
+            div().px(px(10.)).py(px(1.)).rounded_full().bg(bg).text_color(fg).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).child(text)
         };
         let ratio = if self.doc.aspect_ratio > 0. { self.doc.aspect_ratio as f32 } else { 16. / 9. };
         let thumb = |url: String, width: f32, faded: bool| {
@@ -226,18 +220,18 @@ impl NewVersion {
                 .flex_none()
                 .w(px(width))
                 .h(px((width / ratio).round()))
-                .rounded_md()
+                .rounded(px(6.))
                 .overflow_hidden()
                 .border_1()
-                .border_color(theme.border)
-                .bg(theme.muted)
+                .border_color(t.border)
+                .bg(gpui::white())
                 .when(faded, |t| t.opacity(0.6))
                 .child(img(self.client.url(&url)).size_full().object_fit(ObjectFit::Contain))
         };
         let old = |n: u32, width: f32, faded: bool| thumb(slide_path::thumb(&self.doc.id, self.doc.deck_rev.unwrap_or(0), n), width, faded);
         let new = |n: u32, width: f32| thumb(slide_path::next_thumb(&self.doc.id, n, created_at), width, false);
-        let caption = |n: u32| div().text_xs().text_color(theme.muted_foreground).child((m.page)(n));
-        let heading = |text: &'static str| div().text_sm().font_weight(FontWeight::BOLD).child(text);
+        let caption = |n: u32| div().text_size(px(12.)).text_color(t.muted).child((m.page)(n));
+        let heading = |text: &'static str| div().text_size(px(13.)).font_weight(FontWeight::BOLD).child(text);
         let grid = |slides: &[u32], removed: bool| {
             h_flex().flex_wrap().gap_2p5().items_start().children(slides.iter().map(|n| {
                 let image = if removed { old(*n, GRID_THUMB, true) } else { new(*n, GRID_THUMB) };
@@ -257,10 +251,10 @@ impl NewVersion {
                 h_flex()
                     .flex_wrap()
                     .gap_1p5()
-                    .child(chip((m.same)(view.counts.same), None))
-                    .child(chip((m.changed)(view.counts.changed), Some(theme.warning)))
-                    .child(chip((m.added)(view.counts.added), Some(theme.success)))
-                    .child(chip((m.removed)(view.counts.removed), Some(theme.danger))),
+                    .child(chip((m.same)(view.counts.same), t.surface_2, t.text_2))
+                    .child(chip((m.changed)(view.counts.changed), t.warn_soft, t.warn))
+                    .child(chip((m.added)(view.counts.added), t.ok_soft, t.ok))
+                    .child(chip((m.removed)(view.counts.removed), t.danger_soft, t.danger)),
             )
             .when(view.unrelated, |c| {
                 c.child(
@@ -314,13 +308,14 @@ impl Render for NewVersion {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (m, common) = (&es_i18n::msg().versions, &es_i18n::msg().common);
         let theme = cx.theme().clone();
+        let t = crate::palette::tokens(cx);
         let failed = matches!(self.phase, Phase::Failed(_));
         let ready = matches!(self.phase, Phase::Ready { .. });
         v_flex()
             .gap_3()
             .child(
                 div()
-                    .text_xs()
+                    .text_size(px(12.5))
                     .text_color(theme.muted_foreground)
                     .whitespace_nowrap()
                     .overflow_hidden()
@@ -336,19 +331,42 @@ impl Render for NewVersion {
                     .justify_end()
                     .gap_2()
                     .child(
-                        Button::new("version-cancel")
-                            .ghost()
-                            .label(if failed { common.close } else { common.cancel })
-                            .disabled(self.applying)
-                            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
+                        // The web's .ghost-btn.
+                        h_flex()
+                            .id("version-cancel")
+                            .h(px(30.))
+                            .px(px(10.))
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(t.border)
+                            .bg(t.surface)
+                            .text_size(px(13.))
+                            .child(if failed { common.close } else { common.cancel })
+                            .when(self.applying, |b| b.opacity(0.5))
+                            .when(!self.applying, |b| {
+                                b.cursor_pointer()
+                                    .hover(move |s| s.bg(t.surface_2).border_color(t.border_strong))
+                                    .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)))
+                            }),
                     )
                     .when(!failed, |c| {
+                        let enabled = ready && !self.applying;
                         c.child(
-                            Button::new("version-apply")
-                                .primary()
-                                .label(if self.applying { m.applying } else { m.apply })
-                                .disabled(!ready || self.applying)
-                                .on_click(cx.listener(|this, _, window, cx| this.apply(window, cx))),
+                            // The web's .primary-btn.
+                            h_flex()
+                                .id("version-apply")
+                                .h(px(35.))
+                                .px(px(16.))
+                                .rounded(px(8.))
+                                .bg(t.accent)
+                                .text_color(t.accent_contrast)
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(if self.applying { m.applying } else { m.apply })
+                                .when(!enabled, |b| b.opacity(0.5))
+                                .when(enabled, |b| {
+                                    b.cursor_pointer().hover(move |s| s.bg(t.accent_strong)).on_click(cx.listener(|this, _, window, cx| this.apply(window, cx)))
+                                }),
                         )
                     }),
             )
@@ -404,8 +422,13 @@ impl Workspace {
         let content = dialog.clone();
         let id = window.open_dialog(cx, move |d, _, _| {
             let closed = content.clone();
+            // The web's .version-dialog: no ×, 20 px around (16 under the buttons).
             d.title(es_i18n::msg().versions.title)
+                .close_button(false)
                 .w(px(DIALOG_WIDTH))
+                .px(px(20.))
+                .pt(px(20.))
+                .pb(px(16.))
                 .child(content.clone())
                 .on_close(move |_, _, cx| closed.update(cx, |d, cx| d.cancel(cx)))
         });
