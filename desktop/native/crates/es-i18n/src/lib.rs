@@ -1530,6 +1530,8 @@ pub struct Chat {
 
 pub struct Settings {
     pub title: &'static str,
+    /// The head's ×.
+    pub close_title: &'static str,
     pub open: &'static str,
     pub display: &'static str,
     pub study: &'static str,
@@ -1587,7 +1589,7 @@ pub struct Settings {
     pub shortcuts: &'static str,
     pub shortcuts_hint: &'static str,
     /// What each shortcut does, in the order the dialog lists them.
-    pub keys: [&'static str; 10],
+    pub keys: [&'static str; 14],
 }
 
 pub struct Digest {

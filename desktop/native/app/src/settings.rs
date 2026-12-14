@@ -1,5 +1,5 @@
-//! 설정 (⌘,; the web client's SettingsDialog.tsx, the desktop parts of the Tauri chooser's "앱 설정"): a list of
-//! sections and the chosen one. 화면 — the theme. 공부 — the LLM of new chats and digests (the connected server's
+//! 설정 (⌘,; the web client's SettingsDialog.tsx, the desktop parts of the Tauri chooser's "앱 설정"): its head, a
+//! list of the sections and the sections on one scrolling page (the list goes to one and follows the scroll). 화면 — the theme. 공부 — the LLM of new chats and digests (the connected server's
 //! providers). 데스크톱 앱 — the connection (what opens at launch, 연결 대상 바꾸기) and, on this computer's server,
 //! 다른 기기에서 접속: the switch and 접속 코드 새로 만들기 restart the server (after a question), the addresses and the
 //! code (shown on demand) once it runs shared. 정보 — the versions, the library folder, the shortcuts.
@@ -13,7 +13,8 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::radio::Radio;
-use gpui_kit::component::{ActiveTheme, Disableable, Sizable, WindowExt, h_flex, v_flex};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -25,7 +26,8 @@ use crate::{ChangeConnection, VERSION};
 pub fn open(app: Option<Entity<EasyStudy>>, ws: Option<Entity<Workspace>>, window: &mut Window, cx: &mut App) -> Entity<SettingsView> {
     let view = cx.new(|cx| SettingsView::new(app, ws, cx));
     let shown = view.clone();
-    window.open_dialog(cx, move |d, _, _| d.title(es_i18n::msg().settings.title).w(px(780.)).child(shown.clone()));
+    // The web's .settings-dialog: 760 wide, its own head (설정, ×) over the list and the sections.
+    window.open_dialog(cx, move |d, _, _| d.close_button(false).p_0().w(px(760.)).child(shown.clone()));
     view
 }
 
@@ -42,7 +44,11 @@ pub struct SettingsView {
     /// The app (None in the UI tests, which have the workspace alone: 화면 and 데스크톱 앱 then show little).
     app: Option<WeakEntity<EasyStudy>>,
     ws: Option<WeakEntity<Workspace>>,
+    /// The section the list shows as current: the one chosen, then the one scrolled to (the web's onScroll).
     pub section: Section,
+    /// A section chosen in the list, brought to the top at the next frame.
+    jump: Option<Section>,
+    scroll: ScrollHandle,
     /// The access code, once 보기 was clicked (read from the library's .auth.json then).
     code: Option<String>,
     /// 녹음's speech-recognition settings (made when the section is first shown).
@@ -60,7 +66,55 @@ impl SettingsView {
         if let Some(ws) = &connection {
             subs.push(cx.observe(ws, |_, _, cx| cx.notify()));
         }
-        SettingsView { app: app.map(|a| a.downgrade()), ws: connection.map(|w| w.downgrade()), section: Section::Display, code: None, asr: None, _subs: subs }
+        SettingsView {
+            app: app.map(|a| a.downgrade()),
+            ws: connection.map(|w| w.downgrade()),
+            section: Section::Display,
+            jump: None,
+            scroll: ScrollHandle::new(),
+            code: None,
+            asr: None,
+            _subs: subs,
+        }
+    }
+
+    /// The sections, in the list's order (녹음 needs a connection's workspace, 데스크톱 앱 the app: the UI tests have
+    /// the workspace alone).
+    fn sections(&self) -> Vec<Section> {
+        let mut all = vec![Section::Display, Section::Study];
+        if self.ws.is_some() {
+            all.push(Section::Recording);
+        }
+        if self.app.is_some() {
+            all.push(Section::Desktop);
+        }
+        all.push(Section::About);
+        all
+    }
+
+    /// Scrolls to `section` (the list, or the app menu while the dialog is open).
+    pub fn show(&mut self, section: Section, cx: &mut Context<Self>) {
+        self.section = section;
+        self.jump = Some(section);
+        cx.notify();
+    }
+
+    /// The list follows the scrolling: the last section whose title is near the top (the last one at the very end).
+    fn follow_scroll(&mut self) {
+        let sections = self.sections();
+        let (top, offset, max) = (self.scroll.bounds().top(), self.scroll.offset().y, self.scroll.max_offset().y);
+        if max > px(0.) && -offset >= max - px(2.) {
+            self.section = *sections.last().unwrap();
+            return;
+        }
+        let mut current = sections[0];
+        for (i, s) in sections.iter().enumerate() {
+            // (A child's bounds are where it would be unscrolled.)
+            if self.scroll.bounds_for_item(i).is_some_and(|b| b.top() + offset - top <= px(48.)) {
+                current = *s;
+            }
+        }
+        self.section = current;
     }
 
     fn app(&self) -> Option<Entity<EasyStudy>> {
@@ -104,41 +158,43 @@ impl SettingsView {
         });
     }
 
-    /// The web's .settings-nav: a gray column, the chosen section in the accent's soft color.
+    /// The web's .settings-nav: a gray column at the left edge, the current section in the accent's soft color.
     fn nav(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let m = &es_i18n::msg().settings;
         let t = crate::palette::tokens(cx);
-        let item = |id: &'static str, section: Section, label: &'static str, cx: &mut Context<Self>| {
-            let on = self.section == section;
-            let hover = t.surface_3;
-            div()
-                .id(id)
-                .px(px(14.))
-                .py(px(8.))
-                .rounded(px(8.))
-                .text_size(px(14.))
-                .cursor(CursorStyle::PointingHand)
-                .when(on, |d| d.bg(t.accent_soft).text_color(t.accent).font_weight(FontWeight::SEMIBOLD))
-                .when(!on, |d| d.text_color(t.text_2).hover(move |s| s.bg(hover)))
-                .child(label)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.section = section;
-                    cx.notify();
-                }))
+        let title = |s: Section| match s {
+            Section::Display => ("settings-display", m.display),
+            Section::Study => ("settings-study", m.study),
+            Section::Recording => ("settings-recording", m.recording),
+            Section::Desktop => ("settings-desktop", m.desktop),
+            Section::About => ("settings-about", m.about),
         };
         v_flex()
             .flex_none()
             .w(px(160.))
             .h_full()
-            .gap(px(4.))
-            .p(px(8.))
-            .rounded(px(10.))
+            .gap(px(2.))
+            .px(px(8.))
+            .py(px(12.))
+            .border_r_1()
+            .border_color(t.border)
             .bg(t.surface_2)
-            .child(item("settings-display", Section::Display, m.display, cx))
-            .child(item("settings-study", Section::Study, m.study, cx))
-            .when(self.ws.is_some(), |nav| nav.child(item("settings-recording", Section::Recording, m.recording, cx)))
-            .child(item("settings-desktop", Section::Desktop, m.desktop, cx))
-            .child(item("settings-about", Section::About, m.about, cx))
+            .children(self.sections().into_iter().map(|section| {
+                let (id, label) = title(section);
+                let on = self.section == section;
+                let hover = t.surface_3;
+                div()
+                    .id(id)
+                    .px(px(10.))
+                    .py(px(7.))
+                    .rounded(px(8.))
+                    .text_size(px(13.5))
+                    .cursor(CursorStyle::PointingHand)
+                    .when(on, |d| d.bg(t.accent_soft).text_color(t.accent).font_weight(FontWeight::SEMIBOLD))
+                    .when(!on, |d| d.text_color(t.text_2).hover(move |s| s.bg(hover)))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, _, cx| this.show(section, cx)))
+            }))
     }
 
     /// 녹음: the speech-recognition settings of the connected server (kept on this device), and the notice before the
@@ -218,7 +274,7 @@ impl SettingsView {
         v_flex()
             .gap(px(14.))
             .child(heading(m.display, cx))
-            .child(h_flex().gap(px(12.)).child(label(m.theme)).child(segmented))
+            .child(h_flex().gap(px(12.)).child(label(m.theme, cx)).child(segmented))
             .child(hint(m.theme_hint, cx))
             .child(hint(m.language_hint, cx))
             .into_any_element()
@@ -271,7 +327,7 @@ impl SettingsView {
                 let _ = target.update(cx, |w, cx| w.set_question_markers(on, cx));
             });
             body = body
-                .child(v_flex().gap(px(8.)).child(h_flex().gap(px(12.)).child(label(m.neighbors)).child(select)).child(hint(m.neighbors_hint, cx)))
+                .child(v_flex().gap(px(8.)).child(h_flex().gap(px(12.)).child(label(m.neighbors, cx)).child(select)).child(hint(m.neighbors_hint, cx)))
                 .child(field(m.annotations, Some(m.memos_to_tutor_hint), memos, cx))
                 .child(v_flex().gap_1().child(markers).child(hint(m.question_markers_hint, cx)));
         }
@@ -472,46 +528,116 @@ impl SettingsView {
 }
 
 /// The keys of es_i18n Settings::keys, in the same order.
-fn shortcut_keys() -> [&'static str; 10] {
-    if cfg!(target_os = "macos") {
-        ["↓ · J · PageDown", "↑ · K · PageUp", "⌘= · ⌘- · ⌘0", "Esc", "⌘Z", "⇧⌘Z", "Delete", "⌘K", "⌘,", "⇧⌘K"]
+fn shortcut_keys() -> [&'static str; 14] {
+    let common = ["↓ · J · PageDown", "↑ · K · PageUp", "Home · End", "/", "Enter"];
+    let rest = if cfg!(target_os = "macos") {
+        ["⇧Enter", "⌘= · ⌘- · ⌘0", "Esc", "⌘Z", "⇧⌘Z", "Delete", "⌘K", "⌘,", "⇧⌘K"]
     } else {
-        ["↓ · J · PageDown", "↑ · K · PageUp", "Ctrl+= · Ctrl+- · Ctrl+0", "Esc", "Ctrl+Z", "Ctrl+Y", "Delete", "Ctrl+K", "Ctrl+,", "Ctrl+Shift+K"]
-    }
+        ["Shift+Enter", "Ctrl+= · Ctrl+- · Ctrl+0", "Esc", "Ctrl+Z", "Ctrl+Y", "Delete", "Ctrl+K", "Ctrl+,", "Ctrl+Shift+K"]
+    };
+    let mut all = [""; 14];
+    all[..5].copy_from_slice(&common);
+    all[5..].copy_from_slice(&rest);
+    all
 }
 
 /// A setting: its name, what it does, the control.
 fn field(name: &'static str, about: Option<&'static str>, control: impl IntoElement, cx: &App) -> impl IntoElement {
-    v_flex().gap(px(8.)).child(label(name)).child(control).children(about.map(|a| hint(a, cx)))
+    v_flex().gap(px(8.)).child(label(name, cx)).child(control).children(about.map(|a| hint(a, cx)))
 }
 
 /// A setting's name (the web's .settings-label).
-fn label(text: &'static str) -> Div {
-    div().flex_none().text_size(px(14.5)).font_weight(FontWeight::SEMIBOLD).child(text)
+fn label(text: &'static str, cx: &App) -> Div {
+    div().flex_none().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(crate::palette::tokens(cx).text_2).child(text)
 }
 
-/// A section's title at the top of its page (the web's h3).
+/// A section's title (the web's .settings-section-title: an h3 of 15 px).
 fn heading(text: &'static str, cx: &App) -> Div {
-    div().text_size(px(17.)).font_weight(FontWeight::BOLD).text_color(crate::palette::tokens(cx).text).child(text)
+    div().text_size(px(15.)).font_weight(FontWeight::BOLD).text_color(crate::palette::tokens(cx).text).child(text)
 }
 
 fn hint(text: &'static str, cx: &App) -> Div {
-    div().text_size(px(13.)).line_height(px(20.)).text_color(crate::palette::tokens(cx).muted).child(text)
+    div().text_size(px(12.5)).line_height(px(19.)).text_color(crate::palette::tokens(cx).muted).child(text)
 }
 
 impl Render for SettingsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = match self.section {
-            Section::Display => self.display(cx),
-            Section::Study => self.study(cx),
-            Section::Recording => self.recording(cx),
-            Section::Desktop => self.desktop(cx),
-            Section::About => self.about(cx),
-        };
-        h_flex()
-            .items_start()
-            .h(px(520.))
-            .child(self.nav(cx))
-            .child(div().id("settings-content").flex_1().min_w_0().h_full().pl(px(28.)).pr(px(8.)).pt(px(6.)).overflow_y_scroll().child(content))
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let sections = self.sections();
+        match self.jump.take() {
+            Some(section) => {
+                if let Some(i) = sections.iter().position(|s| *s == section) {
+                    self.scroll.scroll_to_top_of_item(i);
+                }
+            }
+            None => self.follow_scroll(),
+        }
+        let t = crate::palette::tokens(cx);
+        let last = sections.len() - 1;
+        let blocks: Vec<AnyElement> = sections
+            .iter()
+            .enumerate()
+            .map(|(i, section)| {
+                let content = match section {
+                    Section::Display => self.display(cx),
+                    Section::Study => self.study(cx),
+                    Section::Recording => self.recording(cx),
+                    Section::Desktop => self.desktop(cx),
+                    Section::About => self.about(cx),
+                };
+                // .settings-section: 18 px above, 20 below, a line between.
+                div().pt(px(18.)).pb(px(20.)).when(i < last, |d| d.border_b_1().border_color(t.border)).child(content).into_any_element()
+            })
+            .collect();
+        // The web's height: min(680 px, the window less 48).
+        let height = (f32::from(window.viewport_size().height) - 48.).clamp(320., 680.);
+        let (hover_bg, hover_border) = (t.surface_2, t.border_strong);
+        v_flex()
+            .h(px(height))
+            .child(
+                // .settings-head: 설정 and its × (Esc closes it too).
+                h_flex()
+                    .flex_none()
+                    .gap(px(8.))
+                    .pt(px(10.))
+                    .pb(px(10.))
+                    .pl(px(20.))
+                    .pr(px(12.))
+                    .border_b_1()
+                    .border_color(t.border)
+                    .child(div().flex_1().text_size(px(16.)).font_weight(FontWeight::BOLD).child(es_i18n::msg().settings.title))
+                    .child(
+                        h_flex()
+                            .id("settings-close")
+                            .flex_none()
+                            .justify_center()
+                            .size(px(30.))
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(t.border)
+                            .bg(t.surface)
+                            .text_color(t.text)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover_bg).border_color(hover_border))
+                            .child(Icon::new(IconName::Close).size(px(16.)))
+                            .tooltip(crate::notes::ui::tip(es_i18n::msg().settings.close_title))
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    ),
+            )
+            .child(
+                h_flex().flex_1().min_h_0().items_start().child(self.nav(cx)).child(
+                    div()
+                        .id("settings-content")
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .px(px(24.))
+                        .pb(px(24.))
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
+                        .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
+                        .children(blocks),
+                ),
+            )
+            .rounded_b(px(14.))
     }
 }

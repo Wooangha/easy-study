@@ -43,7 +43,10 @@ const ABOVE: f32 = 89.;
 /// The toolbar's width besides the tools and the hint: its padding, the page box, ⋯ 필기, − 맞춤 + and the gaps.
 const TOOLBAR_FIXED: f32 = 24. + 80. + 10. + 10. + 62. + 10. + 10. + 112.;
 
-actions!(viewer, [NextSlide, PrevSlide, ZoomIn, ZoomOut, ZoomFit, UndoAnnotation, RedoAnnotation, DeleteSelected, Cancel, FocusComposer]);
+actions!(
+    viewer,
+    [NextSlide, PrevSlide, FirstSlide, LastSlide, ZoomIn, ZoomOut, ZoomFit, UndoAnnotation, RedoAnnotation, DeleteSelected, Cancel, FocusComposer]
+);
 
 pub fn bind_keys(cx: &mut App) {
     let ctx = Some("Viewer");
@@ -54,6 +57,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("k", PrevSlide, ctx),
         KeyBinding::new("up", PrevSlide, ctx),
         KeyBinding::new("pageup", PrevSlide, ctx),
+        KeyBinding::new("home", FirstSlide, ctx),
+        KeyBinding::new("end", LastSlide, ctx),
         KeyBinding::new("escape", Cancel, ctx),
         // (Typed into a text field, "/" stays text: GPUI prefers the character there.)
         KeyBinding::new("/", FocusComposer, ctx),
@@ -676,6 +681,8 @@ impl Render for Viewer {
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &NextSlide, _, cx| this.go_to(this.focused + 1, cx)))
             .on_action(cx.listener(|this, _: &PrevSlide, _, cx| this.go_to(this.focused.saturating_sub(1), cx)))
+            .on_action(cx.listener(|this, _: &FirstSlide, _, cx| this.go_to(1, cx)))
+            .on_action(cx.listener(|this, _: &LastSlide, _, cx| this.go_to(this.doc.page_count, cx)))
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.set_zoom(step_zoom(this.zoom, 1), cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.set_zoom(step_zoom(this.zoom, -1), cx)))
             .on_action(cx.listener(|this, _: &ZoomFit, _, cx| this.set_zoom(1., cx)))

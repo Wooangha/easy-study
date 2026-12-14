@@ -339,6 +339,12 @@ fn zoom(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Worksp
     press(cx, window, "k");
     cx.update(|cx| assert_eq!(viewer.read(cx).focused, last - 1, "the keys are the slides' again"));
 
+    // Home and End: the first and the last slide.
+    press(cx, window, "end");
+    cx.update(|cx| assert_eq!(viewer.read(cx).focused, last));
+    press(cx, window, "home");
+    cx.update(|cx| assert_eq!(viewer.read(cx).focused, 1));
+
     // "/" on the slides: the 채팅 tab's input takes the keys.
     press(cx, window, "/");
     let panel = cx.update(|cx| ws.read(cx).chat.clone().expect("a lecture is open"));
@@ -1114,6 +1120,7 @@ fn chat(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Worksp
         assert_eq!(n.slides.iter().map(|s| s.slide).collect::<Vec<_>>(), vec![3]);
         assert_eq!(n.slides[0].entries[0].question.text, "레지스터가 뭐야?");
     });
+    wait_for_images(cx, window);
     snapshot(cx, window, out, "notes");
 
     // 노트 파일 and COURSE.md: what the two buttons open, fetched as the app fetches them.
@@ -1682,12 +1689,12 @@ fn settings(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Wo
     use gpui_kit::component::WindowExt;
     let view = cx.update_window(window, |_, window, cx| settings::open(None, Some(ws.clone()), window, cx)).unwrap();
     cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.section = Section::Study;
-            cx.notify();
-        })
+        view.update(cx, |v, cx| v.show(Section::Study, cx))
     });
     wait_for_images(cx, window);
+    // One page of sections: 공부 scrolled to the top, and the list still says so after the scroll.
+    draw(cx, window);
+    cx.update(|cx| assert_eq!(view.read(cx).section, Section::Study));
     snapshot(cx, window, out, "settings-study");
     let providers = cx.update(|cx| ws.read(cx).health.providers.clone());
     if let Some(p) = providers.iter().find(|p| p.available && p.models.len() > 1) {
@@ -1719,18 +1726,12 @@ fn settings(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Wo
     });
     // 녹음: the server's speech recognition (the models count as installed), the settings kept on this device.
     cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.section = Section::Recording;
-            cx.notify();
-        })
+        view.update(cx, |v, cx| v.show(Section::Recording, cx))
     });
     settle(cx, window, |cx| view.read(cx).asr.as_ref().is_some_and(|a| a.read(cx).status().is_some()));
     snapshot(cx, window, out, "settings-recording");
     cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.section = Section::About;
-            cx.notify();
-        })
+        view.update(cx, |v, cx| v.show(Section::About, cx))
     });
     wait_for_images(cx, window);
     snapshot(cx, window, out, "settings-about");

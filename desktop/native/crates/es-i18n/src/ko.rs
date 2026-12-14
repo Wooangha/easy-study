@@ -761,6 +761,7 @@ pub static TEXTS: Texts = Texts {
     },
     settings: Settings {
         title: "설정",
+        close_title: "닫기 (Esc)",
         open: "설정…",
         display: "화면",
         study: "공부",
@@ -818,6 +819,10 @@ pub static TEXTS: Texts = Texts {
         keys: [
             "다음 슬라이드",
             "이전 슬라이드",
+            "첫 슬라이드 · 마지막 슬라이드",
+            "질문 입력창으로",
+            "질문 보내기",
+            "줄 바꾸기",
             "확대 · 축소 · 맞춤",
             "창 닫기 · 필기 도구 끄기 · 선택 해제",
             "필기 되돌리기",

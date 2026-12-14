@@ -808,6 +808,7 @@ pub static TEXTS: Texts = Texts {
     },
     settings: Settings {
         title: "Settings",
+        close_title: "Close (Esc)",
         open: "Settings…",
         display: "Display",
         study: "Study",
@@ -865,6 +866,10 @@ pub static TEXTS: Texts = Texts {
         keys: [
             "Next slide",
             "Previous slide",
+            "First slide · last slide",
+            "Go to the message box",
+            "Send the question",
+            "New line",
             "Zoom in · zoom out · fit",
             "Close a window · turn off the annotation tool · clear the selection",
             "Undo annotation",
