@@ -49,6 +49,7 @@ pub fn provider_label(providers: &[ProviderInfo], id: &str) -> String {
     match id {
         "claude-code" => "Claude Code",
         "codex" => "Codex",
+        "agy" => "agy",
         "anthropic-api" => "Claude API",
         "openai-api" => "OpenAI API",
         other => other,

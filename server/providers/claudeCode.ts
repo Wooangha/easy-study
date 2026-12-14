@@ -18,7 +18,6 @@
 // Token usage (DESIGN §23) is reported live from each model call's message_start / message_delta and replaced by the
 // run's total from `result`; a subscription's usage limits come with rate_limit_event (after the last call).
 import { randomUUID } from 'node:crypto';
-import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { EffortOption, ModelOption, TokenUsage, UsageLimits } from '../../shared/types.ts';
 import type {
@@ -35,10 +34,13 @@ import type { Lang } from '../i18n.ts';
 import {
   childEnv,
   describeExit,
+  displayPath,
+  existingDirs,
   loadInlineImage,
   resolveBin,
   runJsonlProcess,
   stderrSuffix,
+  uniqueDirs,
   versionCheck,
 } from './proc.ts';
 import type { CliBinSpec, JsonObject, LocalizedAvailability } from './proc.ts';
@@ -120,24 +122,6 @@ export function claudeArgs(input: ClaudeArgsInput): string[] {
   if (input.resumeId) args.push('--resume', input.resumeId);
   else if (!input.ephemeral) args.push('--session-id', input.sessionId ?? randomUUID());
   return args;
-}
-
-function uniqueDirs(dirs: string[] | undefined): string[] {
-  return [...new Set((dirs ?? []).filter((dir) => typeof dir === 'string' && dir.trim() !== ''))];
-}
-
-/** The directories that exist (a lecture removed from disk must not make the CLI call fail). */
-async function existingDirs(dirs: string[] | undefined): Promise<string[]> {
-  const candidates = uniqueDirs(dirs);
-  const exists = await Promise.all(
-    candidates.map((dir) =>
-      stat(dir).then(
-        (s) => s.isDirectory(),
-        () => false,
-      ),
-    ),
-  );
-  return candidates.filter((_, i) => exists[i]);
 }
 
 type ClaudeContentBlock =
@@ -297,16 +281,6 @@ export function toolStatus(name: string, input: JsonObject, cwd: string): string
     default:
       return m.usingTool(name || m.unknownTool);
   }
-}
-
-/** Path relative to the doc dir when it is inside it or in a sibling doc dir (another lecture). */
-function displayPath(file: string, cwd: string): string {
-  if (!file) return smsg().chat.providers.unknownFile;
-  if (!path.isAbsolute(file)) return file;
-  const rel = path.relative(cwd, file).split(path.sep).join('/');
-  if (!rel || path.isAbsolute(rel)) return file;
-  const levelsUp = rel.split('/').filter((segment) => segment === '..').length;
-  return levelsUp <= 1 ? rel : file;
 }
 
 function blockSeparator(previous: string): string {

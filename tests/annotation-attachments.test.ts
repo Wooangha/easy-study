@@ -30,7 +30,7 @@ const INK_NOT_BOOLEAN = smsg('ko').library.attachments.inkNotBoolean;
 
 const PAGES = 4;
 const DOC = 'note-deck-aaa111';
-const ENV_KEYS = ['CLAUDE_BIN', 'CODEX_BIN', 'FAKE_CLI_RECORD', 'FAKE_CLI_MODE', 'CODEX_HOME'] as const;
+const ENV_KEYS = ['CLAUDE_BIN', 'CODEX_BIN', 'AGY_BIN', 'FAKE_CLI_RECORD', 'FAKE_CLI_MODE', 'CODEX_HOME'] as const;
 
 let tmpRoot = '';
 let recordFile = '';
@@ -45,6 +45,7 @@ before(async () => {
   savedEnv = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
   process.env.CLAUDE_BIN = path.join(fixtures, 'fake-claude.mjs');
   process.env.CODEX_BIN = path.join(fixtures, 'fake-codex.mjs');
+  process.env.AGY_BIN = path.join(fixtures, 'fake-agy.mjs');
   process.env.FAKE_CLI_RECORD = recordFile;
   process.env.CODEX_HOME = path.join(tmpRoot, 'codex-home'); // never the user's ~/.codex
   delete process.env.FAKE_CLI_MODE;

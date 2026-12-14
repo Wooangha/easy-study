@@ -811,7 +811,7 @@ pub static TEXTS: Texts = Texts {
         change_connection: "Change connection…",
         share_title: "Access from other devices",
         share_allow: "Allow access from other devices (same network, access code required)",
-        share_about: "Other computers on the same Wi‑Fi can use easy-study on this computer. Turning this on or off restarts this computer's server (the connection screen shows for a moment). Anyone with the code can ask questions with this computer's Claude/Codex and view and delete lecture files.",
+        share_about: "Other computers on the same Wi‑Fi can use easy-study on this computer. Turning this on or off restarts this computer's server (the connection screen shows for a moment). Anyone with the code can ask questions with this computer's Claude/Codex/agy and view and delete lecture files.",
         share_restart_for_addresses: "The addresses appear once the server restarts.",
         share_addresses: "Addresses to connect to from other devices",
         share_no_addresses: "Couldn't find a network address. Connect to Wi‑Fi or Ethernet, then turn the switch off and on.",

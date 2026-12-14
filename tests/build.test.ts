@@ -23,6 +23,7 @@ function serverEnv(env: Record<string, string>): NodeJS.ProcessEnv {
     ...process.env,
     CLAUDE_BIN: path.join(FIXTURES, 'fake-claude.mjs'),
     CODEX_BIN: path.join(FIXTURES, 'fake-codex.mjs'),
+    AGY_BIN: path.join(FIXTURES, 'fake-agy.mjs'),
     CODEX_HOME: path.join(os.tmpdir(), 'easy-study-build-test-no-codex-home'),
     PORT: '0',
     EASY_STUDY_AUTO_DIGEST: '0',

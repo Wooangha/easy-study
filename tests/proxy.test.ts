@@ -385,6 +385,7 @@ describe('the loopback proxy in front of a remote-mode server', () => {
     process.env.EASY_STUDY_FFMPEG = path.join(FIXTURES, 'fake-ffmpeg.mjs');
     process.env.CLAUDE_BIN = path.join(FIXTURES, 'fake-claude.mjs');
     process.env.CODEX_BIN = path.join(FIXTURES, 'fake-codex.mjs');
+    process.env.AGY_BIN = path.join(FIXTURES, 'fake-agy.mjs');
     process.env.CODEX_HOME = path.join(tmp, 'no-codex-home');
     process.env.FAKE_CLI_MODE = 'hang'; // a turn's first event arrives, then nothing until it is aborted
     delete process.env.EASY_STUDY_HOST;

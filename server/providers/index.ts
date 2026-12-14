@@ -1,13 +1,14 @@
 // Provider registry + availability report for GET /api/health.
 //
 // Every text of the report is in the request's language (DESIGN §27), from one availability cache that every language
-// shares: each provider's checks (its CLI's --version, the Codex model catalog, an API key) run once per
-// AVAILABILITY_TTL_MS through probe(), and the reasons, model and effort labels are worded for the request when it is
-// answered; the providers' labels and static choices are getters.
+// shares: each provider's checks (its CLI's --version, the Codex model catalog, agy's sign-in and models, an API key)
+// run once per AVAILABILITY_TTL_MS through probe(), and the reasons, model and effort labels are worded for the request
+// when it is answered; the providers' labels and static choices are getters.
 import type { ModelOption, ProviderId, ProviderInfo } from '../../shared/types.ts';
 import { smsg } from '../i18n.ts';
 import type { Provider, ProviderAvailability } from './types.ts';
 import { anthropicApiProvider } from './anthropicApi.ts';
+import { agyProvider } from './agy.ts';
 import { claudeCodeProvider } from './claudeCode.ts';
 import { codexProvider } from './codex.ts';
 import { openaiApiProvider } from './openaiApi.ts';
@@ -16,7 +17,7 @@ import { errorMessage } from './proc.ts';
 /** How long the results of the availability checks are reused (by every language). */
 export const AVAILABILITY_TTL_MS = 60_000;
 
-const PROVIDERS: readonly Provider[] = [claudeCodeProvider, codexProvider, anthropicApiProvider, openaiApiProvider];
+const PROVIDERS: readonly Provider[] = [claudeCodeProvider, codexProvider, agyProvider, anthropicApiProvider, openaiApiProvider];
 
 export function getProvider(id: ProviderId): Provider | undefined {
   return PROVIDERS.find((p) => p.id === id);

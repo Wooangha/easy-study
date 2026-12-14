@@ -7,6 +7,7 @@ export const chat = {
     label: {
       'claude-code': 'Claude Code (구독)',
       codex: 'Codex (ChatGPT 구독)',
+      agy: 'agy (Google Antigravity)',
       'anthropic-api': 'Claude API (API 키)',
       'openai-api': 'OpenAI API (API 키)',
     },
@@ -34,6 +35,7 @@ export const chat = {
     codexDefaultModel: 'Codex 설정 기본값',
     /** With the model of Codex's config.toml. */
     codexDefaultModelOf: (model: string) => `Codex 설정 기본값 (${model})`,
+    agyDefaultModel: 'agy 기본값',
 
     // A provider / model / effort chosen by a request (POST /sessions, POST /digest, …).
     unknownProvider: (id: string) => `알 수 없는 제공자입니다: ${id}`,
@@ -58,7 +60,7 @@ export const chat = {
     runFailed: (name: string, error: string) => `${name} 실행 실패: ${error}`,
     batchFile: (file: string) =>
       `${file} 은(는) 배치 파일이라 직접 실행할 수 없습니다. ` +
-      '공식 설치 프로그램으로 설치하거나, 실제 실행 파일(.exe)의 경로를 CLAUDE_BIN / CODEX_BIN 에 지정하세요.',
+      '공식 설치 프로그램으로 설치하거나, 실제 실행 파일(.exe)의 경로를 CLAUDE_BIN / CODEX_BIN / AGY_BIN 에 지정하세요.',
     apiKeyMissing: (envName: string) => `${envName} 환경 변수가 설정되지 않았습니다.`,
 
     // Starting a CLI.
@@ -112,6 +114,22 @@ export const chat = {
       crashed: (exit: string) => `Codex가 비정상 종료했습니다 (${exit}).`,
       noResponse: 'Codex가 응답 없이 종료되었습니다.',
       noThreadId: 'Codex가 thread id를 알려주지 않았습니다.',
+    },
+    /** agy, the Antigravity CLI (server/providers/agy.ts). A hint starts on a new line of the error. */
+    agy: {
+      installHintWindows: 'agy(Antigravity CLI) 설치 (PowerShell): irm https://antigravity.google/cli/install.ps1 | iex',
+      installHint: 'agy(Antigravity CLI) 설치: curl -fsSL https://antigravity.google/cli/install.sh | bash',
+      /** ProviderInfo.reason of a CLI that is not signed in. */
+      notLoggedIn: 'agy에 로그인되어 있지 않습니다. 터미널에서 `agy login` 을 실행하세요.',
+      loginHint: '터미널에서 `agy login --status` 로 로그인 상태를 확인하세요.',
+      conversationReplaced: (previous: string, started: string) =>
+        `agy가 이전 대화(${previous})를 찾지 못해 새 대화(${started})를 시작했습니다.`,
+      resumeInvalid: '이전 agy 대화를 더 이상 이어갈 수 없습니다. 새 대화로 다시 시작해야 합니다.',
+      contextOverflow: '대화가 모델의 컨텍스트 한도를 넘었습니다. 새 대화로 이어가야 합니다.',
+      modelUnavailable: '선택한 모델을 이 agy에서 사용할 수 없습니다. 다른 모델을 고르거나 터미널에서 `agy update` 로 CLI를 업데이트하세요.',
+      error: (message: string) => `agy 오류: ${message}`,
+      crashed: (exit: string) => `agy가 비정상 종료했습니다 (${exit}).`,
+      noResult: 'agy가 결과 없이 종료되었습니다.',
     },
     /** The Claude API (server/providers/anthropicApi.ts). */
     anthropic: {

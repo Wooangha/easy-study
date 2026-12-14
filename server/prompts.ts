@@ -293,7 +293,7 @@ export function textOmittedNote(from: number, to: number, sources: OmittedMateri
   return `${TRUNCATED_MARK} (material of ${slideRange(from, to)} omitted for length${tail})`;
 }
 
-/** Only for agentic CLIs (Claude Code / Codex) that run inside the document directory. */
+/** Only for agentic CLIs (Claude Code / Codex / agy) that run inside the document directory. */
 export function slideFilesNote(firstFile: string, lastFile: string, pageCount: number): string {
   const files = pageCount === 1 ? firstFile : `${firstFile} … ${lastFile}`;
   return (

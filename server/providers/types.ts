@@ -27,6 +27,7 @@ export interface HistoryTurn {
  * Opaque per-provider conversation handle persisted in the session file.
  * - claude-code: { cliSessionId }   (claude -p --resume <id>)
  * - codex:       { cliSessionId }   (codex exec resume <thread_id>)
+ * - agy:         { cliSessionId }   (agy --conversation <conversation_id>)
  * - openai-api:  { previousResponseId }
  * - anthropic-api: {} (history is resent every turn; see ProviderRunInput.history)
  */
@@ -63,7 +64,7 @@ export interface ProviderRunInput {
   ephemeral?: boolean;
   /**
    * Extra directories the model may read (other lectures of the same course).
-   * claude: one `--add-dir <dir>` per entry. codex: its read-only sandbox can already read them.
+   * claude, agy: one `--add-dir <dir>` per entry. codex: its read-only sandbox can already read them.
    * API providers ignore it.
    */
   extraReadDirs?: string[];

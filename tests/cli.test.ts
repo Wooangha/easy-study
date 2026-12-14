@@ -337,6 +337,7 @@ async function runCli(args: string[], env: Record<string, string> = {}, until?: 
       XDG_DATA_HOME: data,
       CLAUDE_BIN: path.join(FIXTURES, 'fake-claude.mjs'),
       CODEX_BIN: path.join(FIXTURES, 'fake-codex.mjs'),
+      AGY_BIN: path.join(FIXTURES, 'fake-agy.mjs'),
       CODEX_HOME: path.join(data, 'no-codex-home'),
       EASY_STUDY_AUTO_DIGEST: '0',
       EASY_STUDY_LIBRARY: '',

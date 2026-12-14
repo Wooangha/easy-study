@@ -1,5 +1,5 @@
 // Tests for the provider adapters. Never runs the real CLIs or APIs:
-// - CLI providers run fake CLIs from tests/fixtures (via CLAUDE_BIN / CODEX_BIN),
+// - CLI providers run fake CLIs from tests/fixtures (via CLAUDE_BIN / CODEX_BIN / AGY_BIN),
 // - API providers talk to a local mock HTTP server (via ANTHROPIC_BASE_URL / OPENAI_BASE_URL).
 // Run: node --test tests/providers.test.ts
 import assert from 'node:assert/strict';
@@ -30,6 +30,22 @@ import {
   toolStatus,
 } from '../server/providers/claudeCode.ts';
 import { findCodexRollout, uuidV7Time } from '../server/providers/codexRollout.ts';
+import {
+  AGY_BIN_SPEC,
+  AGY_DENIED_ACTIONS,
+  AgyStreamState,
+  agyArgs,
+  agyInstallHint,
+  agyLoginStatus,
+  agyModels,
+  agyPrompt,
+  agyProvider,
+  agyToolStatus,
+  classifyAgyFailure,
+  clearAgyModelsCache,
+  doneRemainder,
+  parseAgyModels,
+} from '../server/providers/agy.ts';
 import {
   CODEX_BIN_SPEC,
   CODEX_DISABLED_INTEGRATIONS,
@@ -88,8 +104,10 @@ const execFileAsync = promisify(execFile);
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
 const FAKE_CLAUDE = path.join(FIXTURES, 'fake-claude.mjs');
 const FAKE_CODEX = path.join(FIXTURES, 'fake-codex.mjs');
+const FAKE_AGY = path.join(FIXTURES, 'fake-agy.mjs');
 fs.chmodSync(FAKE_CLAUDE, 0o755);
 fs.chmodSync(FAKE_CODEX, 0o755);
+fs.chmodSync(FAKE_AGY, 0o755);
 
 /**
  * Tests that execute the fake CLIs (or rely on POSIX symlinks and exec bits). The providers spawn the CLI
@@ -137,6 +155,12 @@ function codexConfined(...dirs: string[]): string[] {
 const ENV_KEYS = [
   'CLAUDE_BIN',
   'CODEX_BIN',
+  'AGY_BIN',
+  'FAKE_AGY_LOGIN',
+  'FAKE_AGY_MODELS',
+  'FAKE_AGY_MODELS_LOG',
+  'AGY_ADC_AUTH',
+  'GEMINI_API_KEY',
   'FAKE_CLI_MODE',
   'FAKE_CLI_RECORD',
   'FAKE_CODEX_CATALOG',
@@ -488,9 +512,20 @@ describe('resolveBin', () => {
     assert.match(claudeInstallHint('win32'), /irm https:\/\/claude\.ai\/install\.ps1 \| iex/);
     assert.match(claudeInstallHint('win32'), /winget install Anthropic\.ClaudeCode/);
     assert.match(codexInstallHint('win32'), /irm https:\/\/chatgpt\.com\/codex\/install\.ps1 \| iex/);
-    for (const hint of [claudeInstallHint('win32'), codexInstallHint('win32')]) assert.doesNotMatch(hint, /npm/);
+    assert.match(agyInstallHint('win32'), /irm https:\/\/antigravity\.google\/cli\/install\.ps1 \| iex/);
+    for (const hint of [claudeInstallHint('win32'), codexInstallHint('win32'), agyInstallHint('win32')]) assert.doesNotMatch(hint, /npm/);
     assert.match(claudeInstallHint('darwin'), /install\.sh/);
     assert.match(codexInstallHint('linux'), /install\.sh/);
+    assert.match(agyInstallHint('darwin'), /curl -fsSL https:\/\/antigravity\.google\/cli\/install\.sh \| bash/);
+  });
+
+  test("agy: AGY_BIN or the bare name; on Windows the installer's agy.exe on PATH (no npm shim to map)", async () => {
+    const fileSize = disk({});
+    assert.equal(await resolveBin(AGY_BIN_SPEC, { platform: 'darwin', env: { PATH: '/usr/bin' }, fileSize }), 'agy');
+    assert.equal(await resolveBin(AGY_BIN_SPEC, { platform: 'linux', env: { AGY_BIN: ' /opt/agy ' }, fileSize }), '/opt/agy');
+    const AGY_DIR = 'C:\\Users\\hong\\AppData\\Local\\agy\\bin';
+    assert.equal(await resolveBin(AGY_BIN_SPEC, win({ PATH: `${NPM};${AGY_DIR}` }, { [`${AGY_DIR}\\agy.exe`]: BIG })), `${AGY_DIR}\\agy.exe`);
+    assert.equal(await resolveBin(AGY_BIN_SPEC, win({ PATH: NPM }, { [`${NPM}\\agy.cmd`]: 300 })), 'agy', 'an unknown shim is not run');
   });
 });
 
@@ -1480,6 +1515,284 @@ describe('codex provider', () => {
   });
 });
 
+describe('agy provider', () => {
+  /** The --settings of a call that may read `dirs` (see the top of server/providers/agy.ts). */
+  function settings(...dirs: string[]) {
+    return {
+      agentMode: '',
+      toolPermission: 'request-review',
+      permissions: { allow: dirs.map((dir) => `read_file(${dir})`), deny: ['write_file(*)', 'command(*)', 'mcp(*)', 'read_url(*)', 'execute_url(*)'] },
+    };
+  }
+  /** The argv with its --settings JSON parsed. */
+  function argvOf(rec: { argv: string[] }): Array<string | object> {
+    return rec.argv.map((arg, i) => (rec.argv[i - 1] === '--settings' ? JSON.parse(arg) : arg));
+  }
+  const HEAD = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--disable-slash-commands', '--settings'];
+  /** The steps' usage of a successful fake run, summed (tokens as agyUsage reads them: cache and thinking are parts). */
+  const STEP_2: TokenUsage = { input: 10302, cachedInput: 8192, output: 582, reasoning: 120 };
+  const RUN: TokenUsage = { input: 20720, cachedInput: 18432, output: 589, reasoning: 120 };
+
+  beforeEach(() => {
+    process.env.AGY_BIN = FAKE_AGY;
+    clearAgyModelsCache();
+  });
+
+  test('new conversation: exact argv (writes, commands, MCP, URLs denied), instructions + image files on stdin, streamed steps', FAKE_CLI, async () => {
+    process.env.CLAUDECODE = '1';
+    setServerSecrets();
+    const out = await run(agyProvider, { model: 'gemini-fake-high' });
+    assert.ifError(out.error);
+
+    const rec = record();
+    assert.deepEqual(argvOf(rec), [...HEAD, settings(workDir), '--model', 'gemini-fake-high']);
+    assert.deepEqual(AGY_DENIED_ACTIONS, ['write_file', 'command', 'mcp', 'read_url', 'execute_url']);
+    assert.equal(rec.env?.CLAUDECODE, null);
+    assertNoServerSecrets(rec.env);
+
+    assert.ok(rec.stdin.endsWith('\n'));
+    const lines = rec.stdin.trim().split('\n');
+    assert.equal(lines.length, 1);
+    const line = JSON.parse(lines[0]);
+    assert.deepEqual(Object.keys(line), ['event', 'message']);
+    assert.equal(line.event, 'user');
+    assert.equal(line.message.content, agyPrompt(parts(), 'SYSTEM PROMPT'));
+    const prompt: string = line.message.content;
+    assert.ok(prompt.startsWith('<instructions>\nSYSTEM PROMPT\n</instructions>\n\n(2 images belong to this message.'));
+    assert.match(prompt, /even where the instructions say not to read files/);
+    assert.ok(prompt.includes(`Overview image: slides 1–4\n\n[Image #1: Slides 1–4 overview — file ${sheetPng}]\n\n`));
+    assert.ok(prompt.includes(`[Image #2: Slide 3 — file ${slidePng}]`));
+    assert.ok(prompt.endsWith("Student's question (about slide 3):\n이게 뭐야?"));
+
+    // The first step's DONE repeats its text, the second's adds the last piece; steps are joined with a blank line.
+    assert.deepEqual(out.deltas, ['슬라이드를 ', '확인할게요.', '\n\n최종 ', '답변입니다.']);
+    assert.equal(out.result?.text, '슬라이드를 확인할게요.\n\n최종 답변입니다.');
+    assert.equal(out.result?.text, out.deltas.join(''));
+    assert.deepEqual(out.statuses, ['파일 읽는 중: slides/003.png', '명령 실행 중: rm -rf slides', '경고: denied by permissions.deny command(*)']);
+    assert.deepEqual(out.result?.resume, { cliSessionId: 'conv-new-1' });
+  });
+
+  test('resume: --conversation <id>, no instructions, no --model for the default; the same id comes back', FAKE_CLI, async () => {
+    const out = await run(agyProvider, { resume: { cliSessionId: 'conv-123' } });
+    assert.ifError(out.error);
+    const rec = record();
+    assert.deepEqual(argvOf(rec), [...HEAD, settings(workDir), '--conversation', 'conv-123']);
+    const prompt: string = JSON.parse(rec.stdin).message.content;
+    assert.ok(prompt.startsWith('(2 images belong to this message.'), 'no instructions on a resumed conversation');
+    assert.doesNotMatch(prompt, /SYSTEM PROMPT/);
+    assert.deepEqual(out.result?.resume, { cliSessionId: 'conv-123' });
+  });
+
+  test('a question that starts with "/" stays plain text (--disable-slash-commands)', FAKE_CLI, async () => {
+    const out = await run(agyProvider, { parts: [{ type: 'text', text: '/usage 가 뭐야?' }], resume: { cliSessionId: 'conv-1' } });
+    assert.ifError(out.error);
+    assert.equal(JSON.parse(record().stdin).message.content, '/usage 가 뭐야?');
+  });
+
+  test('extraReadDirs: added to the workspace and readable (existing ones, once); a call without tools reads the document only', FAKE_CLI, async () => {
+    const other = path.join(workDir, 'other-lecture');
+    fs.mkdirSync(other);
+    const out = await run(agyProvider, { extraReadDirs: [other, other, path.join(workDir, 'gone'), ''] });
+    assert.ifError(out.error);
+    assert.deepEqual(argvOf(record()), [...HEAD, settings(workDir, other), '--add-dir', other]);
+
+    const digest = await run(agyProvider, { extraReadDirs: [other], allowTools: false, ephemeral: true });
+    assert.ifError(digest.error);
+    assert.deepEqual(argvOf(record()), [...HEAD, settings(workDir)]);
+    // agy has no ephemeral runs: the conversation it reported is handed back anyway.
+    assert.deepEqual(digest.result?.resume, { cliSessionId: 'conv-new-1' });
+  });
+
+  test('agyArgs: a path a permission rule cannot hold gets no rule; agyPrompt without images has no image note', () => {
+    const args = agyArgs({ model: '', readDirs: ['/lib/a', '/lib/b (copy)', 'relative', '/lib/a'], addDirs: ['/lib/b (copy)'] });
+    assert.deepEqual(JSON.parse(args[6]).permissions.allow, ['read_file(/lib/a)']);
+    assert.deepEqual(args.slice(7), ['--add-dir', '/lib/b (copy)']);
+    assert.equal(agyPrompt([{ type: 'text', text: 'Q' }], null), 'Q');
+    assert.equal(agyPrompt([{ type: 'text', text: 'Q' }], 'S'), '<instructions>\nS\n</instructions>\n\nQ');
+    assert.match(agyPrompt([{ type: 'image', path: '/x/1.png', detail: 'high', label: 'Slide 1' }], null), /^\(One image belongs to this message\./);
+  });
+
+  test('falls back to result.response when nothing was streamed', FAKE_CLI, async () => {
+    process.env.FAKE_CLI_MODE = 'no-deltas';
+    const out = await run(agyProvider);
+    assert.ifError(out.error);
+    assert.equal(out.result?.text, '최종 답변');
+    assert.deepEqual(out.deltas, ['최종 답변']);
+  });
+
+  test('failures are classified: lost conversation, size, model, login; a crash and a missing result reject', FAKE_CLI, async () => {
+    const cases: Array<[string, Partial<ProviderRunInput>, string, RegExp]> = [
+      ['resume-missing', { resume: { cliSessionId: 'conv-gone' } }, 'resume_invalid', /conversation conv-gone not found/],
+      ['context-overflow', {}, 'context_overflow', /exceeds the maximum number of tokens/],
+      ['model-unknown', { model: 'gemini-nope' }, 'model_unavailable', /gemini-nope.*not recognized/],
+      ['auth-error', {}, 'auth', /authentication required[\s\S]*agy login --status/],
+      ['exit1', {}, 'other', /exit code 1[\s\S]*fatal: something went badly wrong/],
+      ['no-result', {}, 'other', /결과 없이 종료/],
+    ];
+    for (const [mode, overrides, kind, message] of cases) {
+      process.env.FAKE_CLI_MODE = mode;
+      const out = await run(agyProvider, overrides);
+      assert.ok(out.error, mode);
+      assert.equal(providerErrorKind(out.error), kind, mode);
+      assert.match(out.error.message, message, mode);
+    }
+  });
+
+  test('a resume that silently starts another conversation is resume_invalid, and nothing is streamed', FAKE_CLI, async () => {
+    process.env.FAKE_CLI_MODE = 'resume-new-conversation';
+    const out = await run(agyProvider, { resume: { cliSessionId: 'conv-old' } });
+    assert.ok(out.error instanceof ProviderError);
+    assert.equal(out.error.kind, 'resume_invalid');
+    assert.match(out.error.message, /conv-old.*conv-new-1/);
+    assert.deepEqual(out.deltas, []);
+  });
+
+  test('abort kills the child and rejects with AbortError', FAKE_CLI, async () => {
+    process.env.FAKE_CLI_MODE = 'hang';
+    const out = await run(agyProvider, {}, (_t, controller) => controller.abort());
+    assert.equal(out.error?.name, 'AbortError');
+    assert.deepEqual(out.deltas, ['부분 답변']);
+    assertDead(record().pid);
+  });
+
+  test("token usage: the steps' usage, live; a result's usage only for a new conversation (a resumed one's counts the whole conversation)", FAKE_CLI, async () => {
+    const reported: TokenUsage[] = [];
+    const out = await run(agyProvider, { onUsage: (usage) => reported.push(usage) });
+    assert.ifError(out.error);
+    assert.deepEqual(reported, [STEP_2, RUN]);
+    assert.deepEqual(out.result?.usage, RUN);
+
+    const resumed: TokenUsage[] = [];
+    const again = await run(agyProvider, { resume: { cliSessionId: 'conv-1' }, onUsage: (usage) => resumed.push(usage) });
+    assert.deepEqual(again.result?.usage, RUN, 'the steps, not the conversation-wide result');
+    assert.deepEqual(resumed, [STEP_2, RUN]);
+
+    process.env.FAKE_CLI_MODE = 'result-usage-only';
+    const fromResult: TokenUsage[] = [];
+    const fresh = await run(agyProvider, { onUsage: (usage) => fromResult.push(usage) });
+    assert.deepEqual(fresh.result?.usage, RUN);
+    assert.deepEqual(fromResult, [RUN]);
+    const unknown: TokenUsage[] = [];
+    const old = await run(agyProvider, { resume: { cliSessionId: 'conv-1' }, onUsage: (usage) => unknown.push(usage) });
+    assert.ifError(old.error);
+    assert.equal(old.result?.usage, undefined);
+    assert.deepEqual(unknown, []);
+  });
+
+  test('AgyStreamState: DONE updates, steps and tools; doneRemainder; tool status lines', () => {
+    const deltas: string[] = [];
+    const statuses: string[] = [];
+    const state = new AgyStreamState('/lib/doc', (t) => deltas.push(t), (t) => statuses.push(t));
+    const step = (fields: Record<string, unknown>) => state.handle({ event: 'step_update', step_update: fields });
+    state.handle({ event: 'init', conversation_id: 'c1', init: { cwd: '/lib/doc' } });
+    step({ step_index: 0, state: 'DONE', step_type: 'agent_response', text_delta: 'Whole answer.\n' });
+    step({ step_index: 1, state: 'ACTIVE', step_type: 'planner_thinking' });
+    step({ step_index: 2, state: 'ACTIVE', step_type: 'agent_response', text_delta: ' Second' });
+    step({ step_index: 2, state: 'DONE', step_type: 'agent_response', text_delta: 'Second' });
+    step({ step_index: 3, state: 'ACTIVE', step_type: 'tool', tool_name: 'grep_search', tool_info: { parameters: { Query: 'TCP' } } });
+    step({ step_index: 3, state: 'ACTIVE', step_type: 'tool', tool_name: 'grep_search', tool_info: { parameters: { Query: 'TCP' } } });
+    step({ step_index: 4, state: 'DONE', step_type: 'checkpoint' });
+    state.handle({ event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS', response: 'Second', error: { message: 'x' } } });
+    assert.deepEqual(deltas, ['Whole answer.\n', '\n Second']);
+    assert.equal(state.text, 'Whole answer.\n\n Second');
+    assert.deepEqual(statuses, ['생각하는 중…', '텍스트 검색 중: TCP']);
+    assert.equal(state.conversationId, 'c1');
+    assert.equal(state.result?.error, 'x');
+
+    assert.equal(doneRemainder('', 'all'), 'all');
+    assert.equal(doneRemainder('Hello ', 'Hello world'), 'world');
+    assert.equal(doneRemainder(' Hello', 'Hello world'), ' world');
+    assert.equal(doneRemainder('Hello ', 'world'), 'world');
+    assert.equal(doneRemainder('Hello', ''), '');
+
+    assert.equal(agyToolStatus('view_file', { AbsolutePath: '/lib/doc/slides/012.png' }, '/lib/doc'), '파일 읽는 중: slides/012.png');
+    assert.equal(agyToolStatus('view_file', { AbsolutePath: '/lib/other/DIGEST.md' }, '/lib/doc'), '파일 읽는 중: ../other/DIGEST.md');
+    assert.equal(agyToolStatus('list_dir', { DirectoryPath: '/lib/doc/slides' }, '/lib/doc'), '파일 찾는 중: /lib/doc/slides');
+    assert.equal(agyToolStatus('run_command', { CommandLine: 'ls' }, '/lib/doc'), '명령 실행 중: ls');
+    assert.equal(agyToolStatus('search_web', {}, '/lib/doc'), '웹 검색 중…');
+    assert.equal(agyToolStatus('', {}, '/lib/doc'), '도구 사용 중: 알 수 없음');
+  });
+
+  test('classifyAgyFailure: a missing conversation only means a lost one when resuming', () => {
+    assert.equal(classifyAgyFailure('conversation abc not found', true), 'resume_invalid');
+    assert.equal(classifyAgyFailure('conversation abc not found', false), 'other');
+    assert.equal(classifyAgyFailure('Error: authentication required', false), 'auth');
+    assert.equal(classifyAgyFailure('The input token count (2000000) exceeds the maximum number of tokens allowed', false), 'context_overflow');
+    assert.equal(classifyAgyFailure('invalid model selection (--model x)', true), 'model_unavailable');
+    assert.equal(classifyAgyFailure('stream disconnected', false), 'other');
+  });
+
+  test('detect: the version, signed in, and the models of `agy models` after the CLI default', FAKE_CLI, async () => {
+    const log = path.join(workDir, 'models.log');
+    process.env.FAKE_AGY_MODELS_LOG = log;
+    assert.deepEqual(await agyProvider.detect(), {
+      available: true,
+      version: '9.9.9',
+      models: [
+        { id: '', label: 'agy 기본값' },
+        { id: 'gemini-fake-high', label: 'Gemini Fake (High)' },
+        { id: 'gemini-fake-low', label: 'Gemini Fake (Low)' },
+        { id: 'claude-fake-thinking', label: 'Claude Fake (Thinking)' },
+      ],
+    });
+    await agyProvider.detect();
+    assert.equal(fs.readFileSync(log, 'utf8').trim().split('\n').length, 1, '`agy models` is read once per CLI');
+  });
+
+  test('detect: signed out → unavailable with how to sign in, and the models are never listed', FAKE_CLI, async () => {
+    const log = path.join(workDir, 'models.log');
+    process.env.FAKE_AGY_MODELS_LOG = log;
+    process.env.FAKE_AGY_LOGIN = 'out';
+    const out = await agyProvider.detect();
+    assert.equal(out.available, false);
+    assert.equal(out.version, '9.9.9');
+    assert.match(out.reason ?? '', /로그인되어 있지 않습니다[\s\S]*agy login/);
+    assert.equal(fs.existsSync(log), false);
+    // Signed out, but another sign-in is set up: not known to be unusable.
+    process.env.AGY_ADC_AUTH = 'true';
+    assert.equal((await agyProvider.detect()).available, true);
+    delete process.env.AGY_ADC_AUTH;
+    process.env.GEMINI_API_KEY = 'k';
+    assert.equal(await agyLoginStatus(FAKE_AGY), 'unknown');
+  });
+
+  test('detect: a CLI without `login --status` is available with the default model only; a missing CLI is not', FAKE_CLI, async () => {
+    process.env.FAKE_AGY_LOGIN = 'old';
+    assert.deepEqual(await agyProvider.detect(), { available: true, version: '9.9.9', models: [{ id: '', label: 'agy 기본값' }] });
+    process.env.AGY_BIN = path.join(workDir, 'missing-agy');
+    const missing = await agyProvider.detect();
+    assert.equal(missing.available, false);
+    assert.match(missing.reason ?? '', /agy CLI를 찾을 수 없습니다[\s\S]*antigravity\.google\/cli\/install/);
+  });
+
+  test('agyModels: a failed or timed-out read is not cached; a list is, per CLI and version', FAKE_CLI, async () => {
+    const log = path.join(workDir, 'models.log');
+    process.env.FAKE_AGY_MODELS_LOG = log;
+    process.env.FAKE_AGY_MODELS = 'fail';
+    assert.equal(await agyModels(FAKE_AGY, '9.9.9'), null);
+    process.env.FAKE_AGY_MODELS = 'hang';
+    assert.equal(await agyModels(FAKE_AGY, '9.9.9', 300), null);
+    delete process.env.FAKE_AGY_MODELS;
+    assert.equal((await agyModels(FAKE_AGY, '9.9.9'))?.length, 3);
+    assert.equal((await agyModels(FAKE_AGY, '9.9.9'))?.length, 3);
+    assert.equal(fs.readFileSync(log, 'utf8').trim().split('\n').length, 3);
+    await agyModels(FAKE_AGY, '9.9.10');
+    assert.equal(fs.readFileSync(log, 'utf8').trim().split('\n').length, 4, 'another version is read again');
+  });
+
+  test('parseAgyModels: "slug  Display Name" lines; headers, colors, bad names and duplicates skipped', () => {
+    assert.deepEqual(
+      parseAgyModels('\x1b[1mSLUG              NAME\x1b[0m\ngemini-4-neon-high    Gemini 4 Neon (High)\r\n  gemini-3.8-flash-high\n-x   Evil\n\ngemini-4-neon-high  Again\n'),
+      [
+        { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' },
+        { id: 'gemini-3.8-flash-high', label: 'gemini-3.8-flash-high' },
+      ],
+    );
+    assert.equal(parseAgyModels(''), null);
+    assert.equal(parseAgyModels('No models available for your account.'), null, 'a sentence is not a list');
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Mock HTTP server for the API providers
 // ---------------------------------------------------------------------------
@@ -2155,13 +2468,16 @@ describe('codex model catalog', () => {
 });
 
 describe('provider registry', () => {
-  test('lists the four providers and their availability (never throws)', FAKE_CLI, async () => {
+  test('lists the five providers and their availability (never throws)', FAKE_CLI, async () => {
     process.env.CLAUDE_BIN = FAKE_CLAUDE;
     process.env.CODEX_BIN = path.join(workDir, 'no-codex-here');
+    process.env.AGY_BIN = FAKE_AGY;
+    clearAgyModelsCache();
     process.env.OPENAI_API_KEY = 'k';
     clearProviderInfoCache();
 
-    assert.deepEqual(listProviders().map((p) => p.id), ['claude-code', 'codex', 'anthropic-api', 'openai-api']);
+    assert.deepEqual(listProviders().map((p) => p.id), ['claude-code', 'codex', 'agy', 'anthropic-api', 'openai-api']);
+    assert.equal(getProvider('agy'), agyProvider);
     assert.equal(getProvider('codex'), codexProvider);
     assert.equal(getProvider('nope' as any), undefined);
 
@@ -2180,7 +2496,11 @@ describe('provider registry', () => {
     assert.deepEqual(byId['claude-code'].models.find((m) => m.id === 'haiku')?.efforts, []);
     // Codex without a CLI: the static default only; API providers offer no effort levels.
     assert.deepEqual(byId['codex'].models, [{ id: '', label: 'Codex 설정 기본값' }]);
-    for (const id of ['codex', 'anthropic-api', 'openai-api']) assert.equal(byId[id].efforts, undefined, id);
+    // agy: its models (the slugs name the effort level), no effort choice.
+    assert.equal(byId['agy'].available, true);
+    assert.equal(byId['agy'].kind, 'cli');
+    assert.deepEqual(byId['agy'].models.map((m) => m.id), ['', 'gemini-fake-high', 'gemini-fake-low', 'claude-fake-thinking']);
+    for (const id of ['codex', 'agy', 'anthropic-api', 'openai-api']) assert.equal(byId[id].efforts, undefined, id);
 
     // Cached: a changed environment is not re-detected within the TTL.
     delete process.env.OPENAI_API_KEY;

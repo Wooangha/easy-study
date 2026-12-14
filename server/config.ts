@@ -192,7 +192,7 @@ export function networkSettings(overrides: NetworkOverrides = {}, env: NodeJS.Pr
   if (auth === 'off' && !loopback) {
     throw new ConfigError(
       `EASY_STUDY_AUTH=off 와 EASY_STUDY_HOST=${hostValue} 는 함께 쓸 수 없습니다: 다른 컴퓨터에서 로그인 없이 ` +
-        '이 컴퓨터의 Claude/Codex 계정과 파일을 쓸 수 있게 됩니다. EASY_STUDY_AUTH=off 를 지우세요 ' +
+        '이 컴퓨터의 Claude/Codex/agy 계정과 파일을 쓸 수 있게 됩니다. EASY_STUDY_AUTH=off 를 지우세요 ' +
         '(원격 모드에서는 접속 코드가 필요합니다).',
     );
   }

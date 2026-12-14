@@ -569,6 +569,7 @@ fn the_sentence_never_promises_summaries_that_do_not_exist() {
 fn only_cli_providers_can_open_the_other_lectures_files() {
     assert!(can_open_files(&[], "claude-code"));
     assert!(can_open_files(&[], "codex"));
+    assert!(can_open_files(&[], "agy"));
     assert!(!can_open_files(&[], "anthropic-api"));
     assert!(!can_open_files(&[], "openai-api"));
     let api = ProviderInfo {
