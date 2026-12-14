@@ -113,9 +113,6 @@ pub fn confirm(
         let t = tokens(cx);
         let cancel = es_i18n::msg().common.cancel;
         let (yes, click) = (then.clone(), then.clone());
-        let button = |id: &'static str, text: SharedString| {
-            h_flex().id(id).h(px(34.)).px(px(14.)).rounded(px(8.)).border_1().text_size(px(13.5)).cursor_pointer().child(text)
-        };
         alert
             .title(title.clone())
             .when(!description.is_empty(), |a| a.description(description.clone()))
@@ -131,28 +128,53 @@ pub fn confirm(
                     .w_full()
                     .justify_end()
                     .gap(px(8.))
-                    .child(
-                        button("confirm-cancel", cancel.into())
-                            .border_color(t.border)
-                            .bg(t.surface)
-                            .text_color(t.text)
-                            .hover(|s| s.bg(t.surface_2).border_color(t.border_strong))
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
-                        button("confirm-ok", ok.clone())
-                            .border_color(if danger { t.danger } else { t.accent })
-                            .bg(if danger { t.danger } else { t.accent })
-                            .text_color(t.accent_contrast)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .hover(move |s| s.bg(if danger { Hsla { l: t.danger.l * 0.85, ..t.danger } } else { t.accent_strong }))
-                            .on_click(move |_, window, cx| {
-                                window.close_dialog(cx);
-                                click(window, cx);
-                            }),
-                    ),
+                    .child(dialog_cancel("confirm-cancel", cancel, &t).on_click(|_, window, cx| window.close_dialog(cx)))
+                    .child(dialog_ok("confirm-ok", ok.clone(), danger, &t).on_click(move |_, window, cx| {
+                        window.close_dialog(cx);
+                        click(window, cx);
+                    })),
             )
     });
+}
+
+/// 취소 of a dialog (the web's .confirm-actions .ghost-btn).
+pub fn dialog_cancel(id: impl Into<ElementId>, label: impl Into<SharedString>, t: &Tokens) -> Stateful<Div> {
+    let (hover_bg, hover_border) = (t.surface_2, t.border_strong);
+    h_flex()
+        .id(id)
+        .flex_none()
+        .h(px(34.))
+        .px(px(14.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(t.border)
+        .bg(t.surface)
+        .text_color(t.text)
+        .text_size(px(13.5))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover_bg).border_color(hover_border))
+        .child(label.into())
+}
+
+/// The answer of a dialog (the web's .primary-btn; .is-danger's red when it deletes).
+pub fn dialog_ok(id: impl Into<ElementId>, label: impl Into<SharedString>, danger: bool, t: &Tokens) -> Stateful<Div> {
+    let color = if danger { t.danger } else { t.accent };
+    let hover = if danger { Hsla { l: t.danger.l * 0.85, ..t.danger } } else { t.accent_strong };
+    h_flex()
+        .id(id)
+        .flex_none()
+        .h(px(34.))
+        .px(px(14.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(color)
+        .bg(color)
+        .text_color(t.accent_contrast)
+        .text_size(px(13.5))
+        .font_weight(FontWeight::SEMIBOLD)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover).border_color(hover))
+        .child(label.into())
 }
 
 /// The web's `.ghost-btn`: an icon and a label in a bordered button that darkens under the pointer.

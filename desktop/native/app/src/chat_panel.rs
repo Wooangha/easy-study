@@ -537,21 +537,21 @@ impl ChatPanel {
         self.chat.update(cx, |c, cx| c.new_session(choice, slide, neighbors, cx));
     }
 
-    fn open_switch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_switch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = self.chat.read(cx).session.as_ref().map(|s| s.summary.clone()) else { return };
         let current = ProviderChoice { provider: session.provider.clone(), model: session.model.clone(), effort: session.effort.clone().unwrap_or_default() };
         let dialog = cx.new(|_| SwitchDialog { providers: self.providers.clone(), current: current.clone(), choice: current });
         let (panel, chat, sid) = (cx.entity().downgrade(), self.chat.downgrade(), session.id.clone());
         let providers = self.providers.clone();
         let m = es_i18n::msg();
-        window.open_dialog(cx, move |d, _, _| {
+        // The web's .llm-switch-dialog: no ×, 20 px around (16 under the buttons), its .confirm-actions.
+        window.open_dialog(cx, move |d, _, cx| {
+            let t = tokens(cx);
             let (dialog, panel, chat, sid, providers) = (dialog.clone(), panel.clone(), chat.clone(), sid.clone(), providers.clone());
-            d.title(m.chat.switch_dialog_title).w(px(460.)).child(dialog.clone()).footer({
-                h_flex().w_full().justify_end().gap_2().children([
-                    Button::new("switch-cancel").label(m.common.cancel).on_click(|_, window, cx| window.close_dialog(cx)).into_any_element(),
-                    Button::new("switch-apply")
-                        .primary()
-                        .label(m.chat.switch_apply)
+            d.title(m.chat.switch_dialog_title).close_button(false).w(px(460.)).px(px(20.)).pt(px(20.)).pb(px(16.)).child(dialog.clone()).footer({
+                h_flex().w_full().justify_end().gap(px(8.)).children([
+                    crate::palette::dialog_cancel("switch-cancel", m.common.cancel, &t).on_click(|_, window, cx| window.close_dialog(cx)).into_any_element(),
+                    crate::palette::dialog_ok("switch-apply", m.chat.switch_apply, false, &t)
                         .on_click(move |_, window, cx| {
                             let next = dialog.read(cx).choice.clone();
                             if next == dialog.read(cx).current {
@@ -1837,11 +1837,13 @@ impl Render for SwitchDialog {
         });
         let m = &es_i18n::msg().chat;
         let current = llm_label(&self.providers, &self.current.provider, &self.current.model, &self.current.effort);
+        // The web's .llm-switch-card: the chat's LLM now (12.5 px), the picker, the note under it.
+        let t = tokens(cx);
         v_flex()
-            .gap_3()
-            .child(div().text_sm().child((m.switch_current)(&current)))
-            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(m.switch_dialog_about))
+            .gap(px(12.))
+            .child(div().text_size(px(12.5)).text_color(t.text_2).child((m.switch_current)(&current)))
             .child(crate::llm::provider_picker("chat-switch", Some(&self.providers), Some(&self.choice), on_change, cx))
+            .child(div().text_size(px(12.)).text_color(t.muted).child(m.switch_dialog_about))
     }
 }
 

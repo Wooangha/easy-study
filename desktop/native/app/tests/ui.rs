@@ -1153,6 +1153,14 @@ fn chat(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Worksp
     wait_for_images(cx, window);
     snapshot(cx, window, out, "chat-history");
     press(cx, window, "escape");
+    // LLM 바꾸기 (the chat's LLM chip): the web's dialog, 취소 closes it.
+    cx.update_window(window, |_, window, cx| panel.update(cx, |p, cx| p.open_switch(window, cx))).unwrap();
+    cx.advance_clock(Duration::from_millis(300));
+    settle(cx, window, |_| true);
+    snapshot(cx, window, out, "llm-switch");
+    press(cx, window, "escape");
+    cx.advance_clock(Duration::from_millis(300));
+    settle(cx, window, |cx| !cx.windows().is_empty());
 
     // A quick question in the same chat.
     let quick = es_i18n::msg().chat.quick_prompts[0];
