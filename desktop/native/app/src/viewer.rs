@@ -18,6 +18,7 @@ use es_api::{Client, DeckChange, DocMeta, slide_path};
 use es_core::versions::{Badge, change_badges, change_slides, step_slide};
 use es_core::zoom::{Anchor, Column, WheelUnit, ZOOM_MAX, ZOOM_MIN, pinch_zoom, snap_zoom, step_zoom, wheel_zoom, zoom_percent};
 use gpui_kit::assets::IconName;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, Icon, h_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -153,6 +154,8 @@ pub struct Viewer {
     pub replay: Option<(String, f64)>,
     /// The playhead of this lecture's recording selected in the 녹음 tab: a memo's "지금 재생 위치 연결".
     pub playhead: Option<(String, f64)>,
+    /// The page box (web `.page-jump-input`): the focused slide's number; typed in, Enter goes there.
+    page_input: Entity<InputState>,
 }
 
 impl EventEmitter<ViewerEvent> for Viewer {}
@@ -172,6 +175,24 @@ impl Viewer {
         .detach();
         let banner = doc.last_change.clone().filter(|_| banner);
         let badges = banner.as_ref().map(change_badges).unwrap_or_default();
+        let page_input =
+            cx.new(|cx| InputState::new(window, cx).default_value(start.to_string()).validate(|s, _| s.chars().all(|c| c.is_ascii_digit())));
+        cx.subscribe_in(&page_input, window, |this: &mut Self, input, event: &InputEvent, window, cx| match event {
+            // Typing replaces the number (the web's box is empty with the number as its placeholder).
+            InputEvent::Focus => input.update(cx, |s, cx| s.select_all(window, cx)),
+            InputEvent::PressEnter { .. } => {
+                if let Ok(n) = input.read(cx).value().parse::<u32>() {
+                    this.go_to(n, cx);
+                }
+                window.focus(&this.focus, cx);
+            }
+            InputEvent::Blur => {
+                let shown = this.focused.to_string();
+                input.update(cx, |s, cx| s.set_value(shown, window, cx));
+            }
+            InputEvent::Change => {}
+        })
+        .detach();
         Viewer {
             banner,
             badges,
@@ -207,11 +228,17 @@ impl Viewer {
             recorder: None,
             replay: None,
             playhead: None,
+            page_input,
         }
     }
 
     pub fn zoom(&self) -> f32 {
         self.zoom
+    }
+
+    /// The page box's input (tests).
+    pub fn page_input(&self) -> &Entity<InputState> {
+        &self.page_input
     }
 
     /// The point of a slide under a window point as the last frame laid the slides out, and the model's slide pitch
@@ -565,7 +592,11 @@ impl Render for Viewer {
         let zoom = self.zoom;
         let v = &es_i18n::msg().viewer;
         let t = tokens(cx);
-        // The page: the focused slide's number in a box, of all (web `.page-jump`).
+        // The page: the focused slide's number in a box, of all (web `.page-jump`); a click types a number to go to.
+        let typing = self.page_input.focus_handle(cx).is_focused(window);
+        if !typing && self.page_input.read(cx).value() != focused.to_string() {
+            self.page_input.update(cx, |s, cx| s.set_value(focused.to_string(), window, cx));
+        }
         let page = h_flex()
             .flex_none()
             .gap(px(6.))
@@ -575,15 +606,14 @@ impl Render for Viewer {
                     .id("page-jump")
                     .flex()
                     .items_center()
-                    .justify_center()
                     .w(px(52.))
                     .h(px(28.))
                     .rounded(px(8.))
                     .border_1()
-                    .border_color(t.border)
+                    .border_color(if typing { t.accent } else { t.border })
                     .bg(t.surface)
                     .text_color(t.text)
-                    .child(focused.to_string()),
+                    .child(Input::new(&self.page_input).appearance(false).w_full().text_align(TextAlign::Center).text_size(px(13.))),
             )
             .child(div().whitespace_nowrap().text_color(t.muted).child(format!("/ {count}")));
         let (can_out, can_in) = (zoom > ZOOM_MIN, zoom < ZOOM_MAX);

@@ -2005,7 +2005,7 @@ impl Viewer {
 /// The tools' icons, in Tool::ALL order.
 const TOOL_ICONS: [IconName; 10] = [
     IconName::MousePointer2,
-    IconName::SquareDashed,
+    IconName::SquareDashedMousePointer,
     IconName::PenLine,
     IconName::Eraser,
     IconName::Highlighter,

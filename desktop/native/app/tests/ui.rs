@@ -318,6 +318,27 @@ fn zoom(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Worksp
     press(cx, window, if cfg!(target_os = "macos") { "cmd-0" } else { "ctrl-0" });
     settle(cx, window, |cx| viewer.read(cx).zoom() == 1.);
     cx.update(|cx| assert_eq!(ws.read(cx).ui.get().zoom, None, "맞춤 is not kept"));
+
+    // The page box: a number typed in and Enter go there (past the last: the last), and the keys go back to the slides.
+    let input = cx.update(|cx| viewer.read(cx).page_input().clone());
+    let jump = |cx: &mut HeadlessAppContext, typed: &'static str| {
+        cx.update_window(window, |_, window, cx| {
+            window.focus(&input.focus_handle(cx), cx);
+            input.update(cx, |s, cx| s.set_value(typed, window, cx));
+        })
+        .unwrap();
+        press(cx, window, "enter");
+        settle(cx, window, |_| true);
+    };
+    jump(cx, "2");
+    cx.update(|cx| assert_eq!(viewer.read(cx).focused, 2));
+    jump(cx, "99");
+    let last = cx.update(|cx| viewer.read(cx).doc.page_count);
+    cx.update(|cx| assert_eq!(viewer.read(cx).focused, last));
+    cx.update(|cx| assert_eq!(input.read(cx).value().as_ref(), last.to_string(), "the box shows where it went"));
+    press(cx, window, "k");
+    cx.update(|cx| assert_eq!(viewer.read(cx).focused, last - 1, "the keys are the slides' again"));
+    jump(cx, "1");
 }
 
 /// The 정리본 panel beside the slides. No LLM is ever asked (the test never starts a digest): first the intro of a
