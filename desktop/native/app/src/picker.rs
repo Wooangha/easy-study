@@ -419,6 +419,8 @@ impl Workspace {
         let query = panel.input.read(cx).value().to_string();
         let searching = !query.trim().is_empty();
         let active = panel.active.min(rows.len().saturating_sub(1));
+        // .lp-row.is-active: the row the keys are on, in the web's surface-2.
+        let active_bg = crate::palette::tokens(cx).surface_2;
         let has_courses = !self.courses().is_empty();
         let current = self.open_doc_id(cx);
         let width = px(PANEL_WIDTH).min(window.viewport_size().width - px(16.));
@@ -448,7 +450,7 @@ impl Workspace {
                         .gap_1p5()
                         .rounded_md()
                         .cursor_pointer()
-                        .when(i == active, |r| r.bg(theme.secondary))
+                        .when(i == active, |r| r.bg(active_bg))
                         .text_size(px(14.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .on_hover(cx.listener(move |this, hovered: &bool, _, cx| this.hover_row(i, *hovered, cx)))
@@ -482,7 +484,7 @@ impl Workspace {
                         .gap_2p5()
                         .rounded_md()
                         .cursor_pointer()
-                        .when(i == active, |r| r.bg(theme.secondary))
+                        .when(i == active, |r| r.bg(active_bg))
                         .on_hover(cx.listener(move |this, hovered: &bool, _, cx| this.hover_row(i, *hovered, cx)))
                         .on_click(cx.listener(move |this, _, window, cx| this.pick_lecture(&id, window, cx)))
                         .when(nested, |r| {
