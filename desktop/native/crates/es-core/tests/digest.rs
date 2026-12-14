@@ -122,6 +122,7 @@ fn the_choice_in_effect() {
     assert_eq!(effective_choice(&[provider("codex", false)], None), None);
     assert_eq!(provider_label(&providers, "codex"), "codex label");
     assert_eq!(provider_label(&[], "anthropic-api"), "Claude API");
+    assert_eq!(provider_label(&[], "agy"), "agy");
     let known = |e: &str| (e == "high").then_some("높음");
     assert_eq!(effort_name(&providers, "codex", "high", known), "높음");
     assert_eq!(effort_name(&providers, "codex", "odd", known), "odd!");

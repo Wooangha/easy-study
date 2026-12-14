@@ -37,6 +37,7 @@ fn main() {
     unsafe {
         std::env::set_var("CLAUDE_BIN", fixtures.join("fake-claude.mjs"));
         std::env::set_var("CODEX_BIN", fixtures.join("fake-codex.mjs"));
+        std::env::set_var("AGY_BIN", fixtures.join("fake-agy.mjs"));
         std::env::set_var("EASY_STUDY_AUTO_DIGEST", "0");
         std::env::remove_var("ANTHROPIC_API_KEY");
         std::env::remove_var("OPENAI_API_KEY");

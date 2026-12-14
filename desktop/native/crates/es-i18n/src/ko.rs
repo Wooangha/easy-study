@@ -810,7 +810,7 @@ pub static TEXTS: Texts = Texts {
         change_connection: "연결 대상 바꾸기…",
         share_title: "다른 기기에서 접속",
         share_allow: "다른 기기에서 접속 허용 (같은 네트워크, 접속 코드 필요)",
-        share_about: "같은 Wi‑Fi의 다른 컴퓨터가 이 컴퓨터의 easy-study를 쓸 수 있어요. 켜고 끌 때 이 컴퓨터의 서버가 다시 시작돼요 (잠깐 연결 선택 화면이 나와요). 코드를 아는 사람은 이 컴퓨터의 Claude/Codex로 질문하고 강의 파일을 보고 지울 수 있어요.",
+        share_about: "같은 Wi‑Fi의 다른 컴퓨터가 이 컴퓨터의 easy-study를 쓸 수 있어요. 켜고 끌 때 이 컴퓨터의 서버가 다시 시작돼요 (잠깐 연결 선택 화면이 나와요). 코드를 아는 사람은 이 컴퓨터의 Claude/Codex/agy로 질문하고 강의 파일을 보고 지울 수 있어요.",
         share_restart_for_addresses: "서버를 다시 시작하면 주소가 나와요.",
         share_addresses: "다른 기기에서 연결할 주소",
         share_no_addresses: "네트워크 주소를 찾지 못했어요. Wi‑Fi나 이더넷에 연결한 뒤 스위치를 껐다 켜세요.",

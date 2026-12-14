@@ -39,7 +39,7 @@ pub fn earlier_lectures<'a>(course: &Course, index: usize, docs: &'a [DocMeta]) 
 pub fn can_open_files(providers: &[ProviderInfo], id: &str) -> bool {
     match providers.iter().find(|p| p.id == id) {
         Some(p) => p.kind == "cli",
-        None => id == "claude-code" || id == "codex",
+        None => matches!(id, "claude-code" | "codex" | "agy"),
     }
 }
 

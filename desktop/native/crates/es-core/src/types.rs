@@ -31,7 +31,7 @@ impl HealthResponse {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderInfo {
-    /// 'claude-code' | 'codex' | 'anthropic-api' | 'openai-api'.
+    /// 'claude-code' | 'codex' | 'agy' | 'anthropic-api' | 'openai-api'.
     pub id: String,
     pub label: String,
     /// 'cli' (a logged-in CLI, subscription) or 'api' (an API key).

@@ -1546,10 +1546,11 @@ describe('HTTP server', () => {
     const fixtures = path.join(repoRoot(), 'tests', 'fixtures');
     const cliHome = await fs.mkdtemp(path.join(tmpRoot, 'cli-'));
     const recordFile = path.join(cliHome, 'record.json');
-    const keys = ['CLAUDE_BIN', 'CODEX_BIN', 'FAKE_CLI_RECORD', 'FAKE_CLI_MODE', 'CODEX_HOME'] as const;
+    const keys = ['CLAUDE_BIN', 'CODEX_BIN', 'AGY_BIN', 'FAKE_CLI_RECORD', 'FAKE_CLI_MODE', 'CODEX_HOME'] as const;
     const savedEnv = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
     process.env.CLAUDE_BIN = path.join(fixtures, 'fake-claude.mjs');
     process.env.CODEX_BIN = path.join(fixtures, 'fake-codex.mjs');
+    process.env.AGY_BIN = path.join(fixtures, 'fake-agy.mjs');
     process.env.FAKE_CLI_RECORD = recordFile;
     process.env.CODEX_HOME = path.join(cliHome, 'codex-home'); // never the user's ~/.codex
     delete process.env.FAKE_CLI_MODE;

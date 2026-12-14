@@ -1,4 +1,4 @@
-//! PATH for the local server, and through it for the claude / codex CLIs (DESIGN §19).
+//! PATH for the local server, and through it for the claude / codex / agy CLIs (DESIGN §19).
 //!
 //! An app started from Finder, the Dock or a desktop launcher gets a minimal PATH
 //! (/usr/bin:/bin:/usr/sbin:/sbin on macOS) without ~/.local/bin, Homebrew or npm's global folder. The PATH is
@@ -118,7 +118,8 @@ pub fn wait() -> (String, String) {
 #[cfg(windows)]
 fn resolve() -> (String, String) {
     let mut dirs: Vec<String> = std::env::var("PATH").unwrap_or_default().split(';').map(String::from).collect();
-    for (var, sub) in [("USERPROFILE", ".local\\bin"), ("APPDATA", "npm")] {
+    // claude's native installer, npm's global folder, agy's installer (%LOCALAPPDATA%\agy\bin\agy.exe).
+    for (var, sub) in [("USERPROFILE", ".local\\bin"), ("APPDATA", "npm"), ("LOCALAPPDATA", "agy\\bin")] {
         if let Some(base) = std::env::var_os(var) {
             dirs.push(PathBuf::from(base).join(sub).to_string_lossy().into_owned());
         }
@@ -148,7 +149,7 @@ fn resolve() -> (String, String) {
         dirs.push(format!("{prefix}/bin"));
     }
     for d in [
-        format!("{home}/.local/bin"),    // claude's native installer
+        format!("{home}/.local/bin"),    // the native installers of claude and agy
         format!("{home}/.claude/local"), // older claude installs
         format!("{home}/.npm-global/bin"),
         format!("{home}/.volta/bin"),

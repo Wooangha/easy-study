@@ -968,7 +968,7 @@ function recoveryKind(value: unknown): RecoveryKind | null {
 }
 
 function isAgenticCli(provider: string): boolean {
-  return provider === 'claude-code' || provider === 'codex';
+  return provider === 'claude-code' || provider === 'codex' || provider === 'agy';
 }
 
 function resolvePageCount(doc: DocAssets): number {

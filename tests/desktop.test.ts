@@ -44,6 +44,7 @@ const SERVER_ENTRY = path.join(repoRoot(), 'server', 'index.ts');
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
 const FAKE_CLAUDE = path.join(FIXTURES, 'fake-claude.mjs');
 const FAKE_CODEX = path.join(FIXTURES, 'fake-codex.mjs');
+const FAKE_AGY = path.join(FIXTURES, 'fake-agy.mjs');
 /** Tests that run the fake CLI (a .mjs script: Windows cannot spawn it without a shell) or use process groups. */
 const POSIX_ONLY = { skip: POSIX ? false : 'fake CLI scripts and process groups are POSIX only' };
 
@@ -145,6 +146,7 @@ function serverEnv(env: Record<string, string | undefined>): NodeJS.ProcessEnv {
     EASY_STUDY_AUTO_DIGEST: '0',
     CLAUDE_BIN: FAKE_CLAUDE,
     CODEX_BIN: FAKE_CODEX,
+    AGY_BIN: FAKE_AGY,
     CODEX_HOME: path.join(os.tmpdir(), 'easy-study-desktop-test-no-codex-home'),
   };
   for (const [key, value] of Object.entries(env)) {

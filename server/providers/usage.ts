@@ -7,6 +7,9 @@
 // - OpenAI (codex exec --json turn.completed, Codex rollouts, the Responses API): input_tokens include the cached part
 //   (cached_input_tokens / input_tokens_details.cached_tokens), output_tokens the reasoning part
 //   (reasoning_output_tokens / output_tokens_details.reasoning_tokens).
+// - Antigravity (agy stream-json step_update / result): input_tokens, output_tokens, thinking_tokens,
+//   cache_read_tokens, total_tokens. Whether the cache reads are part of input_tokens and the thinking part of
+//   output_tokens is not documented; total_tokens tells (agyUsage).
 // - Limits: Claude Code's rate_limit_event (claude.ai subscriptions: utilization fractions, reset times in Unix
 //   seconds) and the rate_limits of Codex's token_count rollout events (used_percent 0–100, window_minutes,
 //   resets_at in Unix seconds).
@@ -89,6 +92,31 @@ export function openaiUsage(value: unknown): TokenUsage | undefined {
   if (cached) usage.cachedInput = cached;
   if (write) usage.cacheWrite = write;
   if (reasoning) usage.reasoning = reasoning;
+  return usage;
+}
+
+/**
+ * TokenUsage of an Antigravity CLI `usage` object (agy stream-json), or undefined. The docs do not say whether
+ * cache_read_tokens are part of input_tokens and thinking_tokens part of output_tokens (their example has
+ * total_tokens = input_tokens + output_tokens, i.e. parts); total_tokens decides: a part that only adds up to it when
+ * counted apart is added to its total. Without total_tokens a part larger than its total is counted apart too.
+ */
+export function agyUsage(value: unknown): TokenUsage | undefined {
+  const raw = asObject(value);
+  const input = tokenCount(raw.input_tokens);
+  const output = tokenCount(raw.output_tokens);
+  if (input === null && output === null) return undefined;
+  const cached = tokenCount(raw.cache_read_tokens) ?? 0;
+  const thinking = tokenCount(raw.thinking_tokens) ?? 0;
+  const total = tokenCount(raw.total_tokens);
+  const both = (input ?? 0) + (output ?? 0);
+  const cacheApart =
+    cached > 0 && (total !== null ? total === both + cached || total === both + cached + thinking : cached > (input ?? 0));
+  const thinkingApart =
+    thinking > 0 && (total !== null ? total === both + thinking || total === both + cached + thinking : thinking > (output ?? 0));
+  const usage: TokenUsage = { input: (input ?? 0) + (cacheApart ? cached : 0), output: (output ?? 0) + (thinkingApart ? thinking : 0) };
+  if (cached) usage.cachedInput = cached;
+  if (thinking) usage.reasoning = thinking;
   return usage;
 }
 

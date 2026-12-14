@@ -136,7 +136,7 @@ Goal from the user: *feed all slides to the LLM first; then with every question 
 slide together with the question; don't re-send slides that were sent recently.*
 
 A **session** (ours) owns one **provider conversation** at a time (Claude Code session id, Codex
-thread id, OpenAI response chain, or an Anthropic message history). `buildTurn()` is a **pure
+thread id, agy conversation id, OpenAI response chain, or an Anthropic message history). `buildTurn()` is a **pure
 function** of (`doc`, `session`, `kind`, `question`, `slide`, `settings`, `maxImagesPerConversation`):
 
 ```
@@ -191,7 +191,7 @@ parts += QUESTION(kind, question)
   minimal formatting (prose by default; lists, tables and headings only for content of that shape), honesty about
   uncertainty and about the student's mistakes, at most one clarifying question after answering the likely reading,
   checking that a mentioned attachment is there, and owning its own earlier mistakes without long apologies.
-  For providers without a system prompt channel (Codex CLI) the system prompt is prepended to the
+  For providers without a system prompt channel (Codex CLI, agy) the system prompt is prepended to the
   first turn's text by the provider adapter.
 
 `ContextInfo` returned to the client describes what was sent: `primed`, `rollover`,
@@ -297,6 +297,46 @@ version for 30 min, then re-read in the background (the old one is served meanwh
 of a CLI waits for it. A CLI without `debug models` (or an unreadable catalog) → the default option only, no effort
 choice. maxImagesPerConversation: 90.
 
+### agy (the user's Google account via the Antigravity CLI) — written from the CLI's docs (agy 1.5.x), not verified with a real agy
+
+```
+agy --input-format stream-json --output-format stream-json --disable-slash-commands --settings <json>
+    [--add-dir <dir> ...] [--model <model>] [--conversation <conversationId>]
+stdin: one line {"event":"user","message":{"content":"<prompt>"}} then close stdin
+       (the turn still completes and prints its result; a -p prompt would be dropped in this mode)
+settings: {"agentMode":"","toolPermission":"request-review","permissions":{
+           "allow":["read_file(<cwd>)","read_file(<extraReadDir>)",…],
+           "deny":["write_file(*)","command(*)","mcp(*)","read_url(*)","execute_url(*)"]}}
+```
+`--settings` overrides those settings.json keys for the run only. Deny rules hold in every mode and over every allow
+rule; `agentMode: ""` is the standard mode (headless runs default to `auto`, where reads outside the workspace need no
+approval; in the standard mode they are refused — "soft-denied": the run goes on, exit 0, a notice on stderr);
+`toolPermission` is set to its default so a user's `strict` cannot refuse the workspace reads. The workspace is the
+document dir (cwd) plus `--add-dir` per other lecture of the course (`extraReadDirs`; none when `allowTools` is false).
+A path a permission rule cannot hold (parentheses, line breaks) gets no allow rule. Rule files (AGENTS.md, GEMINI.md,
+.agents/rules in the workspace and up to a repository root, ~/.gemini) still load: the CLI cannot turn them off. No
+flag keeps a one-shot call from being saved (`ephemeral` is ignored). `--disable-slash-commands`: a question that starts
+with "/" stays text (stream-json input refuses slash commands, exit 2).
+The CLI has no system prompt channel and its input takes text blocks only (an image block ends the run), so a new
+conversation's prompt starts with `<instructions>…</instructions>` (as for Codex), and every image part becomes a
+marker `[Image #k: <label> — file <absolute path>]` with a note to open the files with the file-viewing tool, even when
+the instructions say not to read files (digest batches): slides, sheets and attachments are all in the document dir.
+stdout events: `{"event":"init","conversation_id":"…","init":{…}}`; `{"event":"step_update","step_update":{
+"step_index":n,"state":"ACTIVE"|"DONE","step_type":"agent_response","text_delta":"…","usage":{…}}}` → onDelta (a DONE
+update may repeat the step's text: only what is new is forwarded; separate steps joined with `\n\n`); `tool` steps →
+onStatus once per step (view_file → "파일 읽는 중: …", grep_search, list_dir, run_command, …; a tool error → warning);
+one `{"event":"result","result":{"conversation_id":"…","status":"SUCCESS"|"ERROR"|…,"response":"…","error":"…",
+"usage":{…}}}` → status other than SUCCESS = error; non-zero exit = error; no result = error; nothing streamed →
+`response` in one piece. A `--conversation` run that reports another conversation id lost its context →
+'resume_invalid' (and "conversation … not found"); "invalid model selection" / "not recognized as a known model" →
+'model_unavailable'; "authentication required" → 'auth'; token-count overflow → 'context_overflow'.
+Detection: `agy --version`, then `agy login --status` (exit 0 signed in; exit 1 signed out → unavailable, "run `agy
+login`", unless `AGY_ADC_AUTH` or `GEMINI_API_KEY` is set; an unknown flag or a timeout → available) and, signed in
+only, `agy models` ("slug  Display Name" per line; the slugs carry the effort level, e.g. `gemini-4-neon-high`; cached
+per CLI path + version for 30 min, re-read in the background; a failed read is not cached). Options: `''` = "agy 기본값",
+then the listed models; no effort choice. `AGY_BIN` overrides the executable (installers: `~/.local/bin/agy`,
+`%LOCALAPPDATA%\agy\bin\agy.exe`). maxImagesPerConversation: 90.
+
 ### anthropic-api (needs `ANTHROPIC_API_KEY`; honours `ANTHROPIC_BASE_URL`)
 `@anthropic-ai/sdk` streaming Messages API; stateless (sends `history` + current parts every turn);
 images as base64 blocks; `cache_control: {type:'ephemeral'}` on the last block of the first (priming)
@@ -309,7 +349,7 @@ Models: `claude-sonnet-5`, `claude-opus-5-5`, `claude-haiku-4-5-20251001`. maxIm
 Default model from `OPENAI_MODEL` or `gpt-5`. maxImagesPerConversation: 150.
 
 `GET /api/health` reports availability: CLI providers run `<cli> --version` (cached 60 s; Codex also its model
-catalog, above); API providers check the env key.
+catalog, agy its sign-in and model list, above); API providers check the env key.
 
 Every provider reports the tokens of a call (`onUsage`) and, the subscription CLIs, their usage limits (`onLimits`):
 where each one finds them is in §23.
@@ -317,8 +357,8 @@ where each one finds them is in §23.
 ### Model and reasoning effort choice
 ProviderInfo: `models` (ModelOption `{id, label, description?, efforts?}`; `efforts` omitted = every level of the
 provider, `[]` = none) and `efforts` (EffortOption `{id, label, description?}`, Korean labels from
-`EFFORT_LABELS`: 낮음 · 보통 · 높음 · 매우 높음 · 최대 · 울트라). Only the CLI providers list efforts; the API providers
-have no effort choice. POST /sessions and POST /digest take `effort` ('' / omitted = the CLI's default: nothing is
+`EFFORT_LABELS`: 낮음 · 보통 · 높음 · 매우 높음 · 최대 · 울트라). Only Claude Code and Codex list efforts; agy (whose model
+slugs name the level) and the API providers have no effort choice. POST /sessions and POST /digest take `effort` ('' / omitted = the CLI's default: nothing is
 passed); it must be one of the provider's levels and, for a listed model, one it supports (400 otherwise; a model typed
 in by hand may take any level). The session record keeps `effort` (absent = default, as in sessions made before) and
 every turn of the session passes it — new conversations, resumes, re-primes after a rollover or a lost conversation;
@@ -743,7 +783,7 @@ other computers, and get an "app" on macOS/Windows. The app is the same web clie
   `X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'` (clickjacking: a framed app would send
   same-origin requests that pass the Host/Origin checks; frame-ancestors cannot be set by `<meta>`),
   `Referrer-Policy: no-referrer` and `X-Content-Type-Options: nosniff`.
-- Child processes (claude/codex CLIs, the PDF/image worker) never inherit `EASY_STUDY_PASSWORD`,
+- Child processes (claude/codex/agy CLIs, the PDF/image worker) never inherit `EASY_STUDY_PASSWORD`,
   `EASY_STUDY_TLS_KEY` or `EASY_STUDY_TLS_CERT` (`config.ts` `childProcessEnv`): the CLIs read untrusted PDFs.
 
 ### Access code and sessions
@@ -1140,7 +1180,8 @@ Shell (Rust, src/main.rs):
   the origin — and with it localStorage/cookies — stays the same between launches;
 - PATH for the server = cached PATH from the previous launch immediately, refreshed from `$SHELL -ilc` (marker lines, 3 s timeout) in the
   background, plus known install dirs (~/.local/bin, ~/.claude/local, /opt/homebrew/bin, /usr/local/bin, ~/.npm-global/bin, npm prefix
-  bin, Linuxbrew) — Finder/desktop launches otherwise miss claude/codex; Windows inherits PATH from Explorer;
+  bin, Linuxbrew) — Finder/desktop launches otherwise miss claude/codex/agy; Windows inherits PATH from Explorer (plus
+  `~\.local\bin`, `%APPDATA%\npm` and agy's `%LOCALAPPDATA%\agy\bin`);
 - child lifecycle: POSIX process group + PR_SET_PDEATHSIG (Linux), Windows Job Object KILL_ON_JOB_CLOSE + CREATE_NO_WINDOW, SIGTERM/
   SIGINT/SIGHUP handler that calls app.exit(0); on exit close stdin and wait briefly; strip AppImage variables from the child env
   and from the login shell's;
@@ -1488,6 +1529,13 @@ app shows what each answer and each session used, live, and the plan's limits wh
   `window_minutes`, never by primary / secondary; `rate_limit_reached_type` → reached). A new thread's turn.completed usage
   is reported at once; a resumed thread's only from the rollout (left out without it). Ephemeral runs (digests): usage
   from turn.completed, no limits. Anything unexpected in the rollout gives nothing.
+- **agy** (from the docs, not verified): each `step_update` may carry that step's `usage` `{input_tokens, output_tokens,
+  thinking_tokens, cache_read_tokens, total_tokens}`; the steps are summed live (the latest report of each step). Whether
+  the cache reads and the thinking are parts of input / output is not documented: `total_tokens` decides (the docs'
+  example has total = input + output, i.e. parts; a part that only adds up when counted apart is added to its count;
+  without a total, a part larger than its count). Without step usage, a new conversation's `result.usage` (cumulative
+  over the process's session, i.e. this run) is used; a resumed one's is left out (it may count the whole
+  conversation). No limits: `agy usage --json` lists the plan's quotas, but its fields are not documented.
 - **anthropic-api**: the same message_start / message_delta tracking; `finalMessage().usage` is the total.
   **openai-api**: `response.usage` of response.completed / incomplete / failed (`input_tokens_details.cached_tokens`,
   `output_tokens_details.reasoning_tokens`). Their rate-limit headers are per-minute organisation limits, not

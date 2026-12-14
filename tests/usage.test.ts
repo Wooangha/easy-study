@@ -1,5 +1,6 @@
 // Token usage and subscription limits (DESIGN §23): the providers' usage / limit shapes (as claude 2.1.280 and
-// codex-cli 0.154 print them), the shared arithmetic, and reading a Codex rollout. No CLI or API is run.
+// codex-cli 0.154 print them, and agy's as documented), the shared arithmetic, and reading a Codex rollout. No CLI or
+// API is run.
 // Run: node --test tests/usage.test.ts
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -16,7 +17,7 @@ import {
   readCodexRolloutTurn,
   uuidV7Time,
 } from '../server/providers/codexRollout.ts';
-import { AnthropicUsageTracker, anthropicUsage, claudeRateLimits, codexRateLimits, openaiUsage } from '../server/providers/usage.ts';
+import { AnthropicUsageTracker, agyUsage, anthropicUsage, claudeRateLimits, codexRateLimits, openaiUsage } from '../server/providers/usage.ts';
 
 const AT = '2026-09-29T00:00:00.000Z';
 const iso = (seconds: number) => new Date(seconds * 1000).toISOString();
@@ -228,6 +229,42 @@ describe('OpenAI usage (codex exec --json, Codex rollouts, the Responses API)', 
       status: 'reached',
       windows: [],
     });
+  });
+});
+
+describe('Antigravity usage (agy stream-json)', () => {
+  test('agyUsage: total_tokens tells whether the cache reads and the thinking are parts of the counts', () => {
+    // The documented example: total = input + output, so both are parts.
+    assert.deepEqual(agyUsage({ input_tokens: 10302, output_tokens: 582, thinking_tokens: 120, cache_read_tokens: 8192, total_tokens: 10884 }), {
+      input: 10302,
+      output: 582,
+      cachedInput: 8192,
+      reasoning: 120,
+    });
+    // Counted apart (Gemini API style: thinking beside the output, the cache beside the input).
+    assert.deepEqual(agyUsage({ input_tokens: 100, output_tokens: 20, thinking_tokens: 30, cache_read_tokens: 0, total_tokens: 150 }), {
+      input: 100,
+      output: 50,
+      reasoning: 30,
+    });
+    assert.deepEqual(agyUsage({ input_tokens: 100, output_tokens: 20, thinking_tokens: 30, cache_read_tokens: 400, total_tokens: 550 }), {
+      input: 500,
+      output: 50,
+      cachedInput: 400,
+      reasoning: 30,
+    });
+    assert.deepEqual(agyUsage({ input_tokens: 100, output_tokens: 20, cache_read_tokens: 400, total_tokens: 520 }), { input: 500, output: 20, cachedInput: 400 });
+    // Without a total: a part larger than its count cannot be inside it.
+    assert.deepEqual(agyUsage({ input_tokens: 100, output_tokens: 20, cache_read_tokens: 60, thinking_tokens: 50 }), {
+      input: 100,
+      output: 70,
+      cachedInput: 60,
+      reasoning: 50,
+    });
+    assert.deepEqual(agyUsage({ output_tokens: 5 }), { input: 0, output: 5 });
+    assert.equal(agyUsage({ thinking_tokens: 5 }), undefined);
+    assert.equal(agyUsage(null), undefined);
+    assert.equal(agyUsage({ input_tokens: -1, output_tokens: 'x' }), undefined);
   });
 });
 

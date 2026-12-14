@@ -137,6 +137,7 @@ describe('course context copy', () => {
   test('only CLI providers can open the other lectures’ files', () => {
     assert.equal(canOpenFiles(undefined, 'claude-code'), true);
     assert.equal(canOpenFiles(undefined, 'codex'), true);
+    assert.equal(canOpenFiles(undefined, 'agy'), true);
     assert.equal(canOpenFiles(undefined, 'anthropic-api'), false);
     assert.equal(canOpenFiles(undefined, 'openai-api'), false);
   });

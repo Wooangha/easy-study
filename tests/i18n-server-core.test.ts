@@ -152,10 +152,11 @@ describe('providers: names, choices and availability in the request language', (
   });
 
   test('providerInfos: one detection for every language, reasons and labels worded per request', async () => {
-    const keys = ['CLAUDE_BIN', 'CODEX_BIN', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY'] as const;
+    const keys = ['CLAUDE_BIN', 'CODEX_BIN', 'AGY_BIN', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY'] as const;
     const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
     process.env.CLAUDE_BIN = path.join(tmpRoot, 'no-claude-here');
     process.env.CODEX_BIN = path.join(tmpRoot, 'no-codex-here');
+    process.env.AGY_BIN = path.join(tmpRoot, 'no-agy-here');
     delete process.env.ANTHROPIC_API_KEY;
     delete process.env.OPENAI_API_KEY;
     clearProviderInfoCache();
@@ -166,13 +167,16 @@ describe('providers: names, choices and availability in the request language', (
       const k = byId(ko);
       assert.deepEqual(
         en.map((info) => info.label),
-        ['Claude Code (subscription)', 'Codex (ChatGPT subscription)', 'Claude API (API key)', 'OpenAI API (API key)'],
+        ['Claude Code (subscription)', 'Codex (ChatGPT subscription)', 'agy (Google Antigravity)', 'Claude API (API key)', 'OpenAI API (API key)'],
       );
       assert.equal(k['claude-code'].label, 'Claude Code (구독)');
       assert.match(e['claude-code'].reason ?? '', /^claude CLI not found \(PATH\)\. Install Claude Code/);
       assert.match(k['claude-code'].reason ?? '', /찾을 수 없습니다/);
       assert.equal(e['anthropic-api'].reason, "The ANTHROPIC_API_KEY environment variable isn't set.");
       assert.deepEqual(e['codex'].models, [{ id: '', label: 'Codex config default' }]);
+      assert.match(e['agy'].reason ?? '', /^agy CLI not found \(PATH\)\. Install agy/);
+      assert.deepEqual(e['agy'].models, [{ id: '', label: 'agy default' }]);
+      assert.deepEqual(k['agy'].models, [{ id: '', label: 'agy 기본값' }]);
       assert.deepEqual(e['claude-code'].efforts?.map((level) => level.label), ['low', 'medium', 'high', 'very high', 'max']);
       assert.ok(!HANGUL.test(JSON.stringify(en)), 'nothing Korean in the English report');
       assert.equal((await providerInfos())[0].label, 'Claude Code (구독)');

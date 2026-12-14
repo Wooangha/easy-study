@@ -1,7 +1,7 @@
 // Shared API contract between the server (server/) and the web client (web/).
 // Keep this file free of runtime code other than constants — it is imported by both sides.
 
-export type ProviderId = 'claude-code' | 'codex' | 'anthropic-api' | 'openai-api';
+export type ProviderId = 'claude-code' | 'codex' | 'agy' | 'anthropic-api' | 'openai-api';
 
 export interface ModelOption {
   /** Value passed to the provider ('' = provider/CLI default). */

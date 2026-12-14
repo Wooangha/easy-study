@@ -3,10 +3,10 @@
 English · [한국어](README.md)
 
 Study lecture PDFs slide by slide with an LLM tutor. The slides scroll on the left; the chat on the right knows **which
-slide you are looking at**. It uses the **Claude Code** (Claude subscription) or **Codex** (ChatGPT subscription) CLI you
-are already signed in to, or the Claude / OpenAI API with a key. Record a lecture and it is transcribed on your computer,
-split by slide, and the tutor knows what the professor said. Highlight, draw, write with a pen and leave memos on slides;
-the tutor reads the memos too.
+slide you are looking at**. It uses the **Claude Code** (Claude subscription), **Codex** (ChatGPT subscription) or **agy**
+(Google Antigravity) CLI you are already signed in to, or the Claude / OpenAI API with a key. Record a lecture and it is
+transcribed on your computer, split by slide, and the tutor knows what the professor said. Highlight, draw, write with a
+pen and leave memos on slides; the tutor reads the memos too.
 
 The app is in Korean and English: **Settings › Display › Language** (Use system setting · 한국어 · English). The language
 also sets the tutor's answers, digests, note headings and the default lecture language of new recordings. The desktop
@@ -48,7 +48,11 @@ tablet, pinch to zoom the slides, drag the divider between slides and chat with 
 **collapse** button. Known issue: on iPad Safari the pen very rarely stops for a few seconds — lift pen and hand fully for
 about two seconds and write again; turning off Settings › Apple Pencil › Scribble may help.
 
-LLMs: sign in to `claude` (Claude Code) or `codex` once in a terminal, or set `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`.
+LLMs: sign in to `claude` (Claude Code), `codex` or `agy` (Google Antigravity) once in a terminal, or set
+`ANTHROPIC_API_KEY` / `OPENAI_API_KEY`. agy runs headless (stream-json) without file writes, commands, MCP or URLs, and
+reads only this course's lecture folders; it cannot take images, so it opens the slide image files itself. The agy
+support follows the CLI's documentation and has not been tried with a real agy yet. `AGY_BIN` sets its path (like
+`CLAUDE_BIN` / `CODEX_BIN`).
 
 ## Recording lectures
 

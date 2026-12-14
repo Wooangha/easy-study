@@ -68,7 +68,7 @@ export interface CliBinSpec {
   /** Command name, e.g. "claude". */
   name: string;
   /** Environment variable that overrides the executable (also used by tests). */
-  envVar: 'CLAUDE_BIN' | 'CODEX_BIN';
+  envVar: 'CLAUDE_BIN' | 'CODEX_BIN' | 'AGY_BIN';
   /**
    * Windows: the real executables an npm global-install shim `<shimDir>\<name>.cmd` stands for (path.win32
    * paths, most likely first). `arch` is process.arch ('x64', 'arm64').
@@ -93,7 +93,7 @@ export interface BinResolveOptions {
 const MIN_SHIM_TARGET_BYTES = 4_096;
 
 /**
- * The executable to spawn for a CLI. `CLAUDE_BIN` / `CODEX_BIN` override it; otherwise the bare name is
+ * The executable to spawn for a CLI. `CLAUDE_BIN` / `CODEX_BIN` / `AGY_BIN` override it; otherwise the bare name is
  * spawned and the OS finds it on PATH.
  *
  * Windows: the CLIs are spawned without a shell (a shell would mangle the multi-line --system-prompt and
@@ -234,6 +234,35 @@ export function childEnv(remove: readonly string[] = []): NodeJS.ProcessEnv {
   delete env.CLAUDECODE;
   for (const key of remove) delete env[key];
   return env;
+}
+
+/** The non-empty entries of `dirs`, each once. */
+export function uniqueDirs(dirs: string[] | undefined): string[] {
+  return [...new Set((dirs ?? []).filter((dir) => typeof dir === 'string' && dir.trim() !== ''))];
+}
+
+/** The directories that exist (a lecture removed from disk must not make the CLI call fail). */
+export async function existingDirs(dirs: string[] | undefined): Promise<string[]> {
+  const candidates = uniqueDirs(dirs);
+  const exists = await Promise.all(
+    candidates.map((dir) =>
+      stat(dir).then(
+        (s) => s.isDirectory(),
+        () => false,
+      ),
+    ),
+  );
+  return candidates.filter((_, i) => exists[i]);
+}
+
+/** A file of a tool call as status lines show it: relative to the doc dir when inside it or a sibling doc dir (another lecture). */
+export function displayPath(file: string, cwd: string): string {
+  if (!file) return smsg().chat.providers.unknownFile;
+  if (!path.isAbsolute(file)) return file;
+  const rel = path.relative(cwd, file).split(path.sep).join('/');
+  if (!rel || path.isAbsolute(rel)) return file;
+  const levelsUp = rel.split('/').filter((segment) => segment === '..').length;
+  return levelsUp <= 1 ? rel : file;
 }
 
 // ---------------------------------------------------------------------------

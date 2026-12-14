@@ -46,6 +46,7 @@ import type { StoredDocMeta } from './library.ts';
 const PROVIDER_LABELS: Record<ProviderId, string> = {
   'claude-code': 'Claude Code',
   codex: 'Codex',
+  agy: 'agy',
   'anthropic-api': 'Claude API',
   'openai-api': 'OpenAI API',
 };

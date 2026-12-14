@@ -4,6 +4,7 @@ import { msg } from '../i18n/index.ts';
 const FALLBACK_PROVIDER_LABELS: Record<ProviderId, string> = {
   'claude-code': 'Claude Code',
   codex: 'Codex',
+  agy: 'agy',
   'anthropic-api': 'Claude API',
   'openai-api': 'OpenAI API',
 };

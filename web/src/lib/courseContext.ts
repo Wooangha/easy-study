@@ -35,7 +35,7 @@ export function earlierLectures(course: Course, index: number, docs: DocMeta[] |
 /** Whether the provider can open files (the CLI agents); API providers only get the text we send. */
 export function canOpenFiles(providers: ProviderInfo[] | undefined, id: ProviderId): boolean {
   const kind = providers?.find((p) => p.id === id)?.kind;
-  return kind ? kind === 'cli' : id === 'claude-code' || id === 'codex';
+  return kind ? kind === 'cli' : id === 'claude-code' || id === 'codex' || id === 'agy';
 }
 
 /** One sentence about the course context of lecture `index` of `courseTitle`, for the chat empty state (after a folder icon). */

@@ -10,6 +10,7 @@ export const chat = {
     label: {
       'claude-code': 'Claude Code (subscription)',
       codex: 'Codex (ChatGPT subscription)',
+      agy: 'agy (Google Antigravity)',
       'anthropic-api': 'Claude API (API key)',
       'openai-api': 'OpenAI API (API key)',
     },
@@ -33,6 +34,7 @@ export const chat = {
     claudeDefaultModel: 'CLI default',
     codexDefaultModel: 'Codex config default',
     codexDefaultModelOf: (model) => `Codex config default (${model})`,
+    agyDefaultModel: 'agy default',
 
     unknownProvider: (id) => `Unknown provider: ${id}`,
     unavailable: (provider, reason) => (reason ? `${provider} isn't available: ${reason}` : `${provider} isn't available`),
@@ -51,7 +53,7 @@ export const chat = {
     runFailed: (name, error) => `Couldn't run ${name}: ${error}`,
     batchFile: (file) =>
       `${file} is a batch file and can't be run directly. ` +
-      'Install it with the official installer, or set CLAUDE_BIN / CODEX_BIN to the path of the real executable (.exe).',
+      'Install it with the official installer, or set CLAUDE_BIN / CODEX_BIN / AGY_BIN to the path of the real executable (.exe).',
     apiKeyMissing: (envName) => `The ${envName} environment variable isn't set.`,
 
     executableNotFound: (name) => `The ${name} executable wasn't found (check PATH).`,
@@ -101,6 +103,20 @@ export const chat = {
       crashed: (exit) => `Codex exited abnormally (${exit}).`,
       noResponse: 'Codex exited without a response.',
       noThreadId: "Codex didn't report a thread id.",
+    },
+    agy: {
+      installHintWindows: 'Install agy (the Antigravity CLI) (PowerShell): irm https://antigravity.google/cli/install.ps1 | iex',
+      installHint: 'Install agy (the Antigravity CLI): curl -fsSL https://antigravity.google/cli/install.sh | bash',
+      notLoggedIn: "agy isn't signed in. Run `agy login` in a terminal.",
+      loginHint: 'Run `agy login --status` in a terminal to check that you are signed in.',
+      conversationReplaced: (previous, started) =>
+        `agy couldn't find the previous conversation (${previous}) and started a new one (${started}).`,
+      resumeInvalid: "The previous agy conversation can't be continued anymore. A new conversation is needed.",
+      contextOverflow: "The conversation exceeded the model's context limit. It needs to continue in a new conversation.",
+      modelUnavailable: "The selected model isn't available in this agy. Choose another model, or update the CLI with `agy update` in a terminal.",
+      error: (message) => `agy error: ${message}`,
+      crashed: (exit) => `agy exited abnormally (${exit}).`,
+      noResult: 'agy exited without a result.',
     },
     anthropic: {
       requestTooLarge: (mb) => `The Anthropic API request is too large (about ${mb} MB, the limit is 32 MB).`,
