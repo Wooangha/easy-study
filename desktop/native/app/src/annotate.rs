@@ -30,7 +30,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::json;
@@ -967,11 +967,23 @@ impl Viewer {
         height: Pixels,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let ItemKind::Memo { at, text, collapsed, size, tags, links, .. } = &item.kind else { unreachable!("a memo") };
+        let ItemKind::Memo { at, text, collapsed, size, tags, links, tutor, .. } = &item.kind else { unreachable!("a memo") };
         let dot = self.memo_question_dot(slide, &item.id, cx);
-        let theme = cx.theme().clone();
+        let t = tokens(cx);
         let color = annot_color(item.color);
         let m = &es_i18n::msg().annot;
+        // The web's .memo-card: tinted with its color, a border of it, a ring of the accent while selected.
+        let (tint, edge) = (crate::palette::mix(color, t.surface, 0.28), crate::palette::mix(color, t.border, 0.7));
+        let shadow = if selected {
+            vec![
+                BoxShadow { color: hsla(0., 0., 0., 0.14), offset: point(px(0.), px(8.)), blur_radius: px(24.), spread_radius: px(0.), inset: false },
+                BoxShadow { color: t.accent, offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(2.), inset: false },
+            ]
+        } else {
+            vec![BoxShadow { color: hsla(0., 0., 0., 0.08), offset: point(px(0.), px(2.)), blur_radius: px(8.), spread_radius: px(0.), inset: false }]
+        };
+        let swatch = div().flex_none().size(px(10.)).rounded_full().bg(color).border_1().border_color(hsla(0., 0., 0., 0.14));
+        let hidden = (!*tutor).then(|| div().flex_none().text_color(t.muted).child(Icon::new(IconName::EyeOff).size(px(14.))));
         let card_w = (width * 0.24).max(px(MEMO_MIN_W)).min(px(MEMO_MAX_W)).min(width);
         let top = height * at.y as f32;
         let font = px(memo_font_px(*size, MemoShown::Inline { slide_h: f32::from(height) as f64 }).unwrap_or(MEMO_UI_FONT_PX) as f32);
@@ -979,30 +991,37 @@ impl Viewer {
             let id = item.id.clone();
             move |this, e: &MouseDownEvent, window, cx| this.press_item(slide, id.clone(), e, window, cx)
         });
+        let stop = |_: &MouseDownEvent, _: &mut Window, cx: &mut App| cx.stop_propagation();
         if *collapsed && editing.is_none() {
+            // The web's .memo-card.is-collapsed: a pill of its dot, the start of the text, the tag count.
             let preview = memo_preview(text, 24);
-            return div()
+            return h_flex()
                 .id(SharedString::from(format!("memo-{}", item.id)))
                 .child(self.measure_box(&item.id))
                 .absolute()
                 .left((width * at.x as f32).min(width - px(PILL_MAX_W)).max(px(0.)))
                 .top(top)
                 .max_w(px(PILL_MAX_W))
-                .px_2()
-                .py_0p5()
+                .gap(px(6.))
+                .pl(px(6.))
+                .pr(px(10.))
+                .py(px(2.))
                 .rounded_full()
-                .text_xs()
-                .bg(color)
-                .text_color(rgb(TEXT_INK))
-                .border_2()
-                .border_color(if selected { theme.ring } else { transparent_black() })
-                .shadow_sm()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_size(px(12.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .bg(tint)
+                .text_color(t.text)
+                .border_1()
+                .border_color(edge)
+                .shadow(shadow)
                 .cursor(CursorStyle::PointingHand)
                 .on_mouse_down(MouseButton::Left, press)
-                .flex()
-                .items_center()
-                .gap_1()
+                .child(swatch)
                 .child(div().min_w_0().truncate().child(if preview.is_empty() { m.memo_fallback.to_string() } else { preview }))
+                .when(!tags.is_empty(), |d| d.child(div().flex_none().text_size(px(10.)).text_color(t.muted).child(format!("#{}", tags.len()))))
+                .children(hidden)
                 .children(dot)
                 .into_any_element();
         }
@@ -1013,7 +1032,20 @@ impl Viewer {
                 this.write(slide, vec![update(&id, json!({ "collapsed": true }))], cx);
             }
         });
+        let toggle_tutor = cx.listener({
+            let (id, tutor) = (item.id.clone(), *tutor);
+            move |this, _: &ClickEvent, _, cx| {
+                this.write(slide, vec![update(&id, json!({ "tutor": !tutor }))], cx);
+            }
+        });
+        let attach = cx.listener({
+            let item = item.clone();
+            move |this, _: &ClickEvent, _, cx| cx.emit(ViewerEvent::AttachItems { slide, items: vec![item.clone()], ink: !this.pens.hidden })
+        });
+        let title = memo_preview(text, 40);
         let extras = self.memo_extras(slide, &item.id, tags, links, editing, cx);
+        let (on, shown_tip) = (*tutor, if *tutor { m.tutor_shown_title } else { m.tutor_hidden_title });
+        let attach_tip = es_i18n::msg().attach.memo_attach_title;
         div()
             .id(SharedString::from(format!("memo-{}", item.id)))
             .child(self.measure_box(&item.id))
@@ -1021,47 +1053,124 @@ impl Viewer {
             .left((width * at.x as f32).min(width - card_w).max(px(0.)))
             .top(top)
             .w(card_w)
-            .rounded_md()
-            .overflow_hidden()
-            .bg(white())
-            .border_2()
-            .border_color(if selected { theme.ring } else { color })
-            .shadow_md()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .pb(px(6.))
+            .rounded(px(8.))
+            .bg(tint)
+            .border_1()
+            .border_color(edge)
+            .shadow(shadow)
+            .text_size(px(13.))
+            .text_color(t.text)
             .cursor(if editing.is_some() { CursorStyle::IBeam } else { CursorStyle::PointingHand })
             .on_mouse_down(MouseButton::Left, press)
             .when_some(editing, |d, e| d.track_focus(&e.card))
             .child(
+                // .memo-head: the dot, 접기, the start of the text, hidden from the tutor, its questions.
                 h_flex()
-                    .pl_2()
-                    .pr_0p5()
-                    .bg(color)
-                    .text_xs()
-                    .text_color(rgb(TEXT_INK))
-                    .child(div().flex_1().child(m.memo_fallback))
-                    .children(dot)
+                    .gap(px(4.))
+                    .min_h(px(26.))
+                    .pt(px(4.))
+                    .pr(px(4.))
+                    .pl(px(8.))
+                    .child(swatch)
                     .child(
-                        Button::new(SharedString::from(format!("fold-{}", item.id)))
-                            .xsmall()
-                            .ghost()
-                            .icon(IconName::ChevronUp)
-                            .tooltip(m.collapse_title)
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        div()
+                            .id(SharedString::from(format!("fold-{}", item.id)))
+                            .flex_none()
+                            .px(px(2.))
+                            .text_color(t.text_2)
+                            .cursor_pointer()
+                            .child(Icon::new(IconName::ChevronDown).size(px(13.)))
+                            .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(m.collapse_title).build(window, cx))
+                            .on_mouse_down(MouseButton::Left, stop)
                             .on_click(fold),
-                    ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.text_2)
+                            .child(if title.is_empty() { m.memo_fallback.to_string() } else { title }),
+                    )
+                    .children(hidden)
+                    .children(dot),
             )
             .child(
                 div()
-                    .p_2()
+                    .px(px(8.))
+                    .py(px(4.))
+                    .min_h(px(38.))
                     .text_size(font)
                     .line_height(font * MEMO_LINE_HEIGHT as f32)
-                    .text_color(rgb(TEXT_INK))
+                    .text_color(t.text)
                     .map(|d| match editing {
-                        Some(e) => d.child(Textarea::new(&e.state).appearance(false)),
-                        None if text.is_empty() => d.child(div().text_color(theme.muted_foreground).child(m.memo_placeholder)),
+                        // The editor insets its text by the kit's 10 × 8 px: taken back, the text stays where it was shown.
+                        Some(e) => d.child(Textarea::new(&e.state).appearance(false).mx(px(-10.)).my(px(-8.))),
+                        None if text.is_empty() => d.child(div().text_color(t.muted).child(m.memo_placeholder)),
                         None => d.child(text.clone()),
                     }),
             )
             .children(extras)
+            .child(
+                // .memo-foot: 튜터에게 보이기 (green while on) and 첨부.
+                h_flex()
+                    .gap(px(4.))
+                    .pl(px(8.))
+                    .pr(px(6.))
+                    .cursor(CursorStyle::Arrow)
+                    .child(
+                        h_flex()
+                            .id(SharedString::from(format!("memo-eye-{}", item.id)))
+                            .flex_none()
+                            .gap(px(4.))
+                            .h(px(22.))
+                            .pl(px(6.))
+                            .pr(px(8.))
+                            .rounded_full()
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .whitespace_nowrap()
+                            .cursor_pointer()
+                            .map(|d| {
+                                if on {
+                                    d.bg(t.ok_soft).text_color(t.ok)
+                                } else {
+                                    d.text_color(t.muted).hover(move |s| s.bg(t.surface_2).text_color(t.text_2))
+                                }
+                            })
+                            .child(Icon::new(if on { IconName::Eye } else { IconName::EyeOff }).size(px(14.)))
+                            .child(m.tutor_show)
+                            .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(shown_tip).build(window, cx))
+                            .on_mouse_down(MouseButton::Left, stop)
+                            .on_click(toggle_tutor),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        h_flex()
+                            .id(SharedString::from(format!("memo-attach-{}", item.id)))
+                            .flex_none()
+                            .gap(px(4.))
+                            .px(px(6.))
+                            .py(px(1.))
+                            .rounded(px(8.))
+                            .text_size(px(11.))
+                            .text_color(t.muted)
+                            .whitespace_nowrap()
+                            .cursor_pointer()
+                            .hover(move |s| s.text_color(t.text_2))
+                            .child(Icon::new(IconName::Paperclip).size(px(12.)))
+                            .child(es_i18n::msg().attach.menu_attach)
+                            .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(attach_tip).build(window, cx))
+                            .on_mouse_down(MouseButton::Left, stop)
+                            .on_click(attach),
+                    ),
+            )
             .into_any_element()
     }
 
@@ -1125,20 +1234,22 @@ impl Viewer {
             let (t, memo) = (tag.clone(), id.to_string());
             tag_row.push(
                 h_flex()
-                    .px_1p5()
-                    .gap_0p5()
+                    .px(px(6.))
+                    .gap(px(2.))
                     .rounded_full()
                     .bg(colors.accent_soft)
                     .text_color(colors.accent)
                     .font_weight(FontWeight::SEMIBOLD)
+                    .whitespace_nowrap()
                     .child(format!("#{tag}"))
                     .when(on, |c| {
                         c.child(
-                            Button::new(SharedString::from(format!("tag-x-{id}-{tag}")))
-                                .xsmall()
-                                .ghost()
-                                .icon(IconName::Close)
-                                .tooltip(m.tag_remove_title)
+                            div()
+                                .id(SharedString::from(format!("tag-x-{id}-{tag}")))
+                                .pl(px(2.))
+                                .cursor_pointer()
+                                .child(Icon::new(IconName::Close).size(px(11.)))
+                                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(m.tag_remove_title).build(window, cx))
                                 .on_mouse_down(MouseButton::Left, stop)
                                 .on_click(cx.listener(move |this, _, _, cx| this.remove_tag(slide, &memo, &t, cx))),
                         )
@@ -1182,26 +1293,38 @@ impl Viewer {
                 MemoLink::Recording { .. } => Some(IconName::Mic),
             };
             let (go, memo) = (link.clone(), id.to_string());
+            // The web's .memo-link: a pill of the link (the accent; dimmed when it leads nowhere) and its ×.
             link_row.push(
                 h_flex()
+                    .overflow_hidden()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(colors.border)
+                    .bg(colors.surface)
                     .child(
-                        Button::new(SharedString::from(format!("link-{id}-{i}")))
-                            .xsmall()
-                            .outline()
-                            .when_some(icon, |b, icon| b.icon(icon))
-                            .label(label)
-                            .tooltip(title)
-                            .disabled(!can)
+                        h_flex()
+                            .id(SharedString::from(format!("link-{id}-{i}")))
+                            .max_w(px(180.))
+                            .gap(px(3.))
+                            .px(px(6.))
+                            .py(px(1.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(if can { colors.accent } else { colors.muted })
+                            .when_some(icon, |b, icon| b.child(Icon::new(icon).size(px(11.))))
+                            .child(div().min_w_0().truncate().child(label))
+                            .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(window, cx))
                             .on_mouse_down(MouseButton::Left, stop)
-                            .on_click(cx.listener(move |this, _, window, cx| this.follow_link(go.clone(), window, cx))),
+                            .when(can, |b| b.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| this.follow_link(go.clone(), window, cx)))),
                     )
                     .when(on, |c| {
                         c.child(
-                            Button::new(SharedString::from(format!("link-x-{id}-{i}")))
-                                .xsmall()
-                                .ghost()
-                                .icon(IconName::Close)
-                                .tooltip(m.remove_link_title)
+                            div()
+                                .id(SharedString::from(format!("link-x-{id}-{i}")))
+                                .px(px(5.))
+                                .text_color(colors.muted)
+                                .cursor_pointer()
+                                .child(Icon::new(IconName::Close).size(px(11.)))
+                                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(m.remove_link_title).build(window, cx))
                                 .on_mouse_down(MouseButton::Left, stop)
                                 .on_click(cx.listener(move |this, _, _, cx| this.remove_link(slide, &memo, i, cx))),
                         )
@@ -1281,11 +1404,10 @@ impl Viewer {
         });
         Some(
             v_flex()
-                .px_2()
-                .pb_2()
-                .gap_1()
-                .text_xs()
-                .text_color(rgb(TEXT_INK))
+                .px(px(8.))
+                .gap(px(4.))
+                .text_size(px(11.))
+                .text_color(colors.text)
                 .cursor(CursorStyle::Arrow)
                 .when(!tag_row.is_empty(), |c| c.child(h_flex().flex_wrap().items_center().gap_1().children(tag_row)))
                 .when(!suggestion_row.is_empty(), |c| c.child(h_flex().flex_wrap().gap_1().children(suggestion_row)))

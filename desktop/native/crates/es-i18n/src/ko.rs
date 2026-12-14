@@ -496,6 +496,7 @@ pub static TEXTS: Texts = Texts {
         bold: "굵게",
         tutor_shown_title: "튜터에게 보이기 — 질문할 때 이 메모도 함께 가요 (클릭하면 숨김)",
         tutor_hidden_title: "튜터에게 숨김 — 이 메모는 튜터가 보지 않아요 (클릭하면 보이기)",
+        tutor_show: "튜터에게 보이기",
         tag_placeholder: "태그 추가…",
         tag_remove_title: "태그 빼기",
         link: "연결",

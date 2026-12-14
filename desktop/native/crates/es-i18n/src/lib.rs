@@ -710,6 +710,8 @@ pub struct Annot {
     pub bold: &'static str,
     pub tutor_shown_title: &'static str,
     pub tutor_hidden_title: &'static str,
+    /// A memo's 튜터에게 보이기 (its foot).
+    pub tutor_show: &'static str,
     // A memo's tags and links.
     pub tag_placeholder: &'static str,
     pub tag_remove_title: &'static str,

@@ -517,6 +517,7 @@ pub static TEXTS: Texts = Texts {
         bold: "Bold",
         tutor_shown_title: "Shown to tutor — this memo goes along when you ask a question (click to hide)",
         tutor_hidden_title: "Hidden from tutor — the tutor doesn't see this memo (click to show)",
+        tutor_show: "Show to tutor",
         tag_placeholder: "Add a tag…",
         tag_remove_title: "Remove tag",
         link: "Link",

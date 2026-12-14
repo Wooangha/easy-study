@@ -71,6 +71,13 @@ fn of(values: [u32; 20]) -> Tokens {
     }
 }
 
+/// CSS `color-mix(in srgb, a weight, b)`: `weight` of `a`, the rest of `b`.
+pub fn mix(a: Hsla, b: Hsla, weight: f32) -> Hsla {
+    let (a, b) = (a.to_rgb(), b.to_rgb());
+    let m = |x: f32, y: f32| x * weight + y * (1. - weight);
+    Rgba { r: m(a.r, b.r), g: m(a.g, b.g), b: m(a.b, b.b), a: m(a.a, b.a) }.into()
+}
+
 /// The tokens of the light or dark theme, whichever is in use.
 pub fn tokens(cx: &App) -> Tokens {
     of(if cx.theme().mode.is_dark() { DARK } else { LIGHT })
