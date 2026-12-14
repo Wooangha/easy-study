@@ -26,7 +26,7 @@ use es_core::usage::{
 };
 use es_core::providers::ProviderChoice;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants};
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{InputEvent, Paste, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
@@ -783,7 +783,7 @@ impl ChatPanel {
                 .whitespace_nowrap()
         };
         let history = tool("chat-history")
-            .child(Icon::new(IconName::RotateCcw).size(px(15.)))
+            .child(Icon::new(IconName::RotateCcwClock).size(px(15.)))
             .when(count > 1, |d| d.child(div().text_size(px(11.)).font_weight(FontWeight::BOLD).text_color(t.accent).child(count.to_string())))
             .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx));
         let history = if count == 0 {
@@ -799,7 +799,7 @@ impl ChatPanel {
                 tool("chat-new-btn")
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
-                    .child(Icon::new(IconName::PenLine).size(px(15.)))
+                    .child(Icon::new(IconName::SquarePen).size(px(15.)))
                     .child(m.new_chat)
                     .tooltip(|window, cx| Tooltip::new(es_i18n::msg().chat.start).build(window, cx)),
                 t.surface_2,
@@ -841,19 +841,8 @@ impl ChatPanel {
                         let chat = chat_entity.clone();
                         menu = menu.separator().item(PopupMenuItem::new(m.delete).disabled(running).on_click(move |_, window, cx| {
                             let (chat, id) = (chat.clone(), id.clone());
-                            window.open_alert_dialog(cx, move |alert, _, _| {
-                                let (chat, id) = (chat.clone(), id.clone());
-                                alert
-                                    .title(m.delete_confirm_title)
-                                    .description(m.delete_confirm_message)
-                                    .show_cancel(true)
-                                    .cancel_text(es_i18n::msg().common.cancel)
-                                    .ok_text(m.delete_confirm_label)
-                                    .ok_variant(ButtonVariant::Danger)
-                                    .on_ok(move |_, _, cx| {
-                                        let _ = chat.update(cx, |c, cx| c.delete_session(id.clone(), cx));
-                                        true
-                                    })
+                            crate::palette::confirm_deletion(window, cx, m.delete_confirm_title, m.delete_confirm_message, m.delete_confirm_label, move |_, cx| {
+                                let _ = chat.update(cx, |c, cx| c.delete_session(id.clone(), cx));
                             });
                         }));
                     }

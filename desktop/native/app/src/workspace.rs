@@ -25,7 +25,8 @@ use crate::viewer::Viewer;
 /// How often the lectures that are being converted are asked for again (web/src/hooks/useDocs.ts POLL_MS).
 const POLL: Duration = Duration::from_millis(800);
 /// The side panel's width, and how far it can be dragged.
-const SIDE_WIDTH: f32 = 440.;
+/// The side panel's share of the window until it is resized: the web's split (slides 58 %, the panel 42 %).
+const SIDE_SHARE: f32 = 0.42;
 const SIDE_MIN: f32 = 320.;
 const SIDE_MAX: f32 = 900.;
 
@@ -795,7 +796,7 @@ impl Workspace {
     }
 
     /// The slides, and the side panel beside them (its width is the user's, kept when the window changes size).
-    fn render_lecture(&self, viewer: Entity<Viewer>, cx: &mut Context<Self>) -> AnyElement {
+    fn render_lecture(&self, viewer: Entity<Viewer>, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(digest) = self.digest.clone().filter(|_| !self.ui.layout().side_hidden) else {
             return viewer.into_any_element();
         };
@@ -924,7 +925,7 @@ impl Workspace {
                     .children(tools),
             )
             .child(div().flex_1().min_h_0().child(content));
-        let width = self.ui.layout().side_width.unwrap_or(SIDE_WIDTH);
+        let width = self.ui.layout().side_width.unwrap_or_else(|| (f32::from(window.viewport_size().width) * SIDE_SHARE).round().clamp(SIDE_MIN, SIDE_MAX));
         h_resizable("lecture-split")
             .child(resizable_panel().child(viewer))
             .child(resizable_panel().size(px(width)).size_range(px(SIDE_MIN)..px(SIDE_MAX)).fixed().child(side))
@@ -1024,7 +1025,7 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = match &self.screen {
             Screen::Library => self.render_library(window, cx).into_any_element(),
-            Screen::Lecture(viewer) => self.render_lecture(viewer.clone(), cx),
+            Screen::Lecture(viewer) => self.render_lecture(viewer.clone(), window, cx),
         };
         v_flex_full()
             .key_context("Workspace")

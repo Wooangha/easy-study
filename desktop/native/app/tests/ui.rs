@@ -277,7 +277,7 @@ fn zoom(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Worksp
         press(cx, window, "j");
     }
     settle(cx, window, |_| true);
-    let at = point(px(820.), px(430.));
+    let at = point(px(560.), px(430.));
     let near = |a: f32, b: f32, what: &str| assert!((a - b).abs() < 0.01, "{what}: {a} ≠ {b}");
     let before = cx.update(|cx| viewer.read(cx).point_at(at)).unwrap();
     let wheel = |cx: &mut HeadlessAppContext, dy: f32| {

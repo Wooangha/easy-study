@@ -77,7 +77,7 @@ pub fn tokens(cx: &App) -> Tokens {
 }
 
 /// A deletion's question, as the web's confirm dialog: 취소 and a red OK (`.primary-btn.is-danger`; the kit's own
-/// danger button is a pale one). Enter answers yes, Esc no.
+/// danger button is a pale one). Enter answers yes, Esc no. An empty description is left out.
 pub fn confirm_deletion(
     window: &mut Window,
     cx: &mut App,
@@ -97,7 +97,7 @@ pub fn confirm_deletion(
         };
         alert
             .title(title.clone())
-            .description(description.clone())
+            .when(!description.is_empty(), |a| a.description(description.clone()))
             .show_cancel(true)
             .cancel_text(cancel)
             .ok_text(ok.clone())

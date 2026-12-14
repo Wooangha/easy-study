@@ -24,7 +24,7 @@ use es_core::recording::settings::StoredRecordingSettings;
 use es_core::recording::timeline::format_clock;
 use es_core::types::{AlignmentKind, AlignmentMarker, ProviderInfo, RecordingInfo, RecordingSource, TranscriptSegment, TranscriptStatus};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants};
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
@@ -529,20 +529,9 @@ impl RecordingsPanel {
         let d = &es_i18n::msg().recording.detail.delete_confirm;
         let message = if is_live(info.status) { d.message_live } else { d.message };
         let panel = cx.entity().downgrade();
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let (panel, info) = (panel.clone(), info.clone());
-            alert
-                .title((d.title)(&info.title))
-                .description(message)
-                .show_cancel(true)
-                .cancel_text(es_i18n::msg().common.cancel)
-                .ok_text(d.confirm_label)
-                .ok_variant(ButtonVariant::Danger)
-                .on_ok(move |_, window, cx| {
-                    let info = info.clone();
-                    let _ = panel.update(cx, |this, cx| this.really_delete(info, window, cx));
-                    true
-                })
+        crate::palette::confirm_deletion(window, cx, (d.title)(&info.title), message, d.confirm_label, move |window, cx| {
+            let info = info.clone();
+            let _ = panel.update(cx, |this, cx| this.really_delete(info, window, cx));
         });
     }
 

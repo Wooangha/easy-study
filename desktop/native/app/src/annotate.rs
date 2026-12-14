@@ -26,7 +26,7 @@ use es_core::attachments::{MIN_REGION_PX, REGION_MENU_HEIGHT_PX, drag_moved, reg
 use es_core::menu::{MenuPlaceInput, PxRect, PxSize, menu_max_width, place_item_menu, union_px};
 use es_core::text_select::text_highlight_from_drag;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants};
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::checkbox::Checkbox;
@@ -508,25 +508,14 @@ impl Viewer {
         let (title, message) =
             if items.len() == 1 { (m.confirm_delete_memo.to_string(), None) } else { ((m.confirm_delete_title)(items.len()), Some((m.confirm_delete_message)(memos))) };
         let viewer = cx.entity().downgrade();
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let (viewer, ops) = (viewer.clone(), ops.clone());
-            alert
-                .title(title.clone())
-                .when_some(message.clone(), |a, msg| a.description(msg))
-                .show_cancel(true)
-                .cancel_text(es_i18n::msg().common.cancel)
-                .ok_text(m.delete)
-                .ok_variant(ButtonVariant::Danger)
-                .on_ok(move |_, window, cx| {
-                    let ops = ops.clone();
-                    let _ = viewer.update(cx, |v, cx| {
-                        v.end_editing(window, cx);
-                        v.write(sel.slide, ops, cx);
-                        v.selection = None;
-                        cx.notify();
-                    });
-                    true
-                })
+        crate::palette::confirm_deletion(window, cx, title, message.unwrap_or_default(), m.delete, move |window, cx| {
+            let ops = ops.clone();
+            let _ = viewer.update(cx, |v, cx| {
+                v.end_editing(window, cx);
+                v.write(sel.slide, ops, cx);
+                v.selection = None;
+                cx.notify();
+            });
         });
     }
 

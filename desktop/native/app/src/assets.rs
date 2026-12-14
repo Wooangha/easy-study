@@ -8,7 +8,8 @@ gpui_kit::assets::icon_assets!(
     ExtraIcons,
     [
         Baseline, Circle, Download, Eraser, Folders, GraduationCap, GripVertical, Highlighter, Hourglass, Image, Link, ListPlus, Lock, MapPin,
-        MessageCircle, MousePointer2, NotebookPen, Paperclip, PenLine, Pin, RotateCcw, Save, Send, SquareDashed, StickyNote, Type, Upload, Zap,
+        MessageCircle, MousePointer2, NotebookPen, Paperclip, PenLine, Pin, RotateCcw, RotateCcwClock, Save, Send, SquareDashed, SquarePen, StickyNote,
+        Type, Upload, Zap,
     ]
 );
 

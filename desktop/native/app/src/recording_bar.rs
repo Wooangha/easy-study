@@ -14,8 +14,7 @@ use es_core::recording::uploader::{UploadError, UploaderFatal};
 use es_core::types::{CreateLiveRecordingRequest, RecordingInfo};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{Icon, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
