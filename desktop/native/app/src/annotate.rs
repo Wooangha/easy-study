@@ -29,13 +29,16 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{ActiveTheme, Disableable, Selectable, Sizable, WindowExt, h_flex, v_flex};
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::popover::Popover;
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::json;
 
 use crate::annotations::{now_iso, random_bytes};
 use crate::layer::{self, Draft, Overlay, annot_color, ink_color, to_slide};
+use crate::palette::{Tokens, tokens};
 use crate::state::Pens;
 use crate::viewer::{Viewer, ViewerEvent};
 
@@ -1128,14 +1131,18 @@ impl Viewer {
         let stop = |_: &MouseDownEvent, _: &mut Window, cx: &mut App| cx.stop_propagation();
         let on = editing.is_some();
         let mut tag_row: Vec<AnyElement> = Vec::new();
+        // A tag: the accent on its soft tint, in a pill (web `.memo-tag`).
+        let colors = tokens(cx);
         for tag in tags {
             let (t, memo) = (tag.clone(), id.to_string());
             tag_row.push(
                 h_flex()
                     .px_1p5()
                     .gap_0p5()
-                    .rounded_sm()
-                    .bg(rgb(0xeef0f4))
+                    .rounded_full()
+                    .bg(colors.accent_soft)
+                    .text_color(colors.accent)
+                    .font_weight(FontWeight::SEMIBOLD)
                     .child(format!("#{tag}"))
                     .when(on, |c| {
                         c.child(
@@ -1427,6 +1434,7 @@ impl Viewer {
     /// The selected region (dashed) and its menu: 첨부, 이 부분 설명해줘, 취소.
     fn region_menu(&self, slide: u32, rect: RegionRect, width: Pixels, height: Pixels, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
+        let t = tokens(cx);
         let a = &es_i18n::msg().attach;
         let (w, h) = (f32::from(width) as f64, f32::from(height) as f64);
         let (top, bottom) = (rect.y * h, (rect.y + rect.h) * h);
@@ -1456,34 +1464,26 @@ impl Viewer {
                     .absolute()
                     .left_0()
                     .top(px((menu_top - top) as f32))
-                    .gap_1()
-                    .p_1()
-                    .rounded_md()
+                    .gap(px(2.))
+                    .p(px(3.))
+                    .rounded(px(10.))
                     .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.popover)
-                    .shadow_md()
+                    .border_color(t.border_strong)
+                    .bg(t.surface)
+                    .shadow_lg()
                     .occlude()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
-                        Button::new("region-attach")
-                            .xsmall()
-                            .ghost()
-                            .icon(IconName::Paperclip)
-                            .label(a.menu_attach)
-                            .tooltip(a.menu_attach_title)
+                        menu_btn("region-attach", Some(IconName::Paperclip), Some(a.menu_attach.into()), t.text, t.surface_2)
+                            .tooltip(tip(a.menu_attach_title))
                             .on_click(cx.listener(move |this, _, _, cx| this.use_region(slide, rect, false, cx))),
                     )
                     .child(
-                        Button::new("region-ask")
-                            .xsmall()
-                            .primary()
-                            .icon(IconName::Send)
-                            .label(ask)
-                            .tooltip((a.menu_ask_title)(ask))
+                        menu_btn("region-ask", Some(IconName::MessageCircle), Some(ask.into()), t.accent, t.accent_soft)
+                            .tooltip(tip((a.menu_ask_title)(ask)))
                             .on_click(cx.listener(move |this, _, _, cx| this.use_region(slide, rect, true, cx))),
                     )
-                    .child(Button::new("region-cancel").xsmall().ghost().icon(IconName::Close).tooltip(a.menu_cancel).on_click(cx.listener(|this, _, _, cx| {
+                    .child(menu_close("region-cancel", &t).tooltip(tip(a.menu_cancel)).on_click(cx.listener(|this, _, _, cx| {
                         this.region = None;
                         cx.notify();
                     }))),
@@ -1535,7 +1535,8 @@ impl Viewer {
             outside: items.iter().any(|it| matches!(it.kind, ItemKind::Memo { .. })),
         });
 
-        let theme = cx.theme().clone();
+        let t = tokens(cx);
+        let dark = cx.theme().mode.is_dark();
         let m = &es_i18n::msg().annot;
         let single = (items.len() == 1).then(|| items[0]);
         let many = items.len() > 1;
@@ -1543,40 +1544,28 @@ impl Viewer {
         let all_ink = strokes == items.len();
         let palette: &[AnnotationColor] = if all_ink { &es_api::INK_COLORS } else if strokes == 0 { &es_api::ANNOTATION_COLORS } else { &[] };
         let common = items.iter().all(|it| it.color == items[0].color).then_some(items[0].color);
-        let mut row = h_flex().flex_nowrap().gap_1().items_center();
+        let mut row = h_flex().flex_nowrap().gap(px(2.)).items_center();
         if many {
-            row = row.child(div().px_1().text_xs().text_color(theme.muted_foreground).child((m.count)(items.len())));
+            row = row.child(div().flex_none().px(px(6.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(t.muted).child((m.count)(items.len())));
         }
-        for &c in palette {
-            let fill = if all_ink { ink_color(c) } else { annot_color(c) };
-            let title = if many { (m.color_all_title)(color_name(c)) } else { color_name(c).to_string() };
-            row = row.child(
-                div()
-                    .id(SharedString::from(format!("menu-color-{c:?}")))
-                    .flex_none()
-                    .size_5()
-                    .rounded_full()
-                    .bg(fill)
-                    .border_2()
-                    .border_color(if common == Some(c) { theme.foreground } else { theme.border })
-                    .cursor(CursorStyle::PointingHand)
-                    .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(window, cx))
-                    .on_click(cx.listener(move |this, _, _, cx| this.recolor_selection(c, cx))),
-            );
+        if !palette.is_empty() {
+            let dots = palette.iter().fold(h_flex().flex_none().gap(px(5.)).px(px(6.)), |dots, &c| {
+                let fill = if all_ink { ink_color(c) } else { annot_color(c) };
+                let title = if many { (m.color_all_title)(color_name(c)) } else { color_name(c).to_string() };
+                dots.child(dot(format!("menu-color-{c:?}"), fill, common == Some(c), all_ink, title, &t, dark).on_click(cx.listener(move |this, _, _, cx| this.recolor_selection(c, cx))))
+            });
+            row = row.child(dots);
         }
         if all_ink {
             let widths: Vec<f64> = items.iter().filter_map(|it| if let ItemKind::Ink { width, .. } = it.kind { Some(width) } else { None }).collect();
             let common_w = widths.iter().all(|x| *x == widths[0]).then_some(widths[0]);
-            for (i, &wd) in es_api::INK_WIDTHS.iter().enumerate() {
-                row = row.child(
-                    Button::new(SharedString::from(format!("menu-width-{i}")))
-                        .xsmall()
-                        .ghost()
-                        .label(m.ink_widths[i])
-                        .selected(common_w == Some(wd))
+            let chips = es_api::INK_WIDTHS.iter().enumerate().fold(h_flex().flex_none().gap(px(2.)), |chips, (i, &wd)| {
+                chips.child(
+                    width_chip(format!("menu-width-{i}"), wd, common_w == Some(wd), m.ink_widths[i].to_string(), &t)
                         .on_click(cx.listener(move |this, _, _, cx| this.patch_selection(json!({ "width": wd }), cx))),
-                );
-            }
+                )
+            });
+            row = row.child(chips);
         }
         if let Some(item) = single {
             let id = item.id.clone();
@@ -1587,46 +1576,38 @@ impl Viewer {
                     for (i, f) in TEXT_FONTS.into_iter().enumerate() {
                         let id = id.clone();
                         let on = font.unwrap_or(es_api::TextFont::Sans) == f;
-                        row = row.child(
-                            Button::new(SharedString::from(format!("menu-font-{i}")))
-                                .xsmall()
-                                .ghost()
-                                .label(m.fonts[i])
-                                .selected(on)
-                                .tooltip((m.font_title)(m.fonts[i]))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let font = if f == es_api::TextFont::Sans { serde_json::Value::Null } else { json!(f) };
-                                    this.write(slide, vec![update(&id, json!({ "font": font }))], cx);
-                                })),
-                        );
+                        let button = menu_btn(SharedString::from(format!("menu-font-{i}")), None, Some(m.fonts[i].into()), t.text, t.surface_2)
+                            .px(px(8.))
+                            .tooltip(tip((m.font_title)(m.fonts[i])))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let font = if f == es_api::TextFont::Sans { serde_json::Value::Null } else { json!(f) };
+                                this.write(slide, vec![update(&id, json!({ "font": font }))], cx);
+                            }));
+                        row = row.child(menu_on(button, on, &t));
                     }
                     let bold = bold.unwrap_or(false);
-                    row = row.child(
-                        Button::new("menu-bold")
-                            .xsmall()
-                            .ghost()
-                            .label("B")
-                            .selected(bold)
-                            .tooltip(m.bold)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let next = if bold { serde_json::Value::Null } else { json!(true) };
-                                this.write(slide, vec![update(&id, json!({ "bold": next }))], cx);
-                            })),
-                    );
+                    let button = menu_btn("menu-bold", None, Some("B".into()), t.text, t.surface_2)
+                        .w(px(32.))
+                        .px_0()
+                        .justify_center()
+                        .font_weight(FontWeight::BOLD)
+                        .tooltip(tip(m.bold))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let next = if bold { serde_json::Value::Null } else { json!(true) };
+                            this.write(slide, vec![update(&id, json!({ "bold": next }))], cx);
+                        }));
+                    row = row.child(menu_on(button, bold, &t));
                 }
                 ItemKind::Memo { size, tutor, collapsed, .. } => {
                     let pt = memo_size_pt(*size, Some(MemoShown::Inline { slide_h: h }));
                     row = row.child(self.size_steps(slide, &id, pt, m.memo_size_down, m.memo_size_up, (m.memo_size_title)(pt as u32), cx));
                     let (tutor, collapsed) = (*tutor, *collapsed);
                     let tid = id.clone();
-                    if let Some((_, t)) = &self.playhead {
+                    if let Some((_, t_now)) = &self.playhead {
                         let lid = id.clone();
                         row = row.child(
-                            Button::new("menu-link-now")
-                                .xsmall()
-                                .ghost()
-                                .icon(IconName::Mic)
-                                .tooltip((es_i18n::msg().annot.menu_link_now)(&es_core::recording::timeline::format_clock(*t)))
+                            menu_btn("menu-link-now", Some(IconName::Mic), None, t.text, t.surface_2)
+                                .tooltip(tip((es_i18n::msg().annot.menu_link_now)(&es_core::recording::timeline::format_clock(*t_now))))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     let Some((rid, t)) = this.playhead.clone() else { return };
                                     let link = MemoLink::Recording { rid, t: (t * 1000.).round() / 1000. };
@@ -1636,21 +1617,15 @@ impl Viewer {
                     }
                     row = row
                         .child(
-                            Button::new("menu-tutor")
-                                .xsmall()
-                                .ghost()
-                                .icon(if tutor { IconName::Eye } else { IconName::EyeOff })
-                                .tooltip(if tutor { m.tutor_shown_title } else { m.tutor_hidden_title })
+                            menu_btn("menu-tutor", Some(if tutor { IconName::Eye } else { IconName::EyeOff }), None, if tutor { t.text } else { t.muted }, t.surface_2)
+                                .tooltip(tip(if tutor { m.tutor_shown_title } else { m.tutor_hidden_title }))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.write(slide, vec![update(&tid, json!({ "tutor": !tutor }))], cx);
                                 })),
                         )
                         .child(
-                            Button::new("menu-fold")
-                                .xsmall()
-                                .ghost()
-                                .label(if collapsed { m.expand } else { m.collapse })
-                                .tooltip(if collapsed { m.expand_title } else { m.collapse_title })
+                            menu_btn("menu-fold", None, Some((if collapsed { m.expand } else { m.collapse }).into()), t.text, t.surface_2)
+                                .tooltip(tip(if collapsed { m.expand_title } else { m.collapse_title }))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.end_editing(window, cx);
                                     this.write(slide, vec![update(&id, json!({ "collapsed": !collapsed }))], cx);
@@ -1667,20 +1642,6 @@ impl Viewer {
             }
             _ => 0,
         };
-        if questions > 0 {
-            let title = (m.item_questions_title)(questions);
-            row = row.child(
-                h_flex()
-                    .id("menu-questions")
-                    .gap_0p5()
-                    .px_1()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(gpui_kit::component::Icon::new(IconName::MessageCircle).xsmall())
-                    .child(questions.to_string())
-                    .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(window, cx)),
-            );
-        }
         let attach_title = match single.map(|it| &it.kind) {
             Some(ItemKind::Memo { .. }) => es_i18n::msg().attach.memo_attach_title,
             Some(_) => es_i18n::msg().attach.item_attach_title,
@@ -1689,26 +1650,33 @@ impl Viewer {
         let attached: Vec<AnnotationItem> = items.iter().map(|it| (*it).clone()).collect();
         row = row
             .child(
-                Button::new("menu-attach")
-                    .xsmall()
-                    .ghost()
-                    .icon(IconName::Paperclip)
-                    .label(es_i18n::msg().attach.menu_attach)
-                    .tooltip(attach_title)
+                menu_btn("menu-attach", Some(IconName::Paperclip), Some(es_i18n::msg().attach.menu_attach.into()), t.text, t.surface_2)
+                    .tooltip(tip(attach_title))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.emit(ViewerEvent::AttachItems { slide, items: attached.clone(), ink: !this.pens.hidden });
                     })),
             )
             .child(
-                Button::new("menu-delete")
-                    .xsmall()
-                    .ghost()
-                    .icon(IconName::Delete)
-                    .label(m.delete)
-                    .tooltip(if many { (m.delete_many_title)(items.len()) } else { m.delete_title.to_string() })
+                menu_btn("menu-delete", Some(IconName::Delete), Some(m.delete.into()), t.danger, t.surface_2)
+                    .tooltip(tip(if many { (m.delete_many_title)(items.len()) } else { m.delete_title.to_string() }))
                     .on_click(cx.listener(|this, _, window, cx| this.delete_selection(window, cx))),
-            )
-            .child(Button::new("menu-close").xsmall().ghost().icon(IconName::Close).tooltip(m.deselect_title).on_click(cx.listener(|this, _, window, cx| this.deselect(window, cx))));
+            );
+        if questions > 0 {
+            row = row.child(
+                h_flex()
+                    .id("menu-questions")
+                    .flex_none()
+                    .gap(px(3.))
+                    .px(px(6.))
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.accent)
+                    .child(Icon::new(IconName::MessageCircle).size(px(14.)))
+                    .child(questions.to_string())
+                    .tooltip(tip((m.item_questions_title)(questions))),
+            );
+        }
+        row = row.child(menu_close("menu-close", &t).tooltip(tip(m.deselect_title)).on_click(cx.listener(|this, _, window, cx| this.deselect(window, cx))));
         let size_cell = self.menu_size.clone();
         let menu = div()
             .id("item-menu")
@@ -1716,13 +1684,13 @@ impl Viewer {
             .left(px(place.left as f32))
             .top(px(place.top as f32))
             .max_w(px(max_w as f32))
-            .p_1()
-            .rounded_md()
+            .p(px(3.))
+            .rounded(px(10.))
             .border_1()
-            .border_color(theme.border)
-            .bg(theme.popover)
-            .text_color(theme.popover_foreground)
-            .shadow_md()
+            .border_color(t.border_strong)
+            .bg(t.surface)
+            .text_color(t.text)
+            .shadow_lg()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 canvas(
@@ -1743,9 +1711,11 @@ impl Viewer {
         Some(deferred(menu).with_priority(1).into_any_element())
     }
 
-    /// − pt + of a text box's or a memo's size.
+    /// − pt + of a text box's or a memo's size (web `.annot-size`).
     #[allow(clippy::too_many_arguments)]
     fn size_steps(&self, slide: u32, id: &str, pt: f64, down: &'static str, up: &'static str, title: String, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = tokens(cx);
+        let hover = t.surface_2;
         let step = |by: f64, id: String| {
             cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
                 let next = clamp_pt(pt + by);
@@ -1754,12 +1724,34 @@ impl Viewer {
                 }
             })
         };
+        let button = |key: &'static str, label: &'static str, enabled: bool, tooltip: &'static str| {
+            div()
+                .id(key)
+                .flex_none()
+                .w(px(26.))
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(15.))
+                .text_color(t.text_2)
+                .child(label)
+                .tooltip(tip(tooltip))
+                .map(|b| if enabled { b.cursor_pointer().hover(move |s| s.bg(hover)) } else { b.opacity(0.45) })
+        };
+        let (can_down, can_up) = (pt > es_api::MIN_TEXT_SIZE_PT, pt < es_api::MAX_TEXT_SIZE_PT);
         h_flex()
             .id(SharedString::from(format!("menu-size-{id}")))
             .flex_none()
-            .child(Button::new("menu-size-down").xsmall().ghost().label("−").disabled(pt <= es_api::MIN_TEXT_SIZE_PT).tooltip(down).on_click(step(-1., id.to_string())))
-            .child(div().min_w(px(22.)).text_xs().text_center().child(format!("{pt}")).id("menu-size-pt").tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(window, cx)))
-            .child(Button::new("menu-size-up").xsmall().ghost().label("+").disabled(pt >= es_api::MAX_TEXT_SIZE_PT).tooltip(up).on_click(step(1., id.to_string())))
+            .h(px(28.))
+            .mx(px(2.))
+            .rounded(px(7.))
+            .border_1()
+            .border_color(t.border)
+            .overflow_hidden()
+            .child(button("menu-size-down", "−", can_down, down).when(can_down, |b| b.on_click(step(-1., id.to_string()))))
+            .child(div().id("menu-size-pt").min_w(px(26.)).text_size(px(13.)).text_center().child(format!("{pt}")).tooltip(tip(title)))
+            .child(button("menu-size-up", "+", can_up, up).when(can_up, |b| b.on_click(step(1., id.to_string()))))
     }
 
     /// One patch for every selected item (a stroke's width).
@@ -1771,107 +1763,379 @@ impl Viewer {
 
     // ---- the toolbar ----------------------------------------------------------------------------------------------
 
-    /// The 필기 tools: the tools, the color of new items (the inks and widths under 펜), undo / redo, 필기 보기/숨기기;
-    /// with a selection, its colors and delete instead.
-    pub(crate) fn render_tools(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
-        let m = &es_i18n::msg().annot;
-        let icons = [
-            IconName::MousePointer2,
-            IconName::SquareDashed,
-            IconName::PenLine,
-            IconName::Eraser,
-            IconName::Highlighter,
-            IconName::Baseline,
-            IconName::Square,
-            IconName::Circle,
-            IconName::Type,
-            IconName::StickyNote,
-        ];
-        let hidden = self.pens.hidden;
-        let swatch = |id: String, fill: Hsla, on: bool, title: String| {
-            div()
-                .id(SharedString::from(id))
-                .flex_none()
-                .size_5()
-                .rounded_full()
-                .bg(fill)
-                .border_2()
-                .border_color(if on { theme.foreground } else { theme.border })
-                .cursor(CursorStyle::PointingHand)
-                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(window, cx))
+    /// The toolbar's 필기 part (web AnnotationTools): the tools in one box, the color of new items (the inks, the pen's
+    /// widths and 되돌리기 / 다시 실행 under 펜 / 지우개), then ⋯ 필기 (필기 보기). `folded`: the viewer is too narrow for
+    /// them all — one button with the tool and its color opens them (as the web folds them).
+    pub(crate) fn render_tools(&self, folded: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = tokens(cx);
+        let dark = cx.theme().mode.is_dark();
+        let row = h_flex().flex_none().gap(px(10.));
+        let row = if folded {
+            row.child(self.folded_tools(&t, dark, cx))
+        } else {
+            row.child(self.tool_group(&t, dark, false, cx)).children(self.tool_options(&t, dark, cx))
         };
-        let mut row = h_flex().id("annot-tools").flex_none().px_4().py_1().gap_1().border_b_1().border_color(theme.border).bg(theme.background);
-        for (i, tool) in Tool::ALL.into_iter().enumerate() {
-            row = row.child(
-                Button::new(SharedString::from(format!("tool-{i}")))
-                    .small()
-                    .ghost()
-                    .icon(icons[i])
-                    .selected(self.tool == tool && !hidden)
-                    .disabled(hidden)
-                    .tooltip(m.tool_titles[i])
-                    .on_click(cx.listener(move |this, _, window, cx| this.set_tool(tool, window, cx))),
+        row.child(self.layer_menu(&t, cx))
+    }
+
+    /// How wide the tools are laid out in full: their box, and the colors, the pen's widths and 되돌리기 / 다시 실행
+    /// of the tool (with the gaps before them).
+    pub(crate) fn tools_width(&self) -> f32 {
+        let mut width = 10. * 28. + 9. + 6.;
+        if !self.pens.hidden {
+            let colors = if self.tool == Tool::Pen { es_api::INK_COLORS.len() } else { es_api::ANNOTATION_COLORS.len() } as f32;
+            if self.tool != Tool::Eraser {
+                width += 10. + colors * 18. + (colors - 1.) * 5.;
+            }
+            if self.tool == Tool::Pen {
+                width += 10. + 3. * 28. + 2. * 2.;
+            }
+            if self.tool.is_ink() {
+                width += 10. + 2. * 28. + 1.;
+            }
+        }
+        width
+    }
+
+    /// The toolbar's hint: what the tool does (web viewer.hint*).
+    pub(crate) fn tool_hint(&self) -> String {
+        let (v, m) = (&es_i18n::msg().viewer, &es_i18n::msg().annot);
+        let tool = if self.pens.hidden { Tool::Select } else { self.tool };
+        match tool {
+            Tool::Select => v.hint_select.to_string(),
+            Tool::Marquee => v.hint_marquee.to_string(),
+            Tool::Pen => v.hint_pen.to_string(),
+            Tool::Eraser => v.hint_eraser.to_string(),
+            _ => (v.hint_draw)(m.tools[tool_index(tool)], tool.places_with_click()),
+        }
+    }
+
+    /// The tools in one box (web `.annot-tools`): the chosen one filled with the accent (선택: raised); `vertical`: in
+    /// the folded tools' popover, with their names.
+    fn tool_group(&self, t: &Tokens, dark: bool, vertical: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let m = &es_i18n::msg().annot;
+        let hidden = self.pens.hidden;
+        let raised = if dark { t.surface_3 } else { t.surface };
+        let (hover_bg, hover_fg) = (t.surface_3, t.text);
+        let group = div().id("annot-tools").flex().flex_none().gap(px(1.)).p(px(2.)).rounded(px(8.)).border_1().border_color(t.border).bg(t.surface_2);
+        let group = if vertical { group.flex_col() } else { group.flex_row().items_center() };
+        Tool::ALL.into_iter().enumerate().fold(group, |group, (i, tool)| {
+            let button = h_flex()
+                .id(SharedString::from(format!("tool-{i}")))
+                .flex_none()
+                .h(px(if vertical { 28. } else { 24. }))
+                .min_w(px(28.))
+                .px(px(if vertical { 8. } else { 5. }))
+                .gap(px(8.))
+                .when(!vertical, |b| b.justify_center())
+                .rounded(px(6.))
+                .text_color(t.text_2)
+                .text_size(px(13.))
+                .child(Icon::new(TOOL_ICONS[i]).size(px(16.)))
+                .when(vertical, |b| b.child(m.tools[i]))
+                .tooltip(tip(m.tool_titles[i]));
+            let button = if hidden {
+                button.opacity(0.4)
+            } else {
+                let button = button.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| this.set_tool(tool, window, cx)));
+                match (self.tool == tool, tool) {
+                    (true, Tool::Select) => button.bg(raised).shadow_sm().text_color(t.text),
+                    (true, _) => button.bg(t.accent).text_color(t.accent_contrast),
+                    _ => button.hover(move |s| s.bg(hover_bg).text_color(hover_fg)),
+                }
+            };
+            group.child(button)
+        })
+    }
+
+    /// What goes with the tool: the colors of new items (the inks under 펜; none under 지우개), the pen's widths, and
+    /// 되돌리기 / 다시 실행 under 펜 / 지우개.
+    fn tool_options(&self, t: &Tokens, dark: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let m = &es_i18n::msg().annot;
+        let mut out = Vec::new();
+        if self.pens.hidden {
+            return out;
+        }
+        let pen = self.tool == Tool::Pen;
+        if self.tool != Tool::Eraser {
+            let palette: &[AnnotationColor] = if pen { &es_api::INK_COLORS } else { &es_api::ANNOTATION_COLORS };
+            let dots = palette.iter().fold(h_flex().flex_none().gap(px(5.)), |dots, &c| {
+                let swatch = if pen {
+                    dot(format!("ink-{c:?}"), ink_color(c), self.pens.ink_color == c, true, (m.ink_color_title)(color_name(c)), t, dark)
+                } else {
+                    dot(format!("color-{c:?}"), annot_color(c), self.pens.color == c, false, (m.color_title)(color_name(c)), t, dark)
+                };
+                dots.child(swatch.on_click(cx.listener(move |this, _, _, cx| {
+                    let pens = if pen { Pens { ink_color: c, ..this.pens } } else { Pens { color: c, ..this.pens } };
+                    this.set_pens(pens, cx)
+                })))
+            });
+            out.push(dots.into_any_element());
+        }
+        if pen {
+            let chips = es_api::INK_WIDTHS.iter().enumerate().fold(h_flex().flex_none().gap(px(2.)), |chips, (i, &w)| {
+                chips.child(
+                    width_chip(format!("ink-width-{i}"), w, self.pens.ink_width == w, (m.ink_width_title)(m.ink_widths[i]), t)
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_pens(Pens { ink_width: w, ..this.pens }, cx))),
+                )
+            });
+            out.push(chips.into_any_element());
+        }
+        if self.tool.is_ink() {
+            let (can_undo, can_redo) = {
+                let a = self.annotations.read(cx);
+                (a.core.history.can_undo(), a.core.history.can_redo())
+            };
+            let (hover_bg, hover_fg) = (t.surface_3, t.text);
+            let button = |id: &'static str, icon: IconName, title: &'static str, enabled: bool| {
+                h_flex()
+                    .id(id)
+                    .flex_none()
+                    .h(px(24.))
+                    .min_w(px(28.))
+                    .justify_center()
+                    .rounded(px(6.))
+                    .text_color(t.text_2)
+                    .child(Icon::new(icon).size(px(16.)))
+                    .tooltip(tip(title))
+                    .map(|b| if enabled { b.cursor_pointer().hover(move |s| s.bg(hover_bg).text_color(hover_fg)) } else { b.opacity(0.4) })
+            };
+            out.push(
+                h_flex()
+                    .flex_none()
+                    .gap(px(1.))
+                    .child(
+                        button("annot-undo", IconName::Undo2, m.undo_title, can_undo)
+                            .when(can_undo, |b| b.on_click(cx.listener(|this, _, window, cx| this.undo(window, cx)))),
+                    )
+                    .child(
+                        button("annot-redo", IconName::Redo2, m.redo_title, can_redo)
+                            .when(can_redo, |b| b.on_click(cx.listener(|this, _, window, cx| this.redo(window, cx)))),
+                    )
+                    .into_any_element(),
             );
         }
-        row = row.child(div().flex_none().w_px().h_5().mx_1().bg(theme.border));
-        if hidden {
-            // Nothing to color while 필기 is hidden.
-        } else if self.tool == Tool::Pen {
-            for &c in &es_api::INK_COLORS {
-                row = row.child(
-                    swatch(format!("ink-{c:?}"), ink_color(c), self.pens.ink_color == c, (m.ink_color_title)(color_name(c)))
-                        .on_click(cx.listener(move |this, _, _, cx| this.set_pens(Pens { ink_color: c, ..this.pens }, cx))),
-                );
-            }
-            for (i, &w) in es_api::INK_WIDTHS.iter().enumerate() {
-                row = row.child(
-                    Button::new(SharedString::from(format!("ink-width-{i}")))
-                        .xsmall()
-                        .ghost()
-                        .label(m.ink_widths[i])
-                        .selected(self.pens.ink_width == w)
-                        .tooltip((m.ink_width_title)(m.ink_widths[i]))
-                        .on_click(cx.listener(move |this, _, _, cx| this.set_pens(Pens { ink_width: w, ..this.pens }, cx))),
-                );
-            }
-        } else if self.tool != Tool::Eraser {
-            for &c in &es_api::ANNOTATION_COLORS {
-                row = row.child(
-                    swatch(format!("color-{c:?}"), annot_color(c), self.pens.color == c, (m.color_title)(color_name(c)))
-                        .on_click(cx.listener(move |this, _, _, cx| this.set_pens(Pens { color: c, ..this.pens }, cx))),
-                );
-            }
-        }
-        let (can_undo, can_redo, unsaved) = {
-            let a = self.annotations.read(cx);
-            (a.core.history.can_undo(), a.core.history.can_redo(), !a.core.unsaved.is_empty())
+        out
+    }
+
+    /// The tools folded into one button (web `.annot-tools-compact`): the tool and its color, filled with the accent
+    /// while a drawing tool is on; it opens the tools and their colors.
+    fn folded_tools(&self, t: &Tokens, dark: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let m = &es_i18n::msg().annot;
+        let tool = if self.pens.hidden { Tool::Select } else { self.tool };
+        let i = tool_index(tool);
+        let drawing = tool != Tool::Select;
+        let (fill, name) = if tool == Tool::Pen {
+            (ink_color(self.pens.ink_color), color_name(self.pens.ink_color))
+        } else {
+            (annot_color(self.pens.color), color_name(self.pens.color))
         };
-        row.child(div().flex_1())
-            .when(unsaved, |r| {
-                r.child(
-                    div()
-                        .id("annot-unsaved")
-                        .text_xs()
-                        .text_color(theme.danger)
-                        .child(m.unsaved)
-                        .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new(es_i18n::msg().annot.unsaved_title).build(window, cx)),
-                )
+        let accent = t.accent;
+        let base = h_flex()
+            .id("annot-tools-folded")
+            .flex_none()
+            .h(px(28.))
+            .px(px(8.))
+            .gap(px(4.))
+            .rounded(px(7.))
+            .border_1()
+            .text_size(px(12.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .cursor_pointer()
+            .map(|b| {
+                if drawing {
+                    b.border_color(accent).bg(accent).text_color(t.accent_contrast)
+                } else {
+                    b.border_color(t.border).bg(t.surface).text_color(t.text_2).hover(move |s| s.border_color(accent).text_color(accent))
+                }
             })
-            .child(Button::new("annot-undo").small().ghost().icon(IconName::Undo2).disabled(!can_undo).tooltip(m.undo_title).on_click(cx.listener(|this, _, window, cx| this.undo(window, cx))))
-            .child(Button::new("annot-redo").small().ghost().icon(IconName::Redo2).disabled(!can_redo).tooltip(m.redo_title).on_click(cx.listener(|this, _, window, cx| this.redo(window, cx))))
+            .child(Icon::new(TOOL_ICONS[i]).size(px(16.)))
+            .child(div().flex_none().size(px(10.)).rounded_full().bg(fill).border_1().border_color(dot_edge(dark)))
+            .tooltip(tip(format!("{} · {}", m.tools[i], name)));
+        Popover::new("annot-tools-pop")
+            .trigger(PopButton { base, open: false, accent, keep: drawing })
+            .p(px(8.))
+            .gap(px(8.))
+            .rounded(px(10.))
+            .border_color(t.border_strong)
+            .bg(t.surface)
+            .child(self.tool_group(t, dark, true, cx))
+            .children(self.tool_options(t, dark, cx))
+    }
+
+    /// ⋯ 필기 (web `.annot-menu-btn`, "필기 숨김" in the accent while hidden) and its menu: 필기 보기.
+    fn layer_menu(&self, t: &Tokens, cx: &mut Context<Self>) -> impl IntoElement {
+        let (v, m) = (&es_i18n::msg().viewer, &es_i18n::msg().annot);
+        let hidden = self.pens.hidden;
+        let accent = t.accent;
+        let base = h_flex()
+            .id("annot-layer")
+            .flex_none()
+            .h(px(28.))
+            .px(px(8.))
+            .gap(px(4.))
+            .rounded(px(7.))
+            .border_1()
+            .border_color(if hidden { accent } else { t.border })
+            .bg(t.surface)
+            .text_color(if hidden { accent } else { t.text_2 })
+            .text_size(px(12.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .hover(move |s| s.border_color(accent).text_color(accent))
+            .tooltip(tip(v.layer_title))
+            .child(Icon::new(IconName::Ellipsis).size(px(14.)))
+            .child(if hidden { v.layer_button_hidden } else { v.layer_button });
+        Popover::new("annot-layer-menu")
+            .trigger(PopButton { base, open: false, accent, keep: false })
+            .min_w(px(200.))
+            .p(px(8.))
+            .gap(px(6.))
+            .rounded(px(10.))
+            .border_color(t.border_strong)
+            .bg(t.surface)
             .child(
-                Button::new("annot-layer")
-                    .small()
-                    .ghost()
-                    .icon(if hidden { IconName::EyeOff } else { IconName::Eye })
-                    .tooltip(if hidden { m.show_layer } else { m.hide_layer })
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.end_editing(window, cx);
-                        this.selection = None;
-                        this.drag = None;
-                        this.set_pens(Pens { hidden: !this.pens.hidden, ..this.pens }, cx);
-                    })),
+                Checkbox::new("annot-layer-shown")
+                    .label(m.show_layer)
+                    .checked(!hidden)
+                    .text_size(px(13.))
+                    .on_click(cx.listener(|this, on: &bool, window, cx| this.set_layer_shown(*on, window, cx))),
             )
+    }
+
+    /// 필기 보기 / 숨기기: what is being typed or dragged ends, and the selection goes.
+    pub fn set_layer_shown(&mut self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.end_editing(window, cx);
+        self.selection = None;
+        self.drag = None;
+        self.set_pens(Pens { hidden: !shown, ..self.pens }, cx);
+    }
+}
+
+/// The tools' icons, in Tool::ALL order.
+const TOOL_ICONS: [IconName; 10] = [
+    IconName::MousePointer2,
+    IconName::SquareDashed,
+    IconName::PenLine,
+    IconName::Eraser,
+    IconName::Highlighter,
+    IconName::Baseline,
+    IconName::Square,
+    IconName::Circle,
+    IconName::Type,
+    IconName::StickyNote,
+];
+
+fn tool_index(tool: Tool) -> usize {
+    Tool::ALL.iter().position(|t| *t == tool).unwrap_or(0)
+}
+
+/// A tooltip of plain text.
+pub(crate) fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let text: SharedString = text.into();
+    move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx)
+}
+
+/// The faint edge that keeps a light color visible on white (web --ink-swatch-edge).
+fn dot_edge(dark: bool) -> Hsla {
+    if dark { white().opacity(0.5) } else { black().opacity(0.14) }
+}
+
+/// A color to pick (web `.annot-dot`): ringed when chosen — an ink's ring stands off it.
+fn dot(id: String, fill: Hsla, on: bool, ink: bool, title: String, t: &Tokens, dark: bool) -> Stateful<Div> {
+    let ring = t.text;
+    div()
+        .id(SharedString::from(id))
+        .flex_none()
+        .relative()
+        .size(px(18.))
+        .rounded_full()
+        .bg(fill)
+        .border_2()
+        .border_color(match (on, ink) {
+            (true, false) => t.text,
+            (true, true) => t.surface,
+            _ => transparent_black(),
+        })
+        .cursor_pointer()
+        .child(div().absolute().top_0().left_0().size_full().rounded_full().border_1().border_color(dot_edge(dark)))
+        .when(on && ink, |d| d.child(div().absolute().top(px(-4.)).left(px(-4.)).size(px(22.)).rounded_full().border_2().border_color(ring)))
+        .tooltip(tip(title))
+}
+
+/// A pen width to pick (web `.annot-width-chip`): a line as thick as the stroke, framed when chosen.
+fn width_chip(id: String, width: f64, on: bool, title: String, t: &Tokens) -> Stateful<Div> {
+    let line = (width * 560.).round().max(1.) as f32;
+    let hover = t.surface_3;
+    h_flex()
+        .id(SharedString::from(id))
+        .flex_none()
+        .h(px(24.))
+        .px(px(6.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(if on { t.text } else { transparent_black() })
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .child(div().w(px(14.)).h(px(line)).rounded_full().bg(t.text_2))
+        .tooltip(tip(title))
+}
+
+/// A flat button of the region's and the selection's menus (web `.region-menu-btn`).
+fn menu_btn(id: impl Into<ElementId>, icon: Option<IconName>, label: Option<SharedString>, fg: Hsla, hover: Hsla) -> Stateful<Div> {
+    let padding = if label.is_some() { 10. } else { 7. };
+    h_flex()
+        .id(id)
+        .flex_none()
+        .h(px(32.))
+        .gap(px(5.))
+        .px(px(padding))
+        .rounded(px(7.))
+        .text_color(fg)
+        .text_size(px(13.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .when_some(icon, |b, icon| b.child(Icon::new(icon).size(px(15.))))
+        .when_some(label, |b, label| b.child(label))
+}
+
+/// × of a menu: narrow and muted (web `.region-menu-btn.is-close`).
+fn menu_close(id: &'static str, t: &Tokens) -> Stateful<Div> {
+    menu_btn(id, Some(IconName::Close), None, t.muted, t.surface_2).w(px(30.)).px_0().justify_center().font_weight(FontWeight::MEDIUM)
+}
+
+/// A menu button that is on (web `.annot-bold-btn.is-active`): the accent on its soft tint.
+fn menu_on(button: Stateful<Div>, on: bool, t: &Tokens) -> Stateful<Div> {
+    if on { button.bg(t.accent_soft).text_color(t.accent) } else { button }
+}
+
+/// The trigger of a toolbar popover (⋯ 필기, the folded tools): its border and text turn to the accent while it is
+/// open (`keep`: it is filled with the accent already).
+#[derive(IntoElement)]
+struct PopButton {
+    base: Stateful<Div>,
+    open: bool,
+    accent: Hsla,
+    keep: bool,
+}
+
+impl Selectable for PopButton {
+    fn selected(mut self, selected: bool) -> Self {
+        self.open = selected;
+        self
+    }
+
+    fn is_selected(&self) -> bool {
+        self.open
+    }
+}
+
+impl RenderOnce for PopButton {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let accent = self.accent;
+        self.base.when(self.open && !self.keep, |b| b.border_color(accent).text_color(accent))
     }
 }
