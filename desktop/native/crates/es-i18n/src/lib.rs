@@ -598,6 +598,21 @@ pub struct OrganizeGone {
 pub struct Viewer {
     /// The zoom button at "fit width".
     pub fit: &'static str,
+    pub fit_title: &'static str,
+    pub zoom_out_title: &'static str,
+    pub zoom_in_title: &'static str,
+    /// The toolbar's one-line hint, per tool (hint_draw: the tool's name, whether it makes things with a click).
+    pub hint_select: &'static str,
+    pub hint_marquee: &'static str,
+    pub hint_pen: &'static str,
+    pub hint_eraser: &'static str,
+    pub hint_draw: fn(&str, bool) -> String,
+    /// The hint's tooltip: the keyboard.
+    pub keyboard_title: &'static str,
+    /// The ⋯ 필기 button (필기 hidden: its other label), its tooltip.
+    pub layer_button: &'static str,
+    pub layer_button_hidden: &'static str,
+    pub layer_title: &'static str,
 }
 
 pub struct Annot {

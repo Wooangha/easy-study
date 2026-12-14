@@ -18,14 +18,14 @@ use es_api::{Client, DeckChange, DocMeta, slide_path};
 use es_core::versions::{Badge, change_badges, change_slides, step_slide};
 use es_core::zoom::{Anchor, Column, WheelUnit, ZOOM_MAX, ZOOM_MIN, pinch_zoom, snap_zoom, step_zoom, wheel_zoom, zoom_percent};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex};
+use gpui_kit::component::{ActiveTheme, Icon, h_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::annotate::{Drag, Editing, Selection};
+use crate::annotate::{Drag, Editing, Selection, tip};
 use crate::annotations::Annotations;
 use crate::layer::InkCache;
+use crate::palette::{Tokens, tokens};
 use crate::state::Pens;
 use es_core::annotations::Tool;
 
@@ -38,7 +38,9 @@ const KEEP_IMAGES: usize = 12;
 /// A wheel zoom is kept (written to ui-state.json) this long after its last step.
 const COMMIT_ZOOM: std::time::Duration = std::time::Duration::from_millis(300);
 /// Above the scroller: the top bar and the toolbar (until the scroller has been laid out once).
-const ABOVE: f32 = 88.;
+const ABOVE: f32 = 89.;
+/// The toolbar's width besides the tools and the hint: its padding, the page box, ⋯ 필기, − 맞춤 + and the gaps.
+const TOOLBAR_FIXED: f32 = 24. + 80. + 10. + 10. + 62. + 10. + 10. + 112.;
 
 actions!(viewer, [NextSlide, PrevSlide, ZoomIn, ZoomOut, ZoomFit, UndoAnnotation, RedoAnnotation, DeleteSelected, Cancel]);
 
@@ -254,8 +256,9 @@ impl Viewer {
         }
     }
 
+    /// The banner of the deck's last swap (web DeckBanner): what changed, ‹ › through those slides, 되돌리기, ×.
     fn render_banner(&self, change: &DeckChange, cx: &mut Context<Self>) -> impl IntoElement {
-        let (m, theme) = (&es_i18n::msg().versions, cx.theme().clone());
+        let (m, t) = (&es_i18n::msg().versions, tokens(cx));
         let apply = change.kind == "apply";
         let mut text = (if apply { m.banner_applied } else { m.banner_undone }).to_string();
         if apply {
@@ -270,56 +273,52 @@ impl Viewer {
         }
         let steps = !change_slides(change).is_empty();
         let (doc_id, from_rev) = (self.doc.id.clone(), self.doc.deck_rev.unwrap_or(0));
+        let (hover_bg, hover_border) = (t.surface_2, t.border_strong);
         h_flex()
             .id("deck-banner")
             .flex_none()
-            .gap_2()
-            .pl_3()
-            .pr_2()
-            .py_1()
+            .gap(px(8.))
+            .pl(px(12.))
+            .pr(px(8.))
+            .py(px(5.))
             .border_b_1()
-            .border_color(theme.border)
-            .bg(theme.accent)
-            .text_sm()
-            .child(Icon::new(IconName::Info).small().text_color(theme.muted_foreground))
+            .border_color(t.border)
+            .bg(t.accent_soft)
+            .text_color(t.text)
+            .text_size(px(13.))
             .child(div().min_w_0().child(text))
             .when(steps, |c| {
                 c.child(
-                    Button::new("deck-prev")
-                        .xsmall()
-                        .ghost()
-                        .icon(IconName::ChevronLeft)
-                        .tooltip(m.prev)
-                        .on_click(cx.listener(|this, _, _, cx| this.step_change(-1, cx))),
-                )
-                .child(
-                    Button::new("deck-next")
-                        .xsmall()
-                        .ghost()
-                        .icon(IconName::ChevronRight)
-                        .tooltip(m.next)
-                        .on_click(cx.listener(|this, _, _, cx| this.step_change(1, cx))),
+                    h_flex()
+                        .flex_none()
+                        .gap(px(2.))
+                        .child(icon_btn("deck-prev", IconName::ChevronLeft, 26., 6., false, &t).tooltip(tip(m.prev)).on_click(cx.listener(|this, _, _, cx| this.step_change(-1, cx))))
+                        .child(icon_btn("deck-next", IconName::ChevronRight, 26., 6., false, &t).tooltip(tip(m.next)).on_click(cx.listener(|this, _, _, cx| this.step_change(1, cx)))),
                 )
             })
             .child(div().flex_1())
             .when(apply && change.undoable, |c| {
                 c.child(
-                    Button::new("deck-undo")
-                        .xsmall()
-                        .ghost()
-                        .icon(IconName::Undo2)
-                        .label(m.undo)
+                    h_flex()
+                        .id("deck-undo")
+                        .flex_none()
+                        .gap(px(4.))
+                        .px(px(8.))
+                        .py(px(3.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(t.border)
+                        .bg(t.surface)
+                        .text_size(px(12.))
+                        .whitespace_nowrap()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover_bg).border_color(hover_border))
+                        .child(Icon::new(IconName::Undo2).size(px(13.)))
+                        .child(m.undo)
                         .on_click(cx.listener(move |_, _, _, cx| cx.emit(ViewerEvent::Undo { doc_id: doc_id.clone(), from_rev }))),
                 )
             })
-            .child(
-                Button::new("deck-dismiss")
-                    .xsmall()
-                    .ghost()
-                    .icon(IconName::Close)
-                    .tooltip(m.dismiss)
-                    .on_click(cx.listener(|this, _, _, cx| this.dismiss_banner(cx))),
-            )
+            .child(icon_btn("deck-dismiss", IconName::Close, 26., 6., false, &t).tooltip(tip(m.dismiss)).on_click(cx.listener(|this, _, _, cx| this.dismiss_banner(cx))))
     }
 
     fn set_focused(&mut self, slide: u32, cx: &mut Context<Self>) {
@@ -427,13 +426,38 @@ impl Viewer {
         .size_0()
     }
 
+    /// A slide (web `.slide-box`): a rounded card with its number in a pill at the top left (the accent on the focused
+    /// slide, which an accent ring stands around), 수정 / 새로 in that pill, and 저장 안 됨 at the bottom right.
     fn slide(&self, index: usize, width: Pixels, focused: bool, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme().clone();
+        let t = tokens(cx);
+        // web --overlay.
+        let overlay: Hsla = if cx.theme().mode.is_dark() { black().opacity(0.66) } else { Hsla::from(rgb(0x0f1219)).opacity(0.62) };
         let height = slide_height(width, self.doc.aspect_ratio);
         let slide = index as u32 + 1;
         let url = self.client.url(&slide_path::view(&self.doc.id, self.doc.deck_rev.unwrap_or(0), slide, f32::from(width) * 2.));
         let layer = self.render_layer(slide, width, height, cx);
         let draws = !self.pens.hidden && !matches!(self.tool, Tool::Select);
+        let unsaved = self.annotations.read(cx).core.unsaved.contains(&slide);
+        let label = h_flex()
+            .absolute()
+            .top(px(8.))
+            .left(px(8.))
+            .px(px(9.))
+            .py(px(1.))
+            .rounded_full()
+            .bg(if focused { t.accent } else { overlay })
+            .text_color(if focused { t.accent_contrast } else { white() })
+            .text_size(px(12.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(slide.to_string())
+            .when_some(self.badges.get(&slide), |label, badge| {
+                let m = &es_i18n::msg().versions;
+                let (text, bg, fg) = match badge {
+                    Badge::Changed => (m.badge_changed, t.warn_soft, t.warn),
+                    Badge::Added => (m.badge_added, t.ok_soft, t.ok),
+                };
+                label.child(div().ml(px(6.)).px(px(6.)).rounded_full().bg(bg).text_color(fg).text_size(px(10.5)).font_weight(FontWeight::BOLD).child(text))
+            });
         div()
             .flex()
             .justify_center()
@@ -443,30 +467,39 @@ impl Viewer {
                     .relative()
                     .w(width)
                     .h(height)
+                    .rounded(px(6.))
                     .bg(white())
-                    .shadow_sm()
-                    .border_2()
-                    .border_color(if focused { theme.ring } else { transparent_black() })
+                    .map(|d| if focused { d.shadow_md() } else { d.shadow_sm() })
                     .when(draws, |d| d.cursor(CursorStyle::Crosshair))
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, window, cx| this.annot_press(slide, e, window, cx)))
-                    .child(img(url).size_full().object_fit(ObjectFit::Contain))
+                    // The focus ring, 3px off the card (web outline-offset).
+                    .when(focused, |d| {
+                        d.child(div().absolute().top(px(-6.)).left(px(-6.)).w(width + px(12.)).h(height + px(12.)).rounded(px(9.)).border_3().border_color(t.accent))
+                    })
+                    .child(img(url).size_full().rounded(px(6.)).object_fit(ObjectFit::Contain))
                     .children(layer)
-                    .child(
-                        h_flex()
-                            .absolute()
-                            .top_1()
-                            .left_1()
-                            .gap_1()
-                            .child(div().px_1p5().rounded_sm().text_xs().bg(black().opacity(0.55)).text_color(white()).child(slide.to_string()))
-                            .when_some(self.badges.get(&slide), |row, badge| {
-                                let m = &es_i18n::msg().versions;
-                                let (text, color) = match badge {
-                                    Badge::Changed => (m.badge_changed, theme.warning),
-                                    Badge::Added => (m.badge_added, theme.success),
-                                };
-                                row.child(div().px_1p5().rounded_full().text_xs().font_weight(FontWeight::BOLD).bg(color).text_color(white()).child(text))
-                            }),
-                    ),
+                    .child(label)
+                    .when(unsaved, |d| {
+                        let m = &es_i18n::msg().annot;
+                        d.child(
+                            div()
+                                .id("annot-unsaved")
+                                .absolute()
+                                .right(px(8.))
+                                .bottom(px(8.))
+                                .px(px(8.))
+                                .py(px(1.))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(t.danger)
+                                .bg(t.danger_soft)
+                                .text_color(t.danger)
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(m.unsaved)
+                                .tooltip(tip(m.unsaved_title)),
+                        )
+                    }),
             )
             .into_any_element()
     }
@@ -474,7 +507,6 @@ impl Viewer {
 
 impl Render for Viewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
         let viewport = window.viewport_size();
         // The scroller, below the bars and beside the side panel, as laid out last (before that: the window's width).
         let laid = self.scroll.0.borrow().base_handle.bounds();
@@ -531,38 +563,79 @@ impl Render for Viewer {
         .px(px(GAP))
         .size_full();
         let zoom = self.zoom;
-        let toolbar = h_flex()
+        let v = &es_i18n::msg().viewer;
+        let t = tokens(cx);
+        // The page: the focused slide's number in a box, of all (web `.page-jump`).
+        let page = h_flex()
             .flex_none()
-            .px_4()
-            .py_1p5()
-            .gap_2()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(div().text_sm().text_color(theme.muted_foreground).child(format!("p.{focused} / {count}")))
-            .child(div().flex_1())
+            .gap(px(6.))
+            .text_size(px(13.))
             .child(
-                Button::new("zoom-out")
-                    .small()
-                    .ghost()
-                    .icon(IconName::Minus)
-                    .disabled(zoom <= ZOOM_MIN)
-                    .on_click(cx.listener(|this, _, _, cx| this.set_zoom(step_zoom(this.zoom, -1), cx))),
+                div()
+                    .id("page-jump")
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(52.))
+                    .h(px(28.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(t.border)
+                    .bg(t.surface)
+                    .text_color(t.text)
+                    .child(focused.to_string()),
+            )
+            .child(div().whitespace_nowrap().text_color(t.muted).child(format!("/ {count}")));
+        let (can_out, can_in) = (zoom > ZOOM_MIN, zoom < ZOOM_MAX);
+        let hover_bg = t.surface_2;
+        let zooms = h_flex()
+            .flex_none()
+            .gap(px(2.))
+            .child(
+                icon_btn("zoom-out", IconName::Minus, 28., 8., !can_out, &t)
+                    .tooltip(tip(v.zoom_out_title))
+                    .when(can_out, |b| b.on_click(cx.listener(|this, _, _, cx| this.set_zoom(step_zoom(this.zoom, -1), cx)))),
             )
             .child(
-                Button::new("zoom-fit")
-                    .small()
-                    .ghost()
-                    .label(if zoom == 1. { es_i18n::msg().viewer.fit.to_string() } else { zoom_percent(zoom) })
+                div()
+                    .id("zoom-fit")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .min_w(px(52.))
+                    .h(px(28.))
+                    .px(px(6.))
+                    .rounded(px(6.))
+                    .text_size(px(12.))
+                    .text_color(t.text)
+                    .whitespace_nowrap()
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover_bg))
+                    .tooltip(tip(v.fit_title))
+                    .child(if zoom == 1. { v.fit.to_string() } else { zoom_percent(zoom) })
                     .on_click(cx.listener(|this, _, _, cx| this.set_zoom(1., cx))),
             )
             .child(
-                Button::new("zoom-in")
-                    .small()
-                    .ghost()
-                    .icon(IconName::Plus)
-                    .disabled(zoom >= ZOOM_MAX)
-                    .on_click(cx.listener(|this, _, _, cx| this.set_zoom(step_zoom(this.zoom, 1), cx))),
+                icon_btn("zoom-in", IconName::Plus, 28., 8., !can_in, &t)
+                    .tooltip(tip(v.zoom_in_title))
+                    .when(can_in, |b| b.on_click(cx.listener(|this, _, _, cx| this.set_zoom(step_zoom(this.zoom, 1), cx)))),
             );
+        // The tools fold into one button when the row has no room for them (the hint may shrink to nothing).
+        let folded = f32::from(view_w) < TOOLBAR_FIXED + self.tools_width() + if self.pens.hidden { 20. } else { 0. };
+        let toolbar = h_flex()
+            .id("viewer-toolbar")
+            .flex_none()
+            .h(px(43.))
+            .px(px(12.))
+            .gap(px(10.))
+            .border_b_1()
+            .border_color(t.border)
+            .bg(t.surface)
+            .child(page)
+            .child(self.render_tools(folded, cx))
+            .child(div().id("viewer-hint").flex_1().min_w_0().truncate().text_size(px(11.)).text_color(t.muted).child(self.tool_hint()).tooltip(tip(v.keyboard_title)))
+            .child(zooms);
         div()
             .id("viewer")
             .key_context("Viewer")
@@ -587,13 +660,31 @@ impl Render for Viewer {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme.muted)
+            .bg(t.viewer_bg)
             .child(toolbar)
-            .child(self.render_tools(cx))
             .when_some(self.banner.clone(), |c, change| c.child(self.render_banner(&change, cx)))
             .when(self.drag.is_some(), |c| c.child(self.drag_listeners(cx)))
             .child(div().flex_1().min_h_0().child(image_cache(self.images.clone()).size_full().child(list)))
     }
+}
+
+/// A bordered square button (web `.icon-btn`): `disabled` fades it (it takes no click then).
+fn icon_btn(id: &'static str, icon: IconName, side: f32, radius: f32, disabled: bool, t: &Tokens) -> Stateful<Div> {
+    let (hover_bg, hover_border) = (t.surface_2, t.border_strong);
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(side))
+        .rounded(px(radius))
+        .border_1()
+        .border_color(t.border)
+        .bg(t.surface)
+        .text_color(t.text)
+        .child(Icon::new(icon).size(px(15.)))
+        .map(|b| if disabled { b.opacity(0.5) } else { b.cursor_pointer().hover(move |s| s.bg(hover_bg).border_color(hover_border)) })
 }
 
 /// A size as the list measured it, and as es_core::zoom::Column has it.
