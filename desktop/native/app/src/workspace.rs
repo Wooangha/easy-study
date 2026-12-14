@@ -381,7 +381,7 @@ impl Workspace {
     }
 
     /// 이전 강의 정리본 만들기: asked first, then each started with the LLM chosen for new chats.
-    fn digest_lectures(&mut self, targets: Vec<(String, String)>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn digest_lectures(&mut self, targets: Vec<(String, String)>, window: &mut Window, cx: &mut Context<Self>) {
         let m = &es_i18n::msg().chat;
         let Some(choice) = self.llm_choice() else {
             crate::toast::error(es_i18n::msg().llm.no_llm, cx);

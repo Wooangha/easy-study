@@ -574,7 +574,7 @@ fn organise(
 
     // The pointer on the first lecture shows its ⋯; a right click opens its menu (to look at: where the rows are
     // depends on the layout).
-    let on_row = point(px(1000.), px(212.));
+    let on_row = point(px(1000.), px(252.));
     pointer(cx, window, PlatformInput::MouseMove(MouseMoveEvent { position: on_row, pressed_button: None, modifiers: Modifiers::default() }));
     wait_for_images(cx, window);
     snapshot(cx, window, out, "hover");

@@ -10,10 +10,13 @@ use es_core::layout::{LectureMove, UnitChange, UnitTarget, find_group, layout_en
 use es_core::organizer::{Done, FailKind, Failure, Gone, Job, Move, Op};
 use es_core::types::LayoutItem;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::Sizable;
+use gpui_kit::component::{Icon, Sizable, h_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::palette::tokens;
 use crate::workspace::{Load, Shelf, Workspace};
 
 /// What a name field names.
@@ -57,6 +60,10 @@ pub enum Act {
     Upload(Option<String>),
     /// 새 버전 올리기: pick the lecture's new PDF (versions.rs).
     NewVersion(String),
+    /// 녹음 파일 올리기: pick audio or video files for the lecture (recording_bar.rs).
+    UploadRecording(String),
+    /// 정리본 N개 만들기: the course's ready lectures without one (asked first).
+    MakeDigests(String),
 }
 
 /// A menu as it is opened (built then, from what the library shows then).
@@ -68,41 +75,102 @@ pub enum MenuOf {
     Lecture(String),
 }
 
+/// A menu's line (the web's PopoverMenu): an item, the heading of the items after it, or the line between two sections.
 #[derive(Clone)]
 enum Entry {
-    Item { label: String, act: Act, danger: bool },
+    Item { label: String, act: Act, icon: Option<IconName>, hint: Option<String>, danger: bool },
+    Heading(String),
     Separator,
-    Sub { label: String, items: Vec<Entry> },
 }
 
-fn item(label: impl Into<String>, act: Act) -> Entry {
-    Entry::Item { label: label.into(), act, danger: false }
+fn item(icon: IconName, label: impl Into<String>, act: Act) -> Entry {
+    Entry::Item { label: label.into(), act, icon: Some(icon), hint: None, danger: false }
 }
 
-/// The builder of a menu (a dropdown or a right click) on `of`.
+fn hinted(icon: Option<IconName>, label: impl Into<String>, hint: impl Into<String>, act: Act) -> Entry {
+    Entry::Item { label: label.into(), act, icon, hint: Some(hint.into()), danger: false }
+}
+
+/// A menu's last item: deleting (asks first).
+fn delete(label: impl Into<String>, act: Act) -> Entry {
+    Entry::Item { label: label.into(), act, icon: Some(IconName::Trash), hint: None, danger: true }
+}
+
+/// The sections one after another, a line between two; one without items is left out (with its heading).
+fn sections(sections: Vec<Vec<Entry>>) -> Vec<Entry> {
+    let mut out = Vec::new();
+    for section in sections.into_iter().filter(|s| s.iter().any(|e| matches!(e, Entry::Item { .. }))) {
+        if !out.is_empty() {
+            out.push(Entry::Separator);
+        }
+        out.extend(section);
+    }
+    out
+}
+
+/// The builder of a menu (a dropdown or a right click) on `of`: the web's .popover-menu, 200 to 340 px wide.
 pub fn menu(ws: WeakEntity<Workspace>, of: MenuOf) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
-    move |menu, window, cx| {
+    move |menu, _, cx| {
         let entries = ws.read_with(cx, |w, _| w.menu_entries(&of)).unwrap_or_default();
-        entries.iter().fold(menu, |menu, entry| add_entry(menu, &ws, entry, window, cx))
+        entries.iter().fold(menu.min_w(px(200.)).max_w(px(340.)), |menu, entry| menu.item(menu_item(&ws, entry)))
     }
 }
 
-fn add_entry(menu: PopupMenu, ws: &WeakEntity<Workspace>, entry: &Entry, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
+/// An entry as the web draws it: a .popover-item (13 px, the icon before the label, a dimmed hint at the end, the
+/// accent's soft color under the pointer) or a .popover-heading (11.5 px, bold, dimmed). The kit's item pads 8 px
+/// a side; the web's pads 10, and its highlight covers the item's whole width.
+fn menu_item(ws: &WeakEntity<Workspace>, entry: &Entry) -> PopupMenuItem {
     match entry {
-        Entry::Item { label, act, danger } => {
-            let (ws, act) = (ws.clone(), act.clone());
-            let mut item = PopupMenuItem::new(label.clone()).on_click(move |_, window, cx| {
-                let _ = ws.update(cx, |w, cx| w.act(act.clone(), window, cx));
-            });
-            if *danger {
-                item = item.danger();
-            }
-            menu.item(item)
+        Entry::Separator => PopupMenuItem::separator(),
+        Entry::Heading(text) => {
+            let text = SharedString::from(text.clone());
+            PopupMenuItem::element(move |_, cx| {
+                div().px(px(2.)).pt(px(4.)).pb(px(2.)).text_size(px(11.5)).font_weight(FontWeight::BOLD).text_color(tokens(cx).muted).child(text.clone())
+            })
+            .disabled(true)
         }
-        Entry::Separator => menu.separator(),
-        Entry::Sub { label, items } => {
-            let (ws, items) = (ws.clone(), items.clone());
-            menu.submenu(label.clone(), window, cx, move |m, window, cx| items.iter().fold(m, |m, e| add_entry(m, &ws, e, window, cx)))
+        Entry::Item { label, act, icon, hint, danger } => {
+            let (label, hint, icon, danger) = (SharedString::from(label.clone()), hint.clone().map(SharedString::from), *icon, *danger);
+            let (ws, act) = (ws.clone(), act.clone());
+            PopupMenuItem::element(move |_, cx| {
+                let t = tokens(cx);
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .mx(px(-8.))
+                    .px(px(10.))
+                    .py(px(7.))
+                    .gap(px(8.))
+                    .rounded(px(6.))
+                    .text_size(px(13.))
+                    .line_height(px(19.))
+                    .hover(|s| s.bg(t.accent_soft))
+                    .when(danger, |d| d.text_color(t.danger))
+                    .child(
+                        h_flex()
+                            .min_w_0()
+                            .gap(px(6.))
+                            .children(icon.map(|i| Icon::new(i).size(px(15.)).flex_none()))
+                            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(label.clone())),
+                    )
+                    .children(hint.clone().map(|h| {
+                        div()
+                            .ml_auto()
+                            .pl(px(8.))
+                            .flex_none()
+                            // The web's 45 % of a 200 px menu's item.
+                            .max_w(px(80.))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(px(11.5))
+                            .text_color(t.muted)
+                            .child(h)
+                    }))
+            })
+            .on_click(move |_, window, cx| {
+                let _ = ws.update(cx, |w, cx| w.act(act.clone(), window, cx));
+            })
         }
     }
 }
@@ -193,6 +261,13 @@ impl Workspace {
             }
             Act::Upload(course_id) => self.pick_and_upload(course_id, window, cx),
             Act::NewVersion(doc_id) => self.pick_new_version(doc_id, window, cx),
+            Act::UploadRecording(doc_id) => self.pick_recording_files(doc_id, window, cx),
+            Act::MakeDigests(course_id) => {
+                let targets = self.lectures_without_digest(&course_id);
+                if !targets.is_empty() {
+                    self.digest_lectures(targets, window, cx);
+                }
+            }
         }
     }
 
@@ -471,95 +546,107 @@ impl Workspace {
         cx.notify();
     }
 
-    /// What a menu's items do, its submenus' included (as the menu would show them now).
+    /// What a menu's items do (as the menu would show them now).
     pub fn menu_acts(&self, of: &MenuOf) -> Vec<Act> {
-        fn walk(entries: &[Entry], out: &mut Vec<Act>) {
-            for entry in entries {
-                match entry {
-                    Entry::Item { act, .. } => out.push(act.clone()),
-                    Entry::Sub { items, .. } => walk(items, out),
-                    Entry::Separator => {}
-                }
-            }
-        }
-        let mut out = Vec::new();
-        walk(&self.menu_entries(of), &mut out);
-        out
+        self.menu_entries(of)
+            .into_iter()
+            .filter_map(|entry| match entry {
+                Entry::Item { act, .. } => Some(act),
+                Entry::Heading(_) | Entry::Separator => None,
+            })
+            .collect()
     }
 
+    /// The menus as the web's (LibraryPanes, LibraryTree, CourseUnits, LectureRow).
     fn menu_entries(&self, of: &MenuOf) -> Vec<Entry> {
         let m = es_i18n::msg();
         let o = &m.organize;
         match of {
-            MenuOf::Course(id) => vec![
-                item(o.rename, Act::RenameCourse(id.clone())),
-                item(o.add_unit, Act::NewUnit(id.clone())),
-                item(o.upload_pdf, Act::Upload(Some(id.clone()))),
-                Entry::Separator,
-                Entry::Item { label: o.delete_course.into(), act: Act::DeleteCourse(id.clone()), danger: true },
-            ],
-            MenuOf::Group(id) => vec![
-                item(o.group_add_course, Act::NewCourse(Some(id.clone()))),
-                item(o.group_add_group, Act::NewGroup(Some(id.clone()))),
-                item(o.rename, Act::RenameGroup(id.clone())),
-                Entry::Separator,
-                Entry::Item { label: o.delete_group.into(), act: Act::DeleteGroup(id.clone()), danger: true },
-            ],
-            MenuOf::Unit(course_id, unit_id) => vec![
-                item(o.rename, Act::RenameUnit(course_id.clone(), unit_id.clone())),
-                Entry::Separator,
-                Entry::Item { label: o.delete_unit.into(), act: Act::DeleteUnit(course_id.clone(), unit_id.clone()), danger: true },
-            ],
+            MenuOf::Course(id) => {
+                let missing = self.lectures_without_digest(id).len();
+                let digests = (missing > 0 && self.llm_choice().is_some())
+                    .then(|| hinted(Some(IconName::NotebookPen), (o.make_digests)(missing), o.make_digests_hint, Act::MakeDigests(id.clone())));
+                sections(vec![
+                    [item(IconName::Pencil, o.rename, Act::RenameCourse(id.clone()))].into_iter().chain(digests).collect(),
+                    vec![delete(o.delete_course, Act::DeleteCourse(id.clone()))],
+                ])
+            }
+            MenuOf::Group(id) => sections(vec![
+                vec![
+                    item(IconName::Folder, o.group_add_course, Act::NewCourse(Some(id.clone()))),
+                    item(IconName::FolderPlus, o.group_add_group, Act::NewGroup(Some(id.clone()))),
+                    item(IconName::Pencil, o.rename, Act::RenameGroup(id.clone())),
+                ],
+                vec![delete(o.delete_group, Act::DeleteGroup(id.clone()))],
+            ]),
+            MenuOf::Unit(course_id, unit_id) => sections(vec![
+                vec![item(IconName::Pencil, o.rename, Act::RenameUnit(course_id.clone(), unit_id.clone()))],
+                vec![delete(o.delete_unit, Act::DeleteUnit(course_id.clone(), unit_id.clone()))],
+            ]),
             MenuOf::Lecture(doc_id) => self.lecture_menu(doc_id),
         }
     }
 
+    /// A course's ready lectures without a finished (or running) 정리본: their summaries are missing from the course
+    /// context.
+    pub(crate) fn lectures_without_digest(&self, course_id: &str) -> Vec<(String, String)> {
+        let Some(course) = self.courses().iter().find(|c| c.id == course_id) else { return Vec::new() };
+        course
+            .doc_ids
+            .iter()
+            .filter_map(|id| self.doc(id))
+            .filter(|d| d.status == "ready" && d.digest_status != "ready" && d.digest_status != "running")
+            .map(|d| (d.id.clone(), d.title.clone()))
+            .collect()
+    }
+
     fn lecture_menu(&self, doc_id: &str) -> Vec<Entry> {
-        let o = &es_i18n::msg().organize;
+        let m = es_i18n::msg();
+        let o = &m.organize;
         let Some(doc) = self.doc(doc_id) else { return Vec::new() };
-        let processing = doc.status == "processing";
+        let ready = doc.status == "ready";
         let course = self.courses().iter().find(|c| c.doc_ids.iter().any(|d| d == doc_id));
         let mv = |course_id: Option<&str>, unit: UnitTarget| Act::MoveLecture { doc_id: doc_id.to_string(), course_id: course_id.map(Into::into), unit };
-        let mut entries = Vec::new();
-        if !processing {
-            entries.push(item(o.rename, Act::RenameLecture(doc_id.to_string())));
+        let mut own = vec![item(IconName::Pencil, o.rename, Act::RenameLecture(doc_id.to_string()))];
+        if ready {
+            own.push(hinted(Some(IconName::Mic), o.upload_recording, o.upload_recording_hint, Act::UploadRecording(doc_id.to_string())));
+            own.push(hinted(Some(IconName::FileUp), m.versions.menu, m.versions.menu_hint, Act::NewVersion(doc_id.to_string())));
         }
+        let out_of_course = match course {
+            Some(_) => vec![hinted(None, o.remove_from_course, o.remove_from_course_hint, mv(None, UnitTarget::Auto))],
+            None => Vec::new(),
+        };
+        let mut units = Vec::new();
         if let Some(course) = course
             && !course.units.is_empty()
         {
             let current = course.units.iter().find(|u| u.doc_ids.iter().any(|d| d == doc_id)).map(|u| u.id.clone());
-            let mut units: Vec<Entry> = course
-                .units
-                .iter()
-                .filter(|u| Some(&u.id) != current.as_ref())
-                .map(|u| item(u.title.clone(), mv(Some(&course.id), UnitTarget::Unit(u.id.clone()))))
-                .collect();
+            units.push(Entry::Heading(o.move_to_unit.into()));
+            units.extend(
+                course
+                    .units
+                    .iter()
+                    .filter(|u| Some(&u.id) != current.as_ref())
+                    .map(|u| item(IconName::ListTree, u.title.clone(), mv(Some(&course.id), UnitTarget::Unit(u.id.clone())))),
+            );
             if current.is_some() {
-                units.push(Entry::Separator);
-                units.push(item(o.remove_from_unit, mv(Some(&course.id), UnitTarget::Loose)));
+                units.push(hinted(None, o.remove_from_unit, o.remove_from_unit_hint, mv(Some(&course.id), UnitTarget::Loose)));
             }
-            entries.push(Entry::Sub { label: o.move_to_unit.into(), items: units });
         }
-        let targets: Vec<Entry> = layout_entries(&self.lib.layout, self.courses())
-            .iter()
-            .filter(|e| Some(&e.course.id) != course.map(|c| &c.id))
-            .map(|e| item(e.label(), mv(Some(&e.course.id), UnitTarget::Auto)))
-            .collect();
-        if !targets.is_empty() {
-            entries.push(Entry::Sub { label: o.move_to_course.into(), items: targets });
-        }
-        if course.is_some() {
-            entries.push(item(o.remove_from_course, mv(None, UnitTarget::Auto)));
-        }
-        if doc.status == "ready" {
-            entries.push(Entry::Separator);
-            entries.push(item(es_i18n::msg().versions.menu, Act::NewVersion(doc_id.to_string())));
-        }
-        if !processing {
-            entries.push(Entry::Separator);
-            entries.push(Entry::Item { label: o.delete.into(), act: Act::DeleteLecture(doc_id.to_string()), danger: true });
-        }
-        entries
+        let mut courses = vec![Entry::Heading(o.move_to_course.into())];
+        courses.extend(layout_entries(&self.lib.layout, self.courses()).iter().filter(|e| Some(&e.course.id) != course.map(|c| &c.id)).map(|e| {
+            let path = e.path.iter().map(|g| g.title.as_str()).collect::<Vec<_>>().join(" › ");
+            let act = mv(Some(&e.course.id), UnitTarget::Auto);
+            match path.is_empty() {
+                true => item(IconName::Folder, e.course.title.clone(), act),
+                false => hinted(Some(IconName::Folder), e.course.title.clone(), path, act),
+            }
+        }));
+        let removal = match doc.status == "processing" {
+            true => Vec::new(),
+            false => vec![delete(o.delete, Act::DeleteLecture(doc_id.to_string()))],
+        };
+        sections(vec![own, out_of_course, units, courses, removal])
     }
 }
 

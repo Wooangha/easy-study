@@ -484,6 +484,8 @@ pub struct Picker {
 
 pub struct Versions {
     pub menu: &'static str,
+    /// What 새 버전 올리기 takes.
+    pub menu_hint: &'static str,
     pub pick_pdf: &'static str,
     pub title: &'static str,
     pub uploading: &'static str,
@@ -549,6 +551,15 @@ pub struct Organize {
     pub remove_from_course: &'static str,
     pub move_to_unit: &'static str,
     pub remove_from_unit: &'static str,
+    /// The menu items' hints (dimmed after the label, the web's PopoverMenu): where a lecture goes.
+    pub remove_from_unit_hint: &'static str,
+    pub remove_from_course_hint: &'static str,
+    /// A lecture's 녹음 파일 올리기, and what it takes.
+    pub upload_recording: &'static str,
+    pub upload_recording_hint: &'static str,
+    /// A course's 정리본 N개 만들기 (its ready lectures with none), and which.
+    pub make_digests: fn(usize) -> String,
+    pub make_digests_hint: &'static str,
     pub delete_course_title: fn(&str) -> String,
     pub delete_course_kept: fn(usize) -> String,
     pub delete_course_empty: &'static str,

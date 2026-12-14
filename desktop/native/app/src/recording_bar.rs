@@ -229,7 +229,12 @@ impl Workspace {
                 this.ui.layout_mut().transcript_mode = Some(mode.id().to_string());
                 this.ui.save();
             }
-            RecordingsPanelEvent::Upload => this.pick_recording_files(window, cx),
+            RecordingsPanelEvent::Upload => {
+                let doc_id = this.recordings.as_ref().map(|p| p.read(cx).doc.id.clone());
+                if let Some(doc_id) = doc_id {
+                    this.pick_recording_files(doc_id, window, cx);
+                }
+            }
             RecordingsPanelEvent::Player(prefs) => {
                 let layout = this.ui.layout_mut();
                 layout.playback_rate = Some(prefs.rate).filter(|r| *r != 1.);
@@ -258,13 +263,10 @@ impl Workspace {
         self.sync_recordings_shown(cx);
     }
 
-    /// "녹음 파일 올리기": the files, then their upload to the open lecture with this device's settings.
-    fn pick_recording_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(panel) = self.recordings.clone() else { return };
-        let (doc_id, title) = {
-            let p = panel.read(cx);
-            (p.doc.id.clone(), p.doc.title.clone())
-        };
+    /// "녹음 파일 올리기" (the 녹음 tab's, a lecture's menu's): the files, then their upload to the lecture with this
+    /// device's settings.
+    pub(crate) fn pick_recording_files(&mut self, doc_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(title) = self.doc(&doc_id).map(|d| d.title.clone()) else { return };
         let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };

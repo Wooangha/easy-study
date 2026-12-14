@@ -201,6 +201,7 @@ pub static TEXTS: Texts = Texts {
     },
     versions: Versions {
         menu: "Upload new version",
+        menu_hint: "PDF",
         pick_pdf: "Choose the new version's PDF",
         title: "New version",
         uploading: "Uploading…",
@@ -272,6 +273,12 @@ pub static TEXTS: Texts = Texts {
         remove_from_course: "Remove from course",
         move_to_unit: "Move to section",
         remove_from_unit: "Take out of the section",
+        remove_from_unit_hint: "to the top of the course",
+        remove_from_course_hint: "to Uncategorized",
+        upload_recording: "Upload recording",
+        upload_recording_hint: "audio, video",
+        make_digests: |n| if n == 1 { "Make 1 digest".into() } else { format!("Make {n} digests") },
+        make_digests_hint: "missing ones",
         delete_course_title: |t| format!("Delete the course ‘{t}’?"),
         delete_course_kept: |n| {
             if n == 1 { "Its lecture isn't deleted; it moves to ‘Uncategorized’.".to_string() } else { format!("Its {n} lectures aren't deleted; they move to ‘Uncategorized’.") }
