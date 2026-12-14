@@ -32,11 +32,12 @@ fn tone(rate: u32, seconds: f64) -> Vec<f32> {
     (0..(rate as f64 * seconds) as usize).map(|i| (0.3 * (2. * std::f64::consts::PI * 440. * i as f64 / rate as f64).sin()) as f32).collect()
 }
 
-/// How far the position moved over `wait` of real time.
-fn advance(player: &Player, wait: Duration) -> f64 {
-    let from = player.position();
+/// How fast the position moves, in seconds per second of real time, over about `wait`. The real time is measured:
+/// a busy CI machine sleeps longer than asked.
+fn speed(player: &Player, wait: Duration) -> f64 {
+    let (from, start) = (player.position(), Instant::now());
     sleep(wait);
-    player.position() - from
+    (player.position() - from) / start.elapsed().as_secs_f64()
 }
 
 #[test]
@@ -58,20 +59,20 @@ fn the_silent_output_plays_in_real_time_at_the_rate_set() {
     player.play();
     assert!(player.playing());
     sleep(Duration::from_millis(300));
-    let moved = advance(&player, Duration::from_millis(600));
-    assert!((0.45..=0.75).contains(&moved), "1× moved {moved:.3} s in 0.6 s");
+    let speed_1 = speed(&player, Duration::from_millis(600));
+    assert!((0.75..=1.25).contains(&speed_1), "1× moved {speed_1:.3} s a second");
 
     // 2×: twice as fast, once the ~150 ms rendered ahead at 1× has played.
     player.set_rate(2.);
     sleep(Duration::from_millis(300));
-    let moved = advance(&player, Duration::from_millis(600));
-    assert!((0.95..=1.45).contains(&moved), "2× moved {moved:.3} s in 0.6 s");
+    let speed_2 = speed(&player, Duration::from_millis(600));
+    assert!((1.58..=2.42).contains(&speed_2), "2× moved {speed_2:.3} s a second");
 
     // 0.5×: half as fast.
     player.set_rate(0.5);
     sleep(Duration::from_millis(300));
-    let moved = advance(&player, Duration::from_millis(600));
-    assert!((0.2..=0.4).contains(&moved), "0.5× moved {moved:.3} s in 0.6 s");
+    let speed_half = speed(&player, Duration::from_millis(600));
+    assert!((0.33..=0.67).contains(&speed_half), "0.5× moved {speed_half:.3} s a second");
 
     // A pause holds the position.
     player.pause();
@@ -85,10 +86,11 @@ fn the_silent_output_plays_in_real_time_at_the_rate_set() {
     player.set_rate(1.);
     player.seek(4.);
     assert_eq!(player.position(), 4.);
+    let start = Instant::now();
     player.play();
     sleep(Duration::from_millis(500));
-    let at = player.position();
-    assert!((4.2..=4.6).contains(&at), "0.5 s after a seek to 4 s: {at:.3}");
+    let (at, after) = (player.position(), start.elapsed().as_secs_f64());
+    assert!((4. + 0.4 * after..=4. + 1.2 * after).contains(&at), "{after:.3} s after a seek to 4 s: {at:.3}");
 
     // The end stops it.
     player.set_rate(3.);

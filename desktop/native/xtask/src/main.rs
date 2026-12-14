@@ -306,7 +306,19 @@ fn main() {
     // The bundler runs some of its helpers (bundle_dmg.sh) relative to the output folder, as the Tauri CLI does.
     std::env::set_current_dir(&bin_dir).unwrap();
     if !bundler_types_empty {
-        for bundle in bundle_project(&settings).expect("bundle") {
+        // hdiutil (the .dmg) sometimes finds its image busy on the CI's Macs ("Resource busy"): a moment later it works.
+        let bundles = (1..=3)
+            .find_map(|attempt| match bundle_project(&settings) {
+                Ok(bundles) => Some(bundles),
+                Err(e) if attempt < 3 && format!("{e:?}").contains("Resource busy") => {
+                    eprintln!("bundle: hdiutil was busy (attempt {attempt}), again in 10 s");
+                    std::thread::sleep(std::time::Duration::from_secs(10));
+                    None
+                }
+                Err(e) => panic!("bundle: {e:?}"),
+            })
+            .expect("bundled");
+        for bundle in bundles {
             for path in bundle.bundle_paths {
                 println!("{:?}: {}", bundle.package_type, path.display());
             }
