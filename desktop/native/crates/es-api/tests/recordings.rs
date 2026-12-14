@@ -154,8 +154,10 @@ fn no_answer_in_time_is_a_timeout_and_no_server_is_a_network_failure() {
     let (client, _seen) = serve_once(response("200 OK", &[], "{}"), Duration::from_secs(3));
     let req = UploadRequest { method: Method::Get, path: "/api/docs/d1/recordings/r1".into(), body: UploadBody::None, timeout_ms: 300 };
     assert_eq!(client.send_upload(&req), Err(SendFailure::Timeout));
+    // Windows refuses a connection to a closed port only after its retries (about 2 s): time enough to hear it.
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let client = Client::new(Url::parse(&format!("http://127.0.0.1:{port}")).unwrap(), Auth::None, "test");
+    let req = UploadRequest { timeout_ms: 15_000, ..req };
     assert_eq!(client.send_upload(&req), Err(SendFailure::Network));
 }
 
