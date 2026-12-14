@@ -85,9 +85,14 @@ fn detected() -> &'static (Lang, Vec<String>) {
     })
 }
 
-/// A `cargo test` binary: <name>-<16 hex digits> in target/<profile>/deps.
+/// A `cargo test` binary: <name>-<16 hex digits> (target/<profile>/deps, or since cargo's new build folder
+/// target/<profile>/build/<package>/<hash>/out). The app's own binary is `easy-study`.
 fn is_test_binary() -> bool {
-    std::env::current_exe().ok().is_some_and(|exe| exe.parent().and_then(|d| d.file_name()).is_some_and(|d| d == "deps"))
+    std::env::current_exe().ok().and_then(|exe| exe.file_stem().map(|s| s.to_string_lossy().into_owned())).is_some_and(|stem| is_test_name(&stem))
+}
+
+fn is_test_name(stem: &str) -> bool {
+    stem.rsplit_once('-').is_some_and(|(name, hash)| !name.is_empty() && hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// The app's language: this thread's (`with_lang`), else the OS's, read once.
@@ -1794,5 +1799,17 @@ mod tests {
         assert_eq!(msg().common.cancel, "취소");
         with_lang(Lang::En, || assert_eq!(msg().common.cancel, "Cancel"));
         assert_eq!(lang(), Lang::Ko);
+    }
+
+    // The other crates' test binaries are known by their names (cfg!(test) is this crate's only), wherever cargo
+    // puts them: an English CI runner gave their tests English texts once the build folder moved them out of deps/.
+    #[test]
+    fn test_binaries_are_known_by_name() {
+        assert!(is_test_name("es_api-a505c3827b4ef8ad"));
+        assert!(is_test_name("local_server-0123456789ABCDEF"));
+        assert!(is_test_binary());
+        for name in ["easy-study", "easy-study-next", "es_api-a505c3827b4ef8a", "-a505c3827b4ef8ad", "es_api-a505c3827b4ef8zz"] {
+            assert!(!is_test_name(name), "{name}");
+        }
     }
 }
