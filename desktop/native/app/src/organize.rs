@@ -5,13 +5,11 @@
 
 use std::hash::{BuildHasher, RandomState};
 use std::path::PathBuf;
-use std::rc::Rc;
 
 use es_core::layout::{LectureMove, UnitChange, UnitTarget, find_group, layout_entries};
 use es_core::organizer::{Done, FailKind, Failure, Gone, Job, Move, Op};
 use es_core::types::LayoutItem;
 use gpui_kit::component::WindowExt;
-use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
@@ -409,20 +407,8 @@ impl Workspace {
         then: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) + 'static,
     ) {
         let ws = cx.entity().downgrade();
-        let then = Rc::new(then);
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let (ws, then) = (ws.clone(), then.clone());
-            alert
-                .title(title.clone())
-                .description(description.clone())
-                .show_cancel(true)
-                .cancel_text(es_i18n::msg().common.cancel)
-                .ok_text(ok)
-                .ok_variant(ButtonVariant::Danger)
-                .on_ok(move |_, window, cx| {
-                    let _ = ws.update(cx, |w, cx| then(w, window, cx));
-                    true
-                })
+        crate::palette::confirm_deletion(window, cx, title, description, ok, move |window, cx| {
+            let _ = ws.update(cx, |w, cx| then(w, window, cx));
         });
     }
 

@@ -16,7 +16,7 @@ use es_core::recording::labels::{
 use es_core::recording::settings::{SettingsPatch, StoredRecordingSettings};
 use es_core::types::{AsrModelInfo, AsrStatus, RecordingLanguage};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants};
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
@@ -188,21 +188,11 @@ impl AsrPanel {
     /// "<model> 지우기": after a question.
     fn confirm_remove(&mut self, model: AsrModelInfo, window: &mut Window, cx: &mut Context<Self>) {
         let panel = cx.weak_entity();
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let c = &es_i18n::msg().recording.asr_settings.remove_confirm;
-            let (panel, id) = (panel.clone(), model.id.clone());
-            alert
-                .title((c.title)(&model.label))
-                .description((c.message)(&format_size(model.size_bytes as f64)))
-                .show_cancel(true)
-                .cancel_text(es_i18n::msg().common.cancel)
-                .ok_text(c.confirm_label)
-                .ok_variant(ButtonVariant::Danger)
-                .on_ok(move |_, window, cx| {
-                    let id = id.clone();
-                    let _ = panel.update(cx, |this, cx| this.remove(id, window, cx));
-                    true
-                })
+        let c = &es_i18n::msg().recording.asr_settings.remove_confirm;
+        let (title, message) = ((c.title)(&model.label), (c.message)(&format_size(model.size_bytes as f64)));
+        crate::palette::confirm_deletion(window, cx, title, message, c.confirm_label, move |window, cx| {
+            let id = model.id.clone();
+            let _ = panel.update(cx, |this, cx| this.remove(id, window, cx));
         });
     }
 

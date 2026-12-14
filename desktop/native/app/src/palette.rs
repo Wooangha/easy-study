@@ -7,7 +7,7 @@
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme, Icon, Theme, ThemeSet, h_flex};
+use gpui_kit::component::{ActiveTheme, Icon, Theme, ThemeSet, WindowExt, h_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -76,6 +76,64 @@ pub fn tokens(cx: &App) -> Tokens {
     of(if cx.theme().mode.is_dark() { DARK } else { LIGHT })
 }
 
+/// A deletion's question, as the web's confirm dialog: 취소 and a red OK (`.primary-btn.is-danger`; the kit's own
+/// danger button is a pale one). Enter answers yes, Esc no.
+pub fn confirm_deletion(
+    window: &mut Window,
+    cx: &mut App,
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    ok: impl Into<SharedString>,
+    then: impl Fn(&mut Window, &mut App) + 'static,
+) {
+    let (title, description, ok) = (title.into(), description.into(), ok.into());
+    let then = Rc::new(then);
+    window.open_alert_dialog(cx, move |alert, _, cx| {
+        let t = tokens(cx);
+        let cancel = es_i18n::msg().common.cancel;
+        let (yes, click) = (then.clone(), then.clone());
+        let button = |id: &'static str, text: SharedString| {
+            h_flex().id(id).h(px(34.)).px(px(14.)).rounded(px(8.)).border_1().text_size(px(13.5)).cursor_pointer().child(text)
+        };
+        alert
+            .title(title.clone())
+            .description(description.clone())
+            .show_cancel(true)
+            .cancel_text(cancel)
+            .ok_text(ok.clone())
+            .on_ok(move |_, window, cx| {
+                yes(window, cx);
+                true
+            })
+            .footer(
+                h_flex()
+                    .w_full()
+                    .justify_end()
+                    .gap(px(8.))
+                    .child(
+                        button("confirm-cancel", cancel.into())
+                            .border_color(t.border)
+                            .bg(t.surface)
+                            .text_color(t.text)
+                            .hover(|s| s.bg(t.surface_2).border_color(t.border_strong))
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        button("confirm-ok", ok.clone())
+                            .border_color(t.danger)
+                            .bg(t.danger)
+                            .text_color(t.accent_contrast)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .hover(|s| s.bg(Hsla { l: t.danger.l * 0.85, ..t.danger }))
+                            .on_click(move |_, window, cx| {
+                                window.close_dialog(cx);
+                                click(window, cx);
+                            }),
+                    ),
+            )
+    });
+}
+
 /// The web's `.ghost-btn`: an icon and a label in a bordered button that darkens under the pointer.
 pub fn ghost_button(id: impl Into<ElementId>, icon: IconName, label: impl Into<SharedString>, t: &Tokens) -> Stateful<Div> {
     let (hover_bg, hover_border) = (t.surface_2, t.border_strong);
@@ -120,6 +178,9 @@ pub fn install(cx: &mut App) {
     let pick = |dark: bool| set.themes.iter().find(|t| t.mode.is_dark() == dark).cloned().map(Rc::new).expect("a theme of each mode");
     let (light, dark) = (pick(false), pick(true));
     Theme::update(cx, |theme| {
+        // The web's .toaster: under the top bar, at most 420px wide.
+        theme.notification.margins.top = px(56.);
+        theme.notification.width = px(420.);
         theme.light_theme = light;
         theme.dark_theme = dark;
     });
