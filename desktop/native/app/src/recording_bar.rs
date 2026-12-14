@@ -5,7 +5,7 @@
 //! too; the recorder itself is recorder.rs.
 
 use es_core::recording::recorder::{
-    BarTrouble, LiveLine, MicProblem, RecordControl, StartRefusal, StoreFailure, TabBadge, record_control, speech_chip, speech_chip_expires_in, strip_view, tab_badge,
+    BarTrouble, LiveLine, MicProblem, RecordControl, StartRefusal, StoreFailure, record_control, speech_chip, speech_chip_expires_in, strip_view,
 };
 use es_core::recording::panel::TranscriptMode;
 use es_core::recording::settings::StoredRecordingSettings;
@@ -296,27 +296,6 @@ impl Workspace {
         if let Some(panel) = &self.recordings {
             panel.update(cx, |p, cx| p.set_shown(shown, cx));
         }
-    }
-
-    /// The 녹음 tab's badge: REC while this lecture is being recorded, ⏸ while paused, else the number of recordings.
-    pub(crate) fn recordings_badge(&self, cx: &App) -> Option<AnyElement> {
-        let panel = self.recordings.as_ref()?.read(cx);
-        let count = panel.list.list().map(|l| l.len() as u32);
-        let theme = cx.theme();
-        Some(match tab_badge(&self.recorder.read(cx).snapshot, &panel.doc.id, count)? {
-            TabBadge::Rec => h_flex()
-                .id("rec-tab-live")
-                .gap_0p5()
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.danger)
-                .child(div().size(px(6.)).rounded_full().bg(theme.danger))
-                .child("REC")
-                .tooltip(|window, cx| Tooltip::new(es_i18n::msg().recording.status.recording).build(window, cx))
-                .into_any_element(),
-            TabBadge::Paused => Icon::new(IconName::Pause).xsmall().text_color(theme.warning).into_any_element(),
-            TabBadge::Count(n) => div().text_xs().text_color(theme.muted_foreground).child(n.to_string()).into_any_element(),
-        })
     }
 
     // ---- what the buttons do ----------------------------------------------------------------------------------
