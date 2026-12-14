@@ -1109,6 +1109,11 @@ fn chat(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Worksp
     cx.update(|cx| assert_eq!(ws.read(cx).ui.get().chats.values().next(), Some(&first), "remembered for the lecture"));
     snapshot(cx, window, out, "chat-answer");
     dark_snapshot(cx, window, out, "chat-answer-dark");
+    // 대화 기록 (the clock left of 새 대화) lists the chat, the shown one's dot and time in the accent.
+    left_click(cx, window, point(px(1179.), px(65.)));
+    wait_for_images(cx, window);
+    snapshot(cx, window, out, "chat-history");
+    press(cx, window, "escape");
 
     // A quick question in the same chat.
     let quick = es_i18n::msg().chat.quick_prompts[0];

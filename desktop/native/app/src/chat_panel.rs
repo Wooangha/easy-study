@@ -793,8 +793,20 @@ impl ChatPanel {
         let history = if count == 0 {
             history.opacity(0.45).into_any_element()
         } else {
-            Trigger::new(history.cursor_pointer().hover(move |s| s.bg(hover_bg).text_color(hover_fg)), t.surface_2, t.border)
-                .dropdown_menu_with_anchor(Anchor::TopRight, p.history_menu(cx))
+            // Below the clock from its left, kept in the window (the web's Floating): it ends at the window's margin.
+            Popover::new("chat-history-pop")
+                .anchor(Anchor::TopLeft)
+                .p(px(6.))
+                .rounded(px(12.))
+                .border_color(t.border_strong)
+                .trigger(Trigger::new(history.cursor_pointer().hover(move |s| s.bg(hover_bg).text_color(hover_fg)), t.surface_2, t.border))
+                .content({
+                    let panel = panel.downgrade();
+                    move |_, _, cx| match panel.upgrade() {
+                        Some(panel) => history_pop(&panel, cx),
+                        None => div().into_any_element(),
+                    }
+                })
                 .into_any_element()
         };
         let new_chat = Popover::new("chat-new")
@@ -817,43 +829,6 @@ impl ChatPanel {
                 }
             });
         h_flex().flex_none().gap(px(2.)).pl(px(4.)).pr(px(8.)).child(history).child(new_chat).into_any_element()
-    }
-
-    /// The chats of 대화 기록 (newest first): the shown one checked; it can be deleted.
-    fn history_menu(&self, cx: &App) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
-        let m = &es_i18n::msg().chat;
-        let chat = self.chat.read(cx);
-        let sessions = chat.sessions.clone();
-        let current = chat.session_id.clone();
-        let running = chat.running();
-        let chat_entity = self.chat.downgrade();
-        move |menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
-            let mut menu = menu.label(m.history);
-            match &sessions {
-                None => menu = menu.item(PopupMenuItem::new(m.loading).disabled(true)),
-                Some(list) if list.is_empty() => menu = menu.item(PopupMenuItem::new(m.no_history).disabled(true)),
-                Some(list) => {
-                    for s in list {
-                        let when = es_i18n::format_time(&s.created_at);
-                        let row = format!("{} · {} · {}", if s.title.is_empty() { when.clone() } else { s.title.clone() }, (m.message_count)(s.message_count), when);
-                        let (chat, id) = (chat_entity.clone(), s.id.clone());
-                        menu = menu.item(PopupMenuItem::new(row).checked(current.as_deref() == Some(s.id.as_str())).on_click(move |_, _, cx| {
-                            let _ = chat.update(cx, |c, cx| c.select(Some(id.clone()), cx));
-                        }));
-                    }
-                    if let Some(id) = current.clone() {
-                        let chat = chat_entity.clone();
-                        menu = menu.separator().item(PopupMenuItem::new(m.delete).disabled(running).on_click(move |_, window, cx| {
-                            let (chat, id) = (chat.clone(), id.clone());
-                            crate::palette::confirm_deletion(window, cx, m.delete_confirm_title, m.delete_confirm_message, m.delete_confirm_label, move |_, cx| {
-                                let _ = chat.update(cx, |c, cx| c.delete_session(id.clone(), cx));
-                            });
-                        }));
-                    }
-                }
-            }
-            menu
-        }
     }
 
     /// The web's .llm-chip under 새 대화 시작: the LLM of new chats; it opens the picker.
@@ -2171,6 +2146,95 @@ fn with_keys(text: &str, t: &Tokens, mono: SharedString) -> Div {
             .into_any_element(),
         false => div().whitespace_nowrap().child(s).into_any_element(),
     }))
+}
+
+/// 대화 기록 (web .chat-history-pop): the lecture's chats, newest first, 340 px wide and at most 360 high; a row
+/// (the shown one's dot and time in the accent) opens its chat, its trash asks before deleting it (not while it
+/// answers).
+fn history_pop(panel: &Entity<ChatPanel>, cx: &mut Context<PopoverState>) -> AnyElement {
+    let m = &es_i18n::msg().chat;
+    let t = tokens(cx);
+    let p = panel.read(cx);
+    let chat = p.chat.read(cx);
+    let current = chat.session_id.clone();
+    let running = chat.running();
+    let (chat_entity, popover) = (p.chat.downgrade(), cx.entity().downgrade());
+    let rows = chat.sessions.iter().flatten().map(|s| {
+        let is_current = current.as_deref() == Some(s.id.as_str());
+        let busy = is_current && running;
+        let when = es_i18n::format_time(&s.created_at);
+        let llm = crate::digest::llm_label(&p.providers, &s.provider, &s.model, s.effort.as_deref().unwrap_or_default());
+        let meta = format!("{} · {llm}", (m.message_count)(s.message_count));
+        let title: SharedString = if is_current { format!("{} · {}", m.current, s.title).into() } else { s.title.clone().into() };
+        let open = {
+            let (chat, popover, id) = (chat_entity.clone(), popover.clone(), s.id.clone());
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                if !is_current {
+                    let _ = chat.update(cx, |c, cx| c.select(Some(id.clone()), cx));
+                }
+                let _ = popover.update(cx, |s, cx| s.dismiss(window, cx));
+            }
+        };
+        let delete = {
+            let (chat, id) = (chat_entity.clone(), s.id.clone());
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                let (chat, id) = (chat.clone(), id.clone());
+                crate::palette::confirm_deletion(window, cx, m.delete_confirm_title, m.delete_confirm_message, m.delete_confirm_label, move |_, cx| {
+                    let _ = chat.update(cx, |c, cx| c.delete_session(id.clone(), cx));
+                });
+            }
+        };
+        let (muted, danger) = (t.muted, t.danger);
+        h_flex()
+            .rounded(px(7.))
+            .hover(|d| d.bg(t.surface_2))
+            .child(
+                h_flex()
+                    .id(SharedString::from(format!("chat-history-{}", s.id)))
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(38.))
+                    .px(px(8.))
+                    .gap(px(10.))
+                    .cursor_pointer()
+                    .child(div().flex_none().size(px(6.)).rounded_full().when(is_current, |d| d.bg(t.accent)))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(if is_current { t.accent } else { t.text })
+                            .child(when),
+                    )
+                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(12.5)).text_color(t.muted).child(meta))
+                    .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
+                    .on_click(open),
+            )
+            .child(
+                div()
+                    .id(SharedString::from(format!("chat-history-delete-{}", s.id)))
+                    .flex_none()
+                    .mr(px(4.))
+                    .size(px(26.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .text_color(muted)
+                    .child(Icon::new(IconName::Trash).size(px(14.)))
+                    .tooltip(move |window, cx| Tooltip::new(if busy { m.delete_running } else { m.delete }).build(window, cx))
+                    .when(busy, |d| d.opacity(0.45))
+                    .when(!busy, |d| d.cursor_pointer().hover(move |s| s.text_color(danger)).on_click(delete)),
+            )
+    });
+    v_flex()
+        .id("chat-history-list")
+        .w(px(328.))
+        .max_h(px(348.))
+        .overflow_y_scroll()
+        .child(div().px(px(8.)).pt(px(6.)).pb(px(4.)).text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.muted).child(m.history))
+        .children(rows)
+        .into_any_element()
 }
 
 /// The LLM of new chats in a popover (web .llm-pop): its picker, then (`start`, from 새 대화) the start of one; the
