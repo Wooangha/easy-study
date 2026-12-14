@@ -392,7 +392,7 @@ impl DigestPanel {
                             .text_size(px(12.5))
                             .font_weight(FontWeight::BOLD)
                             .text_color(label_color)
-                            .when_some(status_icon(label), |l, icon| l.child(Icon::new(icon).size(px(14.))))
+                            .when_some(status_icon(label), |l, icon| l.child(crate::assets::media_icon(icon).size(px(14.))))
                             .child(status_text(label)),
                     )
                     .when_some(made_with, |row, text| row.child(div().text_color(t.muted).child(text)))

@@ -470,7 +470,7 @@ pub mod ui {
             .when(tone != Tone::Plain, |b| b.font_weight(FontWeight::SEMIBOLD))
             .whitespace_nowrap()
             .map(|b| if enabled { b.cursor_pointer().hover(move |s| s.bg(hover_bg).border_color(hover_border)) } else { b.opacity(0.5) })
-            .when_some(icon, |b, icon| b.child(Icon::new(icon).size(px(14.))))
+            .when_some(icon, |b, icon| b.child(crate::assets::media_icon(icon).size(px(14.))))
             .when_some(label, |b, label| b.child(label))
     }
 
@@ -585,7 +585,7 @@ pub mod ui {
             .gap(px(4.))
             .text_size(px(12.))
             .text_color(t.muted)
-            .when_some(icon, |e, icon| e.child(Icon::new(icon).size(px(13.)).flex_none().mt(px(2.))))
+            .when_some(icon, |e, icon| e.child(crate::assets::media_icon(icon).size(px(13.)).flex_none().mt(px(2.))))
             .child(div().flex_1().min_w_0().child(text.into()))
     }
 

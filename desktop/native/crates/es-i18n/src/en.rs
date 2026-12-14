@@ -884,6 +884,8 @@ pub static TEXTS: Texts = Texts {
         none: "No memos.",
         open_title: "Open this memo on its slide",
         hidden_from_tutor: "Hidden from tutor",
+        menu: "Memo menu",
+        open_on_slide: "Open on slide",
         delete: "Delete memo",
         delete_title: "Delete this memo?",
         already_deleted: "That memo was already deleted",

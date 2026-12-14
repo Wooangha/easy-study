@@ -837,6 +837,8 @@ pub static TEXTS: Texts = Texts {
         none: "메모가 없어요.",
         open_title: "슬라이드에서 이 메모 열기",
         hidden_from_tutor: "튜터에게 숨김",
+        menu: "메모 메뉴",
+        open_on_slide: "슬라이드에서 열기",
         delete: "메모 삭제",
         delete_title: "메모를 지울까요?",
         already_deleted: "그 메모는 이미 지워졌어요",

@@ -728,6 +728,9 @@ pub struct Memos {
     pub none: &'static str,
     pub open_title: &'static str,
     pub hidden_from_tutor: &'static str,
+    /// A row's ⋯ (the web's PopoverMenu): open it on its slide, delete it.
+    pub menu: &'static str,
+    pub open_on_slide: &'static str,
     pub delete: &'static str,
     pub delete_title: &'static str,
     pub already_deleted: &'static str,

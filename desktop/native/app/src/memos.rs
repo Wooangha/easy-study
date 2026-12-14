@@ -1,6 +1,6 @@
 //! The 메모 tab of the side panel (DESIGN §25): every memo of the lecture from the annotation summary (no slide is
 //! loaded for it), searched over text and tags (es_core::memo_list), filtered by a tag or to the focused slide. A row
-//! opens the memo on its slide; its 🗑 deletes it (after a question when it holds text).
+//! opens the memo on its slide; its ⋯ opens it there or deletes it (after a question when it holds text).
 
 use es_api::{ApiError, Client, MemoSummary, RemovedSlide};
 use es_core::memo_list::{MemoListFilter, filter_memos, memo_lines, memo_tag_counts};
@@ -8,6 +8,8 @@ use es_core::versions::{RemovedText, removed_rows};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::button::Button;
+use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -205,14 +207,14 @@ impl MemoList {
         });
     }
 
-    /// `.memo-row`: the memo's color bar, p.N, when, 튜터 숨김, its first two lines and its tags; the 🗑 under the pointer.
+    /// `.memo-row`: the memo's color bar, p.N, when, 튜터 숨김, its first two lines and its tags; its ⋯.
     fn row(&self, memo: &MemoSummary, cx: &mut Context<Self>) -> AnyElement {
         let t = tokens(cx);
         let m = &es_i18n::msg().memos;
         let (first, second) = memo_lines(&memo.text).map_or((m.blank.to_string(), None), |(a, b)| (a.to_string(), b.map(str::to_string)));
         let (slide, id) = (memo.slide, memo.id.clone());
         let removed = memo.clone();
-        let (hover, hover_border) = (t.surface_2, t.border_strong);
+        let hover = t.surface_2;
         h_flex()
             .id(SharedString::from(format!("memo-row-{}", memo.id)))
             .group("memo-row")
@@ -264,27 +266,29 @@ impl MemoList {
                         })))
                     }),
             )
-            .child(
-                div().flex_none().invisible().group_hover("memo-row", |s| s.visible()).child(
-                    h_flex()
-                        .id(SharedString::from(format!("memo-del-{}", memo.id)))
-                        .size(px(26.))
-                        .justify_center()
-                        .rounded(px(6.))
-                        .border_1()
-                        .border_color(t.border)
-                        .bg(t.surface)
-                        .text_color(t.text)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover).border_color(hover_border))
-                        .child(Icon::new(IconName::Delete).size(px(14.)))
-                        .tooltip(ui::tip(m.delete))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.remove(removed.clone(), window, cx);
-                        })),
-                ),
-            )
+            .child({
+                // The web's ⋯ (PopoverMenu): open on its slide, delete.
+                let list = cx.entity().downgrade();
+                let (open_id, open_slide) = (memo.id.clone(), slide);
+                // `.icon-btn.small`: 26 px, a 6 px corner.
+                div().flex_none().child(Button::new(SharedString::from(format!("memo-menu-{}", memo.id)))
+                    .small()
+                    .outline()
+                    .rounded(px(6.))
+                    .size(px(26.))
+                    .icon(IconName::Ellipsis)
+                    .tooltip(m.menu)
+                    .dropdown_menu(move |menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
+                        let (list, open_id, removed) = (list.clone(), open_id.clone(), removed.clone());
+                        let open = list.clone();
+                        menu.item(PopupMenuItem::new(m.open_on_slide).on_click(move |_, _, cx| {
+                            let _ = open.update(cx, |_, cx| cx.emit(MemoListEvent::Open { slide: open_slide, id: open_id.clone() }));
+                        }))
+                        .item(PopupMenuItem::new(m.delete).on_click(move |_, window, cx| {
+                            let _ = list.update(cx, |this, cx| this.remove(removed.clone(), window, cx));
+                        }))
+                    }))
+            })
             .into_any_element()
     }
 }

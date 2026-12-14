@@ -603,7 +603,7 @@ impl Workspace {
                         .border_color(t.border)
                         .bg(t.surface)
                         .text_color(color)
-                        .child(Icon::new(icon).size(px(13.)))
+                        .child(crate::assets::media_icon(icon).size(px(13.)))
                         .map(|b| if busy { b.opacity(0.5) } else { b.cursor_pointer().hover(move |s| s.bg(hover_bg).border_color(hover_border)) })
                 };
                 let toggle = if paused {

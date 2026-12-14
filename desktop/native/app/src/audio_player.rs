@@ -39,7 +39,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -917,7 +917,7 @@ impl AudioPlayer {
                     .text_color(t.accent_contrast)
                     .cursor_pointer()
                     .hover(move |s| s.bg(accent_strong))
-                    .child(Icon::new(if shows_pause { IconName::Pause } else { IconName::Play }).size(px(16.)))
+                    .child(crate::assets::media_icon(if shows_pause { IconName::Pause } else { IconName::Play }).size(px(16.)))
                     .tooltip(move |window, cx| Tooltip::new(if shows_pause { m.pause } else { m.play }).build(window, cx))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle(cx))),
             )

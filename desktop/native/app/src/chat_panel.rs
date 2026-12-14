@@ -1173,9 +1173,9 @@ impl ChatPanel {
                         .bg(t.danger_soft)
                         .text_color(t.danger)
                         .text_size(px(12.5))
-                        .child(Icon::new(icon).size(px(13.)).flex_none().mt(px(2.)))
+                        .child(crate::assets::media_icon(icon).size(px(13.)).flex_none().mt(px(2.)))
                         .child(div().flex_1().min_w_0().child(text)),
-                    false => h_flex().mt(px(6.)).gap(px(6.)).text_size(px(12.)).text_color(t.muted).child(Icon::new(icon).size(px(12.))).child(text),
+                    false => h_flex().mt(px(6.)).gap(px(6.)).text_size(px(12.)).text_color(t.muted).child(crate::assets::media_icon(icon).size(px(12.))).child(text),
                 })
             })
             .children(usage)
@@ -1212,7 +1212,7 @@ impl ChatPanel {
             .w_full()
             .justify_center()
             .child(system_card(
-                h_flex().gap(px(5.)).font_weight(FontWeight::SEMIBOLD).child(Icon::new(icon).size(px(13.)).flex_none()).child(title),
+                h_flex().gap(px(5.)).font_weight(FontWeight::SEMIBOLD).child(crate::assets::media_icon(icon).size(px(13.)).flex_none()).child(title),
                 (!details.is_empty()).then(|| div().text_size(px(11.5)).text_color(detail).child(details.join(" · "))),
                 (border, bg, fg),
                 false,
@@ -1635,7 +1635,7 @@ impl ChatPanel {
                 .text_color(t.accent_contrast)
                 .text_size(px(13.))
                 .font_weight(FontWeight::BOLD)
-                .child(Icon::new(IconName::Square).size(px(12.)))
+                .child(crate::assets::media_icon(IconName::Square).size(px(12.)))
                 .child(m.stop)
                 .tooltip(|window, cx| Tooltip::new(es_i18n::msg().chat.stop_title).build(window, cx))
                 .when(!can_stop, |b| b.opacity(0.45))

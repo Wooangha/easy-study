@@ -1267,7 +1267,7 @@ impl RecordingsPanel {
                                 .text_color(t.muted)
                                 .cursor(CursorStyle::PointingHand)
                                 .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
-                                .child(Icon::new(IconName::Play).size(px(11.)))
+                                .child(crate::assets::media_icon(IconName::Play).size(px(11.)))
                                 .child(format_clock(start))
                                 .on_click(cx.listener(move |this, _, window, cx| this.play_from(start, window, cx))),
                         );
