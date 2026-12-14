@@ -570,10 +570,20 @@ impl Workspace {
                         Some(doc) => this.open_lecture(doc, window, cx),
                         None => this.show_recordings(cx),
                     }));
-                // `.rec-meter`: green, then amber and red at the top of the range.
+                // `.rec-meter`: the web's gradient (green to 65 %, amber at 85 %, red at the end) squeezed into the
+                // level's share, as its scaleX does: three pieces, GPUI's gradients having two stops.
                 let fill = level.clamp(0., 1.) as f32;
-                let meter_color = if fill > 0.85 { extra.rec } else if fill > 0.65 { t.warn } else { t.ok };
-                let meter = div().flex_none().w(px(44.)).h(px(6.)).rounded(px(3.)).bg(t.surface_3).overflow_hidden().child(div().h_full().w(relative(fill)).bg(meter_color));
+                let piece = |share: f32, from: Hsla, to: Hsla| {
+                    div().h_full().w(relative(share)).bg(linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.)))
+                };
+                let meter = div().flex_none().w(px(44.)).h(px(6.)).rounded(px(3.)).bg(t.surface_3).overflow_hidden().child(
+                    h_flex()
+                        .h_full()
+                        .w(relative(fill))
+                        .child(piece(0.65, t.ok, t.ok))
+                        .child(piece(0.2, t.ok, t.warn))
+                        .child(piece(0.15, t.warn, extra.rec)),
+                );
                 let trouble = trouble.map(|trouble| {
                     let text = match trouble {
                         BarTrouble::LoginToContinue => m.login_to_continue.to_string(),
