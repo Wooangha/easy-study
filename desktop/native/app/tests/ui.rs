@@ -1311,11 +1311,17 @@ fn recording(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<W
     cx.update(|cx| viewer.update(cx, |v, cx| v.go_to(1, cx)));
     settle(cx, window, |_| true);
 
-    // The record button asks once about recording rules; then the tone is recorded.
+    // The record button asks once about recording rules; then the tone is recorded. The settings left before have
+    // faded out first (the kit's 250 ms; a dialog opened while another still fades gets no dim).
+    cx.advance_clock(Duration::from_millis(300));
+    settle(cx, window, |_| true);
     cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.start_recording(window, cx))).unwrap();
     settle(cx, window, |_| true);
     let asked = cx.update_window(window, |_, window, cx| window.has_active_dialog(cx)).unwrap();
     assert!(asked, "the notice about recording rules");
+    // The notice fades in (the kit's 250 ms): the snapshot after it.
+    cx.advance_clock(Duration::from_millis(300));
+    settle(cx, window, |_| true);
     snapshot(cx, window, out, "recording-consent");
     press(cx, window, "enter");
     settle(cx, window, |cx| phase(cx) == RecorderPhase::Recording);
