@@ -1627,6 +1627,8 @@ pub struct Digest {
     pub waiting: &'static str,
     pub not_digested: &'static str,
     pub go_to_slide: &'static str,
+    /// The link to DIGEST.md once a slide has its digest.
+    pub open_file: &'static str,
     pub copy_path: &'static str,
     pub path_copied: &'static str,
     pub continue_: &'static str,

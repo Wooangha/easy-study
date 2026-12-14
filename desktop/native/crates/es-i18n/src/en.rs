@@ -387,6 +387,7 @@ pub static TEXTS: Texts = Texts {
         waiting: "Waiting…",
         not_digested: "Not digested yet",
         go_to_slide: "Go to this slide",
+        open_file: "Open DIGEST.md",
         copy_path: "Click to copy the path",
         path_copied: "Path copied",
         continue_: "Continue",

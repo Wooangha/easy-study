@@ -772,8 +772,7 @@ impl Workspace {
         .detach();
     }
 
-    /// A markdown file the server makes (the web opens its link in a tab): fetched with the app's credentials (a remote
-    /// library's too), written to the temp folder as `name` and opened with the system's app for .md.
+    /// A markdown file the server makes, opened (open_markdown) with this library's client.
     pub(crate) fn open_markdown(
         &self,
         fetch: impl FnOnce(&Client) -> es_api::Result<Vec<u8>> + Send + 'static,
@@ -781,25 +780,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let client = self.client.clone();
-        cx.spawn_in(window, async move |_, cx| {
-            let saved = cx
-                .background_executor()
-                .spawn(async move {
-                    let bytes = fetch(&client).map_err(|e| e.to_string())?;
-                    let dir = std::env::temp_dir().join("easy-study");
-                    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-                    let file = dir.join(name);
-                    std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
-                    Ok::<_, String>(file)
-                })
-                .await;
-            let _ = cx.update(|window, cx| match saved {
-                Ok(file) => cx.open_with_system(&file),
-                Err(e) => window.push_notification(Notification::error((es_i18n::msg().main.open_file_failed)(&e)), cx),
-            });
-        })
-        .detach();
+        open_markdown(self.client.clone(), fetch, name, window, cx);
     }
 
     pub fn back_to_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1103,6 +1084,36 @@ impl Render for Workspace {
 
 fn v_flex_full() -> Div {
     div().size_full().flex().flex_col()
+}
+
+/// A markdown file the server makes (the web opens its link in a tab): fetched with the app's credentials (a remote
+/// library's too), written to the temp folder as `name` and opened with the system's app for .md.
+pub(crate) fn open_markdown(
+    client: Arc<Client>,
+    fetch: impl FnOnce(&Client) -> es_api::Result<Vec<u8>> + Send + 'static,
+    name: String,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    window
+        .spawn(cx, async move |cx| {
+            let saved = cx
+                .background_executor()
+                .spawn(async move {
+                    let bytes = fetch(&client).map_err(|e| e.to_string())?;
+                    let dir = std::env::temp_dir().join("easy-study");
+                    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                    let file = dir.join(name);
+                    std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
+                    Ok::<_, String>(file)
+                })
+                .await;
+            let _ = cx.update(|window, cx| match saved {
+                Ok(file) => cx.open_with_system(&file),
+                Err(e) => window.push_notification(Notification::error((es_i18n::msg().main.open_file_failed)(&e)), cx),
+            });
+        })
+        .detach();
 }
 
 /// The name a server markdown file is saved under: "<title> - <file>", the title without the characters a file name

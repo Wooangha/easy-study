@@ -369,6 +369,7 @@ pub static TEXTS: Texts = Texts {
         waiting: "정리 대기 중…",
         not_digested: "아직 정리되지 않았어요",
         go_to_slide: "이 슬라이드로 이동",
+        open_file: "DIGEST.md 열기",
         copy_path: "클릭해서 경로 복사",
         path_copied: "경로를 복사했어요",
         continue_: "이어서 만들기",

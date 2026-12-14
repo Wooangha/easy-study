@@ -434,7 +434,17 @@ impl DigestPanel {
                     .flex_wrap()
                     .gap_x(px(10.))
                     .gap_y(px(2.))
-                    .child(ui::file_link("digest-file", "DIGEST.md", false, &t))
+                    .child(match v.has_any {
+                        // The web's link to digest.md, opened with the system's app.
+                        true => {
+                            let (client, id, name) = (self.client.clone(), self.doc.id.clone(), crate::workspace::markdown_name(&self.doc.title, "DIGEST.md"));
+                            ui::file_link("digest-file", m.open_file, true, &t).on_click(move |_, window, cx| {
+                                let id = id.clone();
+                                crate::workspace::open_markdown(client.clone(), move |c| c.digest_markdown(&id), name.clone(), window, cx)
+                            })
+                        }
+                        false => ui::file_link("digest-file", "DIGEST.md", false, &t),
+                    })
                     .when(!path.is_empty(), |row| {
                         row.child(
                             ui::path("digest-path", path.clone(), cx, &t)
