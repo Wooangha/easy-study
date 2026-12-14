@@ -416,6 +416,12 @@ pub struct Main {
     pub load_failed: fn(&str) -> String,
     pub show_side: &'static str,
     pub hide_side: &'static str,
+    /// The top bar's 노트 파일 (the lecture's STUDY_NOTES.md) and the course's COURSE.md, opened with the system's app.
+    pub notes_file: &'static str,
+    pub open_notes: &'static str,
+    pub no_notes_yet: &'static str,
+    pub course_file_title: &'static str,
+    pub open_file_failed: fn(&str) -> String,
 }
 
 pub struct Org {

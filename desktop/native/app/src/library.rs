@@ -323,10 +323,19 @@ impl Workspace {
                     None => div().min_w_0().truncate().child(course.title.clone()).into_any_element(),
                 };
                 let (upload, unit) = (course.id.clone(), course.id.clone());
+                let (summary_id, summary_name) = (course.id.clone(), crate::workspace::markdown_name(&course.title, "COURSE.md"));
                 let mut pane = content
                     .child(crumb(path, &t))
                     .child(
                         pane_head(IconName::Folder, title, &t)
+                            .child(
+                                ghost_button("shelf-course-md", IconName::FileText, "COURSE.md", &t)
+                                    .tooltip(crate::notes::ui::tip(es_i18n::msg().main.course_file_title))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        let id = summary_id.clone();
+                                        this.open_markdown(move |c| c.course_markdown(&id), summary_name.clone(), window, cx)
+                                    })),
+                            )
                             .child(
                                 ghost_button("shelf-upload", IconName::Plus, m.organize.add_lecture, &t)
                                     .on_click(cx.listener(move |this, _, window, cx| this.act(Act::Upload(Some(upload.clone())), window, cx))),

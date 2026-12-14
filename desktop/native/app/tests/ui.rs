@@ -1115,6 +1115,17 @@ fn chat(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Worksp
         assert_eq!(n.slides[0].entries[0].question.text, "레지스터가 뭐야?");
     });
     snapshot(cx, window, out, "notes");
+
+    // 노트 파일 and COURSE.md: what the two buttons open, fetched as the app fetches them.
+    let (client, doc_id, course) = cx.update(|cx| {
+        let w = ws.read(cx);
+        let doc = chat.read(cx).doc_id.clone();
+        (w.client.clone(), doc.clone(), w.courses().iter().find(|c| c.doc_ids.contains(&doc)).unwrap().clone())
+    });
+    let notes_md = String::from_utf8(client.notes_markdown(&doc_id).unwrap()).unwrap();
+    assert!(notes_md.contains("레지스터가 뭐야?"), "{notes_md}");
+    let course_md = String::from_utf8(client.course_markdown(&course.id).unwrap()).unwrap();
+    assert!(course_md.contains(&course.title), "{course_md}");
 }
 
 /// 선택·첨부: a drag on slide 3 selects a region, its menu attaches it (a chip, cropped by the server); an image goes

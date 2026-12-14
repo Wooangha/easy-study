@@ -938,7 +938,7 @@ impl RecordingsPanel {
             .pb(px(2.))
             .child(title)
             .child(align_btn)
-            .child(Button::new("rec-menu").xsmall().outline().icon(IconName::Ellipsis).tooltip((m.detail.menu)(&info.title)).dropdown_menu(menu));
+            .child(Button::new("rec-menu").small().outline().rounded(px(6.)).size(px(26.)).icon(IconName::Ellipsis).tooltip((m.detail.menu)(&info.title)).dropdown_menu(menu));
 
         // Status, alignment, manual markers, language and model.
         let alignment = alignment_label(info.alignment).map(|kind| {

@@ -139,6 +139,11 @@ pub static TEXTS: Texts = Texts {
         load_failed: |e| format!("불러오지 못했어요: {e}"),
         show_side: "옆 패널 보이기",
         hide_side: "옆 패널 숨기기",
+        notes_file: "노트 파일",
+        open_notes: "STUDY_NOTES.md 열기",
+        no_notes_yet: "아직 저장된 Q&A가 없어요",
+        course_file_title: "과목 정리 파일(COURSE.md) 열기 — 강의별 요약과 정리본 링크",
+        open_file_failed: |e| format!("파일을 열지 못했어요: {e}"),
     },
     org: Org {
         courses: "과목",

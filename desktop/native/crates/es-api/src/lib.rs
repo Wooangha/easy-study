@@ -421,6 +421,16 @@ impl Client {
     }
 
     /// GET …/notes: every Q&A of the lecture, by slide.
+    /// GET …/notes.md: the lecture's Q&As as the STUDY_NOTES.md the server keeps (written if it is missing).
+    pub fn notes_markdown(&self, doc_id: &str) -> Result<Vec<u8>> {
+        self.get_bytes(&format!("/api/docs/{}/notes.md", segment(doc_id)))
+    }
+
+    /// GET …/summary.md: the course's COURSE.md (each lecture's summary and links to the digests), made again.
+    pub fn course_markdown(&self, course_id: &str) -> Result<Vec<u8>> {
+        self.get_bytes(&format!("/api/courses/{}/summary.md", segment(course_id)))
+    }
+
     pub fn notes(&self, doc_id: &str) -> Result<NotesResponse> {
         self.get_json(&format!("/api/docs/{}/notes", segment(doc_id)))
     }

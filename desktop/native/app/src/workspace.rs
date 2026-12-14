@@ -772,6 +772,36 @@ impl Workspace {
         .detach();
     }
 
+    /// A markdown file the server makes (the web opens its link in a tab): fetched with the app's credentials (a remote
+    /// library's too), written to the temp folder as `name` and opened with the system's app for .md.
+    pub(crate) fn open_markdown(
+        &self,
+        fetch: impl FnOnce(&Client) -> es_api::Result<Vec<u8>> + Send + 'static,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        cx.spawn_in(window, async move |_, cx| {
+            let saved = cx
+                .background_executor()
+                .spawn(async move {
+                    let bytes = fetch(&client).map_err(|e| e.to_string())?;
+                    let dir = std::env::temp_dir().join("easy-study");
+                    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                    let file = dir.join(name);
+                    std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
+                    Ok::<_, String>(file)
+                })
+                .await;
+            let _ = cx.update(|window, cx| match saved {
+                Ok(file) => cx.open_with_system(&file),
+                Err(e) => window.push_notification(Notification::error((es_i18n::msg().main.open_file_failed)(&e)), cx),
+            });
+        })
+        .detach();
+    }
+
     pub fn back_to_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The lecture's course is where the library opens (web: the upload course follows the open lecture).
         if let Screen::Lecture(viewer) = &self.screen {
@@ -803,6 +833,23 @@ impl Workspace {
     }
 
     /// The slides, and the side panel beside them (its width is the user's, kept when the window changes size).
+    /// 노트 파일 (the web's top bar): the open lecture's STUDY_NOTES.md, once it has a Q&A.
+    fn notes_file_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let Screen::Lecture(viewer) = &self.screen else { return None };
+        let doc = viewer.read(cx).doc.clone();
+        let has_notes = self.notes.as_ref().and_then(|n| n.read(cx).notes.as_ref()).is_some_and(|n| es_core::notes::note_count(n) > 0);
+        let m = &es_i18n::msg().main;
+        let button = crate::palette::ghost_button("notes-file", IconName::NotebookPen, m.notes_file, &crate::palette::tokens(cx))
+            .tooltip(move |window, cx| Tooltip::new(if has_notes { m.open_notes } else { m.no_notes_yet }).build(window, cx));
+        Some(match has_notes {
+            true => button.on_click(cx.listener(move |this, _, window, cx| {
+                let id = doc.id.clone();
+                this.open_markdown(move |c| c.notes_markdown(&id), markdown_name(&doc.title, "STUDY_NOTES.md"), window, cx)
+            })),
+            false => button.opacity(0.5).cursor_default(),
+        })
+    }
+
     fn render_lecture(&self, viewer: Entity<Viewer>, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(digest) = self.digest.clone().filter(|_| !self.ui.layout().side_hidden) else {
             return viewer.into_any_element();
@@ -993,6 +1040,7 @@ impl Workspace {
             .child(picker)
             .children(self.render_record_control(cx))
             .child(div().flex_1())
+            .when_some(self.notes_file_button(cx), |bar, button| bar.child(button))
             .when(in_lecture, |bar| {
                 let hidden = self.ui.layout().side_hidden;
                 bar.child(
@@ -1055,4 +1103,28 @@ impl Render for Workspace {
 
 fn v_flex_full() -> Div {
     div().size_full().flex().flex_col()
+}
+
+/// The name a server markdown file is saved under: "<title> - <file>", the title without the characters a file name
+/// cannot hold (and at most 80 of them).
+pub(crate) fn markdown_name(title: &str, file: &str) -> String {
+    let clean: String = title
+        .chars()
+        .map(|c| if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c })
+        .take(80)
+        .collect();
+    match clean.trim() {
+        "" => file.to_string(),
+        title => format!("{title} - {file}"),
+    }
+}
+
+#[cfg(test)]
+mod markdown_name_tests {
+    #[test]
+    fn a_title_becomes_a_file_name() {
+        assert_eq!(super::markdown_name("운영체제 1강: 프로세스/스레드", "STUDY_NOTES.md"), "운영체제 1강_ 프로세스_스레드 - STUDY_NOTES.md");
+        assert_eq!(super::markdown_name("  ", "COURSE.md"), "COURSE.md");
+        assert_eq!(super::markdown_name(&"가".repeat(100), "COURSE.md").chars().count(), 80 + " - COURSE.md".len());
+    }
 }

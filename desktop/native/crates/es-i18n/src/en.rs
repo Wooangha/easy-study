@@ -139,6 +139,11 @@ pub static TEXTS: Texts = Texts {
         load_failed: |e| format!("Couldn't load: {e}"),
         show_side: "Show side panel",
         hide_side: "Hide side panel",
+        notes_file: "Notes file",
+        open_notes: "Open STUDY_NOTES.md",
+        no_notes_yet: "No saved Q&A yet",
+        course_file_title: "Open the course summary file (COURSE.md) — a summary of each lecture and links to the digests",
+        open_file_failed: |e| format!("Couldn't open the file: {e}"),
     },
     org: Org {
         courses: "Courses",
