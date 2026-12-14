@@ -14,7 +14,7 @@ import path from 'node:path';
 import { EFFORT_ID_RE, MODEL_ID_RE } from '../../shared/types.ts';
 import type { EffortOption, ModelOption } from '../../shared/types.ts';
 import { trackChild } from '../children.ts';
-import { childEnv } from './proc.ts';
+import { childEnv, cliCommand } from './proc.ts';
 import { smsg } from '../i18n.ts';
 import { effortOption } from './types.ts';
 
@@ -160,9 +160,10 @@ export async function readCodexConfig(): Promise<string> {
 function runDebugModels(bin: string, bundled: boolean, timeoutMs: number): Promise<CodexCatalogModel[] | null> {
   return new Promise((resolve) => {
     try {
+      const cmd = cliCommand(bin, ['debug', 'models', ...(bundled ? ['--bundled'] : [])]);
       const child = execFile(
-        bin,
-        ['debug', 'models', ...(bundled ? ['--bundled'] : [])],
+        cmd.file,
+        cmd.args,
         // The catalog carries each model's instructions: ~0.5 MB for codex-cli 0.154.
         { timeout: timeoutMs, env: childEnv(), windowsHide: true, maxBuffer: 16 * 1024 * 1024 },
         (err, stdout) => resolve(err ? null : parseCodexCatalog(String(stdout))),

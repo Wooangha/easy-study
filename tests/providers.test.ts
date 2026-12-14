@@ -76,6 +76,7 @@ import {
   JsonlParser,
   clearInlineImageCache,
   loadInlineImage,
+  cliCommand,
   resolveBin,
   runJsonlProcess,
   stopProcess,
@@ -399,6 +400,17 @@ describe('proc', () => {
     `;
     const { stdout } = await execFileAsync(process.execPath, ['--input-type=module', '-e', script], { cwd: workDir });
     assert.deepEqual(JSON.parse(stdout), { import: [], preEncoded: [], encoded: ['sharp'] });
+  });
+});
+
+describe('cliCommand', () => {
+  test('Windows: a JavaScript file as the CLI is run by this Node; anything else as it is', () => {
+    assert.deepEqual(cliCommand('C:\\fixtures\\fake-claude.mjs', ['-p'], 'win32'), {
+      file: process.execPath,
+      args: ['C:\\fixtures\\fake-claude.mjs', '-p'],
+    });
+    assert.deepEqual(cliCommand('C:\\bin\\claude.exe', ['-p'], 'win32'), { file: 'C:\\bin\\claude.exe', args: ['-p'] });
+    assert.deepEqual(cliCommand('/fixtures/fake-claude.mjs', ['-p'], 'darwin'), { file: '/fixtures/fake-claude.mjs', args: ['-p'] });
   });
 });
 

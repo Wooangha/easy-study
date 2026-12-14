@@ -104,6 +104,14 @@ const MIN_SHIM_TARGET_BYTES = 4_096;
  * override is mapped the same way. When nothing is found the name is returned unchanged, and spawning
  * it reports the CLI as not found.
  */
+/**
+ * How a CLI is started. Windows runs no script by itself (it is spawned without a shell): a JavaScript file as the
+ * CLI (CLAUDE_BIN / CODEX_BIN at the tests' fake CLIs) is run by this Node there. Elsewhere its #! line does it.
+ */
+export function cliCommand(bin: string, args: string[], platform: NodeJS.Platform = process.platform): { file: string; args: string[] } {
+  return platform === 'win32' && /\.(m?js|cjs)$/i.test(bin) ? { file: process.execPath, args: [bin, ...args] } : { file: bin, args };
+}
+
 export async function resolveBin(spec: CliBinSpec, opts: BinResolveOptions = {}): Promise<string> {
   const platform = opts.platform ?? process.platform;
   const env = opts.env ?? process.env;
@@ -340,8 +348,9 @@ export function runJsonlProcess(opts: JsonlProcessOptions): Promise<JsonlProcess
     let child: ChildProcess;
     try {
       // Registered until it exits: no way out of the server leaves a CLI running (server/children.ts).
+      const cmd = cliCommand(opts.bin, opts.args);
       child = trackChild(
-        spawn(opts.bin, opts.args, {
+        spawn(cmd.file, cmd.args, {
           cwd: opts.cwd,
           env: opts.env ?? childEnv(),
           stdio: ['pipe', 'pipe', 'pipe'],
@@ -530,9 +539,10 @@ export function versionCheck(opts: VersionProbeOptions): Promise<LocalizedAvaila
     const hint = () => (typeof opts.installHint === 'function' ? opts.installHint() : opts.installHint);
     const unavailable = (reason: () => string) => resolve(() => ({ available: false, reason: reason() }));
     try {
+      const cmd = cliCommand(opts.bin, ['--version']);
       const probe = execFile(
-        opts.bin,
-        ['--version'],
+        cmd.file,
+        cmd.args,
         {
           timeout: opts.timeoutMs ?? VERSION_TIMEOUT_MS,
           env: opts.env ?? childEnv(),
