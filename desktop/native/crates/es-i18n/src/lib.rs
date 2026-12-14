@@ -712,6 +712,13 @@ pub struct Annot {
     pub tutor_hidden_title: &'static str,
     /// A memo's 튜터에게 보이기 (its foot).
     pub tutor_show: &'static str,
+    /// A memo's ⋯ menu: its name, 질문에 첨부 and its hint, 슬라이드·강의 연결, 튜터에게 숨기기, 메모 삭제.
+    pub memo_menu: &'static str,
+    pub memo_menu_attach: &'static str,
+    pub memo_menu_attach_hint: &'static str,
+    pub memo_menu_link: &'static str,
+    pub tutor_hide: &'static str,
+    pub memo_delete: &'static str,
     // A memo's tags and links.
     pub tag_placeholder: &'static str,
     pub tag_remove_title: &'static str,

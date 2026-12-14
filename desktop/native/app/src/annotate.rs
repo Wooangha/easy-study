@@ -28,6 +28,7 @@ use es_core::text_select::text_highlight_from_drag;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::menu::{DropdownMenu, PopupMenu};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex, v_flex};
@@ -1099,7 +1100,8 @@ impl Viewer {
                             .child(if title.is_empty() { m.memo_fallback.to_string() } else { title }),
                     )
                     .children(hidden)
-                    .children(dot),
+                    .children(dot)
+                    .child(self.memo_menu(slide, item, cx)),
             )
             .child(
                 div()
@@ -1172,6 +1174,89 @@ impl Viewer {
                     ),
             )
             .into_any_element()
+    }
+
+    /// ⋯ of a memo's head (the web's memo menu): 질문에 첨부, 슬라이드·강의 연결, 지금 재생 위치 연결 while a recording
+    /// plays, 튜터에게 숨기기 / 보이기, 접기, 메모 삭제.
+    fn memo_menu(&self, slide: u32, item: &AnnotationItem, cx: &mut Context<Self>) -> AnyElement {
+        let ItemKind::Memo { tutor, .. } = &item.kind else { return div().into_any_element() };
+        let t = tokens(cx);
+        let (viewer, item, tutor) = (cx.entity().downgrade(), item.clone(), *tutor);
+        let playhead = self.playhead.clone();
+        let button = div()
+            .id(SharedString::from(format!("memo-menu-{}", item.id)))
+            .flex_none()
+            .size(px(24.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(t.border)
+            .bg(t.surface)
+            .text_color(t.text_2)
+            .cursor_pointer()
+            .hover(move |s| s.bg(t.surface_2).border_color(t.border_strong))
+            .child(Icon::new(IconName::Ellipsis).size(px(14.)));
+        let menu = crate::chat_panel::Trigger::new(button, t.surface_2, t.border_strong)
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu: PopupMenu, _, _| {
+                let m = &es_i18n::msg().annot;
+                let id = item.id.clone();
+                let act = |f: Box<MemoAct>| {
+                    let viewer = viewer.clone();
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        let _ = viewer.update(cx, |v, cx| f(v, window, cx));
+                    }
+                };
+                let attached = item.clone();
+                let mut menu = menu.min_w(px(200.)).max_w(px(340.));
+                menu = menu
+                    .item(crate::palette::menu_item(Some(IconName::Paperclip), m.memo_menu_attach, Some(m.memo_menu_attach_hint), false).on_click(act(Box::new(
+                        move |v, _, cx| cx.emit(ViewerEvent::AttachItems { slide, items: vec![attached.clone()], ink: !v.pens.hidden }),
+                    ))))
+                    .item(crate::palette::menu_item(Some(IconName::Link), m.memo_menu_link, None::<SharedString>, false).on_click(act(Box::new({
+                        let id = id.clone();
+                        move |v, window, cx| {
+                            v.begin_editing(slide, id.clone(), window, cx);
+                            if let Some(e) = &mut v.editing {
+                                e.linking = true;
+                            }
+                            cx.notify();
+                        }
+                    }))));
+                if let Some((rid, at)) = playhead.clone() {
+                    let clock = es_core::recording::timeline::format_clock(at);
+                    menu = menu.item(crate::palette::menu_item(Some(IconName::Mic), (m.menu_link_now)(&clock), None::<SharedString>, false).on_click(act(Box::new({
+                        let id = id.clone();
+                        move |v, window, cx| {
+                            let link = MemoLink::Recording { rid: rid.clone(), t: (at * 1000.).round() / 1000. };
+                            v.add_link(slide, &id, link, window, cx);
+                        }
+                    }))));
+                }
+                menu.item(crate::palette::menu_item(None, if tutor { m.tutor_hide } else { m.tutor_show }, None::<SharedString>, false).on_click(act(Box::new({
+                    let id = id.clone();
+                    move |v, _, cx| {
+                        v.write(slide, vec![update(&id, json!({ "tutor": !tutor }))], cx);
+                    }
+                }))))
+                .item(crate::palette::menu_item(None, m.collapse, None::<SharedString>, false).on_click(act(Box::new({
+                    let id = id.clone();
+                    move |v, window, cx| {
+                        v.end_editing(window, cx);
+                        v.write(slide, vec![update(&id, json!({ "collapsed": true }))], cx);
+                    }
+                }))))
+                .item(crate::palette::menu_item(None, m.memo_delete, None::<SharedString>, true).on_click(act(Box::new({
+                    let id = id.clone();
+                    move |v, window, cx| {
+                        v.selection = Some(Selection { slide, ids: vec![id.clone()] });
+                        v.delete_selection(window, cx);
+                    }
+                }))))
+            });
+        // The press opens the menu (its trigger sees it first) and goes no further: the card would take it.
+        div().flex_none().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(menu).into_any_element()
     }
 
     /// The question marker of a memo asked about (in its header, or on its pill): a dot (the count when more than
@@ -2211,6 +2296,9 @@ fn menu_btn(id: impl Into<ElementId>, icon: Option<IconName>, label: Option<Shar
         .when_some(icon, |b, icon| b.child(Icon::new(icon).size(px(15.))))
         .when_some(label, |b, label| b.child(label))
 }
+
+/// What an item of a memo's ⋯ menu does to the viewer.
+type MemoAct = dyn Fn(&mut Viewer, &mut Window, &mut Context<Viewer>);
 
 /// × of a menu: narrow and muted (web `.region-menu-btn.is-close`).
 fn menu_close(id: &'static str, t: &Tokens) -> Stateful<Div> {

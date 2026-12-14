@@ -948,6 +948,14 @@ fn annotations(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity
     settle(cx, window, |cx| viewer.read(cx).selection.as_ref().is_some_and(|s| s.ids == [memo_id.clone()]));
     wait_for_images(cx, window);
     snapshot(cx, window, out, "memo-menu");
+    // ⋯ in its head opens the web's memo menu (첨부, 연결, 튜터에게 숨기기, 접기, 메모 삭제); Esc closes it.
+    let dots = point(card.right() - px(17.), card.top() + px(16.));
+    left_click(cx, window, dots);
+    settle(cx, window, |_| true);
+    snapshot(cx, window, out, "memo-dots-menu");
+    press(cx, window, "escape");
+    settle(cx, window, |_| true);
+    cx.update(|cx| assert!(viewer.read(cx).selection.as_ref().is_some_and(|s| s.ids == [memo_id.clone()]), "Esc closed only the menu"));
     // A second press edits it: a tag typed and ended with Enter, a slide linked from 연결's panel; both saved.
     pointer(cx, window, PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: card.center(), modifiers: none, click_count: 1, first_mouse: false }));
     pointer(cx, window, PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: card.center(), modifiers: none, click_count: 1 }));

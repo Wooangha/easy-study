@@ -7,6 +7,7 @@
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{ActiveTheme, Icon, Theme, ThemeSet, WindowExt, h_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -161,6 +162,49 @@ pub fn ghost_button(id: impl Into<ElementId>, icon: IconName, label: impl Into<S
         .hover(move |s| s.bg(hover_bg).border_color(hover_border))
         .child(Icon::new(icon).size(px(15.)))
         .child(label.into())
+}
+
+/// An item of a menu as the web's .popover-item: 13 px, the icon before the label, a dimmed hint at the end, the
+/// accent's soft color under the pointer (red when it deletes). The kit's item pads 8 px a side; the web's pads 10,
+/// and its highlight covers the item's whole width.
+pub fn menu_item(icon: Option<IconName>, label: impl Into<SharedString>, hint: Option<impl Into<SharedString>>, danger: bool) -> PopupMenuItem {
+    let (label, hint) = (label.into(), hint.map(Into::into));
+    PopupMenuItem::element(move |_, cx| {
+        let t = tokens(cx);
+        h_flex()
+            .flex_1()
+            .min_w_0()
+            .mx(px(-8.))
+            .px(px(10.))
+            .py(px(7.))
+            .gap(px(8.))
+            .rounded(px(6.))
+            .text_size(px(13.))
+            .line_height(px(19.))
+            .hover(|s| s.bg(t.accent_soft))
+            .when(danger, |d| d.text_color(t.danger))
+            .child(
+                h_flex()
+                    .min_w_0()
+                    .gap(px(6.))
+                    .children(icon.map(|i| Icon::new(i).size(px(15.)).flex_none()))
+                    .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(label.clone())),
+            )
+            .children(hint.clone().map(|h: SharedString| {
+                div()
+                    .ml_auto()
+                    .pl(px(8.))
+                    .flex_none()
+                    // The web's 45 % of a 200 px menu's item.
+                    .max_w(px(80.))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_size(px(11.5))
+                    .text_color(t.muted)
+                    .child(h)
+            }))
+    })
 }
 
 /// The web's `.digest-badge`: a small rounded label (정리본, 정리 중 …).

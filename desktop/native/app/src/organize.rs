@@ -12,8 +12,7 @@ use es_core::types::LayoutItem;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::{Icon, Sizable, h_flex};
-use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::component::Sizable;
 use gpui_kit::*;
 
 use crate::palette::tokens;
@@ -116,9 +115,7 @@ pub fn menu(ws: WeakEntity<Workspace>, of: MenuOf) -> impl Fn(PopupMenu, &mut Wi
     }
 }
 
-/// An entry as the web draws it: a .popover-item (13 px, the icon before the label, a dimmed hint at the end, the
-/// accent's soft color under the pointer) or a .popover-heading (11.5 px, bold, dimmed). The kit's item pads 8 px
-/// a side; the web's pads 10, and its highlight covers the item's whole width.
+/// An entry as the web draws it: a .popover-item (palette::menu_item) or a .popover-heading (11.5 px, bold, dimmed).
 fn menu_item(ws: &WeakEntity<Workspace>, entry: &Entry) -> PopupMenuItem {
     match entry {
         Entry::Separator => PopupMenuItem::separator(),
@@ -130,45 +127,8 @@ fn menu_item(ws: &WeakEntity<Workspace>, entry: &Entry) -> PopupMenuItem {
             .disabled(true)
         }
         Entry::Item { label, act, icon, hint, danger } => {
-            let (label, hint, icon, danger) = (SharedString::from(label.clone()), hint.clone().map(SharedString::from), *icon, *danger);
             let (ws, act) = (ws.clone(), act.clone());
-            PopupMenuItem::element(move |_, cx| {
-                let t = tokens(cx);
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .mx(px(-8.))
-                    .px(px(10.))
-                    .py(px(7.))
-                    .gap(px(8.))
-                    .rounded(px(6.))
-                    .text_size(px(13.))
-                    .line_height(px(19.))
-                    .hover(|s| s.bg(t.accent_soft))
-                    .when(danger, |d| d.text_color(t.danger))
-                    .child(
-                        h_flex()
-                            .min_w_0()
-                            .gap(px(6.))
-                            .children(icon.map(|i| Icon::new(i).size(px(15.)).flex_none()))
-                            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(label.clone())),
-                    )
-                    .children(hint.clone().map(|h| {
-                        div()
-                            .ml_auto()
-                            .pl(px(8.))
-                            .flex_none()
-                            // The web's 45 % of a 200 px menu's item.
-                            .max_w(px(80.))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_size(px(11.5))
-                            .text_color(t.muted)
-                            .child(h)
-                    }))
-            })
-            .on_click(move |_, window, cx| {
+            crate::palette::menu_item(*icon, label.clone(), hint.clone(), *danger).on_click(move |_, window, cx| {
                 let _ = ws.update(cx, |w, cx| w.act(act.clone(), window, cx));
             })
         }
