@@ -246,6 +246,8 @@ fn main() {
                 "libxcb1",
                 "libfontconfig1",
                 "libfreetype6",
+                // The window's fonts: DejaVu Sans Mono is the kit's code font on Linux (with no font it cannot open).
+                "fonts-dejavu-core",
                 "libasound2t64 | libasound2",
             ]),
             recommends: strings(&["mesa-vulkan-drivers", "fonts-noto-cjk", "fonts-noto-color-emoji", "xdg-utils"]),
@@ -262,6 +264,7 @@ fn main() {
                 "libxcb",
                 "fontconfig",
                 "freetype",
+                "dejavu-sans-mono-fonts",
                 "alsa-lib",
             ]),
             recommends: strings(&["mesa-vulkan-drivers", "google-noto-sans-cjk-fonts", "xdg-utils"]),

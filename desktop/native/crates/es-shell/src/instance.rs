@@ -123,8 +123,9 @@ impl Instance {
                     let _ = stream.set_read_timeout(Some(HANDOVER_TIMEOUT));
                     let mut line = String::new();
                     if BufReader::new(&stream).take_line(&mut line) && line.trim() == self.token {
-                        let _ = stream.write_all(b"ok\n");
+                        // Before the answer: the launch that handed over may exit (or look) as soon as it reads it.
                         on_handover();
+                        let _ = stream.write_all(b"ok\n");
                     }
                 }
             })

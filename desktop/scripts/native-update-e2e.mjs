@@ -178,7 +178,9 @@ async function main() {
   const target = typeof arg('target') === 'string' ? arg('target') : undefined;
   const runtime = linux ? path.resolve(String(arg('appimage-runtime', ''))) : undefined;
   if (linux && !fs.existsSync(runtime)) throw new Error('--appimage-runtime <file> is required on Linux');
-  const work = typeof arg('work') === 'string' ? path.resolve(arg('work')) : fs.mkdtempSync(path.join(os.tmpdir(), 'es-native-e2e-'));
+  // The real path: macOS's temp folder is under /var, a link to /private/var, and the Tauri updater (--from-tauri)
+  // refuses to update an app whose path has a link in it.
+  const work = fs.realpathSync(typeof arg('work') === 'string' ? path.resolve(arg('work')) : fs.mkdtempSync(path.join(os.tmpdir(), 'es-native-e2e-')));
   fs.mkdirSync(work, { recursive: true });
   const base = JSON.parse(fs.readFileSync(path.join(DESKTOP_DIR, 'package.json'), 'utf8')).version;
   const [older, newer] = [`${base}-e2e.1`, `${base}-e2e.2`];

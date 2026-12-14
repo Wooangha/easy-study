@@ -20,8 +20,10 @@ url='https://github.com/Wooangha/easy-study-releases'
 license=('MIT')
 # What the app (GPUI: Vulkan, Wayland/X11 with xkbcommon, fontconfig/freetype; cpal: ALSA) and the bundled Node
 # (libatomic, libstdc++: gcc-libs) link against. The Vulkan loader is required on every arch: the window draws with it.
+# ttf-dejavu: the window's fonts (DejaVu Sans Mono is the kit's code font on Linux, DejaVu Sans a fallback of its text
+# font); with no font it cannot open at all.
 depends=('alsa-lib' 'fontconfig' 'freetype2' 'gcc-libs' 'glibc' 'hicolor-icon-theme' 'libx11' 'libxcb' 'libxkbcommon'
-         'libxkbcommon-x11' 'vulkan-icd-loader' 'wayland')
+         'libxkbcommon-x11' 'ttf-dejavu' 'vulkan-icd-loader' 'wayland')
 optdepends=('vulkan-driver: draws the window (a GPU driver such as vulkan-radeon, vulkan-intel, nvidia-utils; without one, vulkan-swrast)'
             'noto-fonts-cjk: Korean (CJK) text in the app window'
             'noto-fonts-emoji: color emoji'

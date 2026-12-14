@@ -488,8 +488,11 @@ fn organise(
     assert_eq!(check.courses().unwrap().iter().find(|c| c.id == made.id).unwrap().doc_ids, std::slice::from_ref(&reference));
     let pdf = home.join("자료구조 1강 - 배열.pdf");
     std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../samples/sample-lecture.pdf"), &pdf).unwrap();
+    let shown = notifications(cx, window);
     cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.upload_files(vec![pdf, home.join("notes.txt")], Some(made.id.clone()), window, cx)))
         .unwrap();
+    // Counted now: a message hides itself after a few seconds, and the conversion below can take longer (Windows CI).
+    assert_eq!(notifications(cx, window), shown + 1, "not a PDF");
     settle(cx, window, |cx| idle(cx) && ws.read(cx).docs().iter().any(|d| d.title.starts_with("자료구조 1강") && d.status == "ready"));
     let uploaded = cx.update(|cx| ws.read(cx).docs().iter().find(|d| d.title.starts_with("자료구조 1강")).unwrap().id.clone());
     // The server files it by title; the app shows that once it loads the lists again (when the conversion ends).
@@ -557,11 +560,7 @@ fn organise(
     .unwrap();
     settle(cx, window, |cx| idle(cx));
     cx.update(|cx| assert!(es_core::layout::find_group(&ws.read(cx).lib.layout, &empty.id).is_none(), "loaded again: the group is gone"));
-    let notes = cx.update_window(window, |_, window, cx| {
-        use gpui_kit::component::WindowExt;
-        window.notifications(cx).len()
-    });
-    assert!(notes.unwrap() >= 2, "not a PDF, and the refused rename");
+    assert!(notifications(cx, window) >= 1, "the refused rename");
     wait_for_images(cx, window);
     snapshot(cx, window, out, "refused");
 }
@@ -1563,6 +1562,12 @@ fn seed(client: &Client) -> Seeded {
 
 /// Runs the app's tasks (and the requests they wait for) until `done`, drawing the window.
 #[track_caller]
+/// The messages the window shows now.
+fn notifications(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> usize {
+    use gpui_kit::component::WindowExt;
+    cx.update_window(window, |_, window, cx| window.notifications(cx).len()).unwrap()
+}
+
 fn settle(cx: &mut HeadlessAppContext, window: AnyWindowHandle, done: impl Fn(&App) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
