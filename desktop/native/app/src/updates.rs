@@ -16,8 +16,9 @@ use std::time::{Duration, Instant};
 
 use es_shell::{Dirs, config};
 use es_update::{AfterUpdate, Checked, Client, Downloaded, How, Install, Kind, Phase, Problem, Reason, Verify};
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{ActiveTheme, Sizable, WindowExt, h_flex};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{Icon, WindowExt, h_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::app::EasyStudy;
@@ -573,28 +574,79 @@ impl EasyStudy {
         let u = self.updates.read(cx);
         let (text, offers) = u.banner()?;
         let in_app = u.install == Install::InApp;
-        let theme = cx.theme().clone();
+        let t = crate::palette::tokens(cx);
+        let error = u.phase == Phase::Error;
+        // The web's .ghost-btn.small and .primary-btn.small.
+        let ghost = move |id: &'static str, label: &'static str| {
+            h_flex()
+                .id(id)
+                .flex_none()
+                .gap(px(4.))
+                .px(px(8.))
+                .py(px(3.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(t.border)
+                .bg(t.surface)
+                .text_color(t.text)
+                .text_size(px(12.))
+                .cursor_pointer()
+                .hover(move |s| s.bg(t.surface_2).border_color(t.border_strong))
+                .child(label)
+        };
+        let primary = move |id: &'static str, label: &'static str| {
+            h_flex()
+                .id(id)
+                .flex_none()
+                .px(px(12.))
+                .py(px(5.))
+                .rounded(px(8.))
+                .bg(t.accent)
+                .text_color(t.accent_contrast)
+                .text_size(px(13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .cursor_pointer()
+                .hover(move |s| s.bg(t.accent_strong))
+                .child(label)
+        };
+        let url = u.release_url();
+        let release_link = move |label: &'static str| {
+            let url = url.clone();
+            ghost("update-release", label).child(Icon::new(IconName::ExternalLink).size(px(12.))).on_click(move |_, _, cx| cx.open_url(&url))
+        };
+        // The web's .banner.banner-info (.banner-error when it failed): a full-width line under the top bar.
         let mut row = h_flex()
             .id("update-banner")
             .w_full()
-            .gap_2()
-            .px_3()
-            .py_1p5()
+            .flex_wrap()
+            .gap(px(10.))
+            .px(px(14.))
+            .py(px(7.))
             .border_b_1()
-            .border_color(theme.border)
-            .bg(theme.accent)
-            .text_sm()
-            .child(div().flex_1().min_w_0().child(text));
+            .border_color(t.border)
+            .bg(if error { t.danger_soft } else { t.accent_soft })
+            .text_color(if error { t.danger } else { t.text })
+            .text_size(px(13.))
+            .child(
+                h_flex()
+                    .min_w_0()
+                    .gap(px(6.))
+                    .when(u.phase == Phase::Available, |r| r.child(Icon::new(IconName::PartyPopper).size(px(14.))))
+                    .when(error, |r| r.child(Icon::new(IconName::TriangleAlert).size(px(14.))))
+                    .child(text),
+            );
         if offers {
-            let label = if in_app { m.install_restart } else { m.open_download };
-            row = row
-                .child(Button::new("update-install").small().primary().label(label).on_click(cx.listener(|this, _, window, cx| this.install_update(window, cx))))
-                .child(Button::new("update-later").small().ghost().label(m.later).on_click(cx.listener(|this, _, _, cx| {
-                    this.updates.update(cx, |u, cx| u.dismiss(cx));
-                })));
-        } else if u.phase == Phase::Error {
-            let url = u.release_url();
-            row = row.child(Button::new("update-download").small().outline().label(m.open_download).on_click(move |_, _, cx| cx.open_url(&url)));
+            if in_app {
+                row = row.child(primary("update-install", m.install_restart).on_click(cx.listener(|this, _, window, cx| this.install_update(window, cx))));
+                row = row.child(release_link(m.release_notes));
+            } else {
+                row = row.child(release_link(m.open_download));
+            }
+            row = row.child(ghost("update-later", m.later).on_click(cx.listener(|this, _, _, cx| {
+                this.updates.update(cx, |u, cx| u.dismiss(cx));
+            })));
+        } else if error {
+            row = row.child(release_link(m.open_download));
         }
         Some(row.into_any_element())
     }

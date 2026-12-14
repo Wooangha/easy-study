@@ -193,6 +193,37 @@ fn chooser(cx: &mut HeadlessAppContext, images: &Arc<ServerImages>, home: &std::
     settle(cx, window, |_| true);
     snapshot(cx, window, out, "chooser-remote-dark");
     cx.update_window(window, |_, window, cx| app.update(cx, |a, cx| a.set_theme(es_shell::config::Theme::Light, window, cx))).unwrap();
+
+    // A newer version found: the web's banner under the top (업데이트하고 다시 시작, 변경 사항, 나중에); 나중에 hides it.
+    let updates = cx.update(|cx| app.read(cx).updates.clone());
+    let before = cx.update(|cx| {
+        updates.update(cx, |u, cx| {
+            let before = (u.phase, u.found.take(), u.install);
+            u.phase = es_update::Phase::Available;
+            u.install = es_update::Install::InApp;
+            u.found = Some(es_update::Update {
+                version: "9.9.9".into(),
+                current: easy_study::VERSION.into(),
+                notes: None,
+                date: None,
+                key: "test".into(),
+                url: "http://127.0.0.1:9/none".into(),
+                signature: String::new(),
+            });
+            cx.notify();
+            before
+        })
+    });
+    settle(cx, window, |_| true);
+    snapshot(cx, window, out, "update-banner");
+    cx.update(|cx| assert!(updates.read(cx).banner().is_some_and(|(_, offers)| offers)));
+    cx.update(|cx| {
+        updates.update(cx, |u, cx| {
+            (u.phase, u.found, u.install) = before;
+            cx.notify();
+        })
+    });
+    settle(cx, window, |_| true);
 }
 
 /// The top bar's lecture picker, by its keys: ⌘K opens it on the open lecture's course, a search narrows it, Enter

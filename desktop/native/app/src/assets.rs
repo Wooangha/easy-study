@@ -9,10 +9,9 @@ use gpui_kit::{AssetSource, Result, SharedString};
 gpui_kit::assets::icon_assets!(
     ExtraIcons,
     [
-        Baseline, Circle, ClipboardList, Download, Eraser, FileText, FileUp, FolderPlus, Folders, GraduationCap, GripVertical, Highlighter,
-        Hourglass, Image, Library, Link, ListPlus, ListTree, Lock, MapPin, MessageCircle, MousePointer2, NotebookPen, Paperclip, PenLine, Pencil,
-        Pin, RotateCcw, RotateCcwClock, Save, Send, Shuffle, SquareDashed, SquareDashedMousePointer, SquarePen, StickyNote, Trash, Type, Upload,
-        Zap,
+        Baseline, Circle, ClipboardList, Download, Eraser, FileText, FileUp, FolderPlus, Folders, GraduationCap, GripVertical, Highlighter, Hourglass,
+        Image, Library, Link, ListPlus, ListTree, Lock, MapPin, MessageCircle, MousePointer2, NotebookPen, Paperclip, PartyPopper, PenLine, Pencil,
+        Pin, RotateCcw, RotateCcwClock, Save, Send, Shuffle, SquareDashed, SquareDashedMousePointer, SquarePen, StickyNote, Trash, Type, Upload, Zap,
     ]
 );
 
