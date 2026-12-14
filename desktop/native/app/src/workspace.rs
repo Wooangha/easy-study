@@ -570,6 +570,7 @@ impl Workspace {
                     }
                 }
                 ChatPanelEvent::DigestLectures(targets) => this.digest_lectures(targets.clone(), window, cx),
+                ChatPanelEvent::ChoiceChanged(choice) => this.set_choice(choice.clone(), cx),
             }
         })
         .detach();
@@ -799,35 +800,53 @@ impl Workspace {
             return viewer.into_any_element();
         };
         let m = es_i18n::msg();
-        let theme = cx.theme().clone();
+        let t = crate::palette::tokens(cx);
+        // The web's .tab-count: a small rounded count or state after a tab's name.
+        let count = move |content: AnyElement, bg: Hsla, fg: Hsla, bold: bool| {
+            h_flex()
+                .flex_none()
+                .gap(px(3.))
+                .px(px(6.))
+                .rounded_full()
+                .bg(bg)
+                .text_color(fg)
+                .text_size(px(11.))
+                .line_height(px(17.))
+                .when(bold, |c| c.font_weight(FontWeight::SEMIBOLD))
+                .child(content)
+                .into_any_element()
+        };
         let badge = digest.read(cx).view().zip(digest.read(cx).info.as_ref().map(|i| i.status.clone()));
         let badge = badge.and_then(|(v, status)| match status.as_str() {
-            "running" => Some(
-                h_flex()
-                    .gap_0p5()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(Icon::new(IconName::Hourglass).xsmall())
-                    .child(format!("{}/{}", v.done, v.total))
-                    .into_any_element(),
-            ),
-            "ready" if v.done < v.total => Some(div().text_xs().text_color(theme.warning).child(m.digest.partial).into_any_element()),
-            "ready" => Some(Icon::new(IconName::Check).xsmall().text_color(theme.success).into_any_element()),
+            "running" => Some(count(
+                h_flex().gap(px(3.)).child(Icon::new(IconName::Hourglass).size(px(11.))).child(format!("{}/{}", v.done, v.total)).into_any_element(),
+                t.accent_soft,
+                t.accent,
+                true,
+            )),
+            "ready" if v.done < v.total => Some(count(m.digest.partial.into_any_element(), t.warn_soft, t.warn, false)),
+            "ready" => Some(count(Icon::new(IconName::Check).size(px(11.)).into_any_element(), t.ok_soft, t.ok, false)),
             _ => None,
         });
         let tab = self.ui.layout().side_tab;
         let memo_count = self.memos.as_ref().and_then(|_| viewer.read(cx).annotations.read(cx).summary.as_ref().map(|s| s.memos.len()));
+        let (text, muted, accent) = (t.text, t.muted, t.accent);
         let tab_button = |id: &'static str, which: SideTab, label: &'static str| {
             let on = tab == which;
             h_flex()
                 .id(id)
-                .gap_1p5()
-                .px_2()
-                .py_1()
-                .rounded_md()
-                .text_sm()
-                .when(on, |t| t.bg(theme.accent).font_weight(FontWeight::SEMIBOLD))
-                .when(!on, |t| t.text_color(theme.muted_foreground).hover(|s| s.bg(theme.accent)))
+                .flex_none()
+                .gap(px(6.))
+                .px(px(12.))
+                .pt(px(9.))
+                .pb(px(7.))
+                .border_b_2()
+                .border_color(if on { accent } else { transparent_black() })
+                .text_size(px(13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(if on { text } else { muted })
+                .whitespace_nowrap()
+                .when(!on, |t| t.hover(move |s| s.text_color(text)))
                 .cursor(CursorStyle::PointingHand)
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -845,32 +864,64 @@ impl Workspace {
             _ => digest.into_any_element(),
         };
         let notes_count = self.notes.as_ref().and_then(|n| n.read(cx).notes.as_ref().map(es_core::notes::note_count)).filter(|n| *n > 0);
+        let (rec, rec_soft) = if cx.theme().mode.is_dark() { (rgb(0xff5c68).into(), rgb(0x3a1a1f).into()) } else { (rgb(0xd92d3a).into(), rgb(0xfdecee).into()) };
+        let recordings_badge = self.recordings.as_ref().and_then(|r| {
+            use es_core::recording::recorder::{TabBadge, tab_badge};
+            let panel = r.read(cx);
+            let n = panel.list.list().map(|l| l.len() as u32);
+            Some(match tab_badge(&self.recorder.read(cx).snapshot, &panel.doc.id, n)? {
+                TabBadge::Rec => count(
+                    h_flex()
+                        .id("rec-tab-live")
+                        .gap(px(3.))
+                        .child(div().size(px(6.)).rounded_full().bg(rec))
+                        .child("REC")
+                        .tooltip(|window, cx| Tooltip::new(es_i18n::msg().recording.status.recording).build(window, cx))
+                        .into_any_element(),
+                    rec_soft,
+                    rec,
+                    true,
+                ),
+                TabBadge::Paused => count(Icon::new(IconName::Pause).size(px(11.)).into_any_element(), t.warn_soft, t.warn, false),
+                TabBadge::Count(n) => count(n.to_string().into_any_element(), t.accent_soft, t.accent, false),
+            })
+        });
+        let tools = self.chat.as_ref().filter(|_| tab == SideTab::Chat).map(|chat| crate::chat_panel::ChatPanel::head_tools(chat, cx));
         let side = v_flex()
             .size_full()
             .border_l_1()
-            .border_color(theme.border)
+            .border_color(t.border)
+            .bg(t.surface)
             .child(
                 h_flex()
                     .flex_none()
-                    .px_2()
-                    .pt_2()
-                    .gap_1()
-                    .child(tab_button("tab-chat", SideTab::Chat, m.chat.tab))
-                    .child(tab_button("tab-digest", SideTab::Digest, m.digest.tab).children(badge))
+                    .items_center()
+                    .border_b_1()
+                    .border_color(t.border)
                     .child(
-                        tab_button("tab-notes", SideTab::Notes, m.chat.notes_tab)
-                            .when_some(notes_count, |t, n| t.child(div().text_xs().text_color(theme.muted_foreground).child(n.to_string()))),
+                        // A narrow panel scrolls the tabs sideways (as the web's .panel-tabs).
+                        h_flex()
+                            .id("side-tabs")
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_x_scroll()
+                            .px(px(10.))
+                            .gap(px(2.))
+                            .child(tab_button("tab-chat", SideTab::Chat, m.chat.tab))
+                            .child(tab_button("tab-digest", SideTab::Digest, m.digest.tab).children(badge))
+                            .child(tab_button("tab-notes", SideTab::Notes, m.chat.notes_tab).when_some(notes_count, |b, n| b.child(count(n.to_string().into_any_element(), t.accent_soft, t.accent, false))))
+                            .child(
+                                tab_button("tab-memos", SideTab::Memos, m.memos.tab)
+                                    .when_some(memo_count.filter(|n| *n > 0), |b, n| b.child(count(n.to_string().into_any_element(), t.accent_soft, t.accent, false)))
+                                    .tooltip(|window, cx| Tooltip::new(es_i18n::msg().memos.tab_title).build(window, cx)),
+                            )
+                            .child(
+                                tab_button("tab-recordings", SideTab::Recordings, m.chat.recordings_tab)
+                                    .children(recordings_badge)
+                                    .tooltip(|window, cx| Tooltip::new(es_i18n::msg().chat.recordings_tab_title).build(window, cx)),
+                            ),
                     )
-                    .child(
-                        tab_button("tab-memos", SideTab::Memos, m.memos.tab)
-                            .when_some(memo_count.filter(|n| *n > 0), |t, n| t.child(div().text_xs().text_color(theme.muted_foreground).child(n.to_string())))
-                            .tooltip(|window, cx| Tooltip::new(es_i18n::msg().memos.tab_title).build(window, cx)),
-                    )
-                    .child(
-                        tab_button("tab-recordings", SideTab::Recordings, m.chat.recordings_tab)
-                            .children(self.recordings_badge(cx))
-                            .tooltip(|window, cx| Tooltip::new(es_i18n::msg().chat.recordings_tab_title).build(window, cx)),
-                    ),
+                    .children(tools),
             )
             .child(div().flex_1().min_h_0().child(content));
         let width = self.ui.layout().side_width.unwrap_or(SIDE_WIDTH);

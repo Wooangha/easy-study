@@ -1332,6 +1332,10 @@ pub struct Chat {
     pub tip_pin: &'static str,
     pub tip_notes: &'static str,
     pub tip_digest: &'static str,
+    /// The bold deck in empty_intro ("전체 슬라이드 9장").
+    pub deck: fn(u32) -> String,
+    /// The course badge after its title in the header (index, total): "2/4강".
+    pub course_badge: fn(usize, usize) -> String,
     // The course of the lecture (chat.course): what the LLM gets about the earlier lectures.
     /// Appended when the provider can open files.
     pub course_opens_files: &'static str,
@@ -1496,6 +1500,10 @@ pub struct Chat {
     pub new_chat_head: &'static str,
     pub start: &'static str,
     pub start_running: &'static str,
+    /// Under the picker of 새 대화: the open chat's LLM is changed from the chat header.
+    pub new_chat_hint: &'static str,
+    /// The LLM chip under 새 대화 시작 (the LLM): its tooltip.
+    pub new_chat_llm: fn(&str) -> String,
     // useStudySession's notices.
     pub list_failed: fn(&str) -> String,
     pub load_failed: fn(&str) -> String,

@@ -545,6 +545,8 @@ pub static TEXTS: Texts = Texts {
         tip_pin: "Pin a slide to keep asking about it while you scroll",
         tip_notes: "Every Q&A is saved to a file; the ‘Notes’ tab shows them again by slide",
         tip_digest: "The ‘Digest’ tab has the LLM's transcription and explanation of each slide",
+        deck: |n| if n == 1 { "the slide".to_string() } else { format!("all {n} slides") },
+        course_badge: |i, t| format!("Lecture {i}/{t}"),
         course_opens_files: " When needed, it also opens the earlier lectures' files (digests, slides).",
         course_first: |c, i| format!("Lecture {i} of {c}."),
         course_all_summaries: |c, i, t| {
@@ -713,6 +715,8 @@ pub static TEXTS: Texts = Texts {
         new_chat_head: "LLM for the new chat",
         start: "Start a new chat (sends the slides)",
         start_running: "You can start a new chat once the answer is done",
+        new_chat_hint: "To change the current chat's LLM, click the LLM name above the chat.",
+        new_chat_llm: |llm| format!("LLM for new chats: {llm}"),
         list_failed: |e| format!("Couldn't load the chats: {e}"),
         load_failed: |e| format!("Couldn't load the chat: {e}"),
         connection_lost_reload: "Lost the connection to the server. Reloading the conversation.",
