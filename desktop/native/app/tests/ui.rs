@@ -170,6 +170,15 @@ fn chooser(cx: &mut HeadlessAppContext, images: &Arc<ServerImages>, home: &std::
     let window: AnyWindowHandle = window.into();
     let app = slot.borrow().clone().unwrap();
     settle(cx, window, |cx| app.read(cx).connection.is_none() && app.read(cx).busy.is_none());
+    // 앱 설정 is folded at first (the Tauri chooser's <details>), and unfolds.
+    cx.update(|cx| assert!(!app.read(cx).settings_open));
+    cx.update(|cx| {
+        app.update(cx, |a, cx| {
+            a.settings_open = true;
+            cx.notify();
+        })
+    });
+    settle(cx, window, |_| true);
     snapshot(cx, window, out, "chooser");
     cx.update_window(window, |_, window, cx| {
         app.update(cx, |a, cx| {

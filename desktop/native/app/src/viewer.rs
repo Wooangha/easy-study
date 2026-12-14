@@ -30,8 +30,8 @@ use crate::palette::{Tokens, tokens};
 use crate::state::Pens;
 use es_core::annotations::Tool;
 
-/// Space around and between the slides.
-const GAP: f32 = 16.;
+/// Space around and between the slides (the web's .viewer-scroll padding and .slides-track gap).
+const GAP: f32 = 18.;
 /// The widest a slide is shown at 맞춤: past this a wide window leaves margins (the renditions are 1600 px).
 const FIT_MAX: f32 = 1400.;
 /// Decoded slide images kept: about 30 MB at 1600 px.

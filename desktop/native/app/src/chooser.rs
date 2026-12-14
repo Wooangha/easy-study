@@ -163,7 +163,7 @@ impl EasyStudy {
                 .when(on, |card| card.child(body))
         };
 
-        // .settings: the app's own settings in a card.
+        // .settings: the app's own settings in a card, folded at first (a <details>: its summary unfolds it).
         let theme_choice = |id: &'static str, name: &'static str, value: Theme, cx: &mut Context<Self>| {
             let on = self.config.theme() == value;
             h_flex()
@@ -190,22 +190,38 @@ impl EasyStudy {
             .bg(tk.surface)
             .border_1()
             .border_color(tk.border)
-            .child(div().py(px(2.)).text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(t.settings))
             .child(
-                v_flex()
+                h_flex()
+                    .id("chooser-settings")
                     .gap(px(6.))
-                    .pb(px(6.))
-                    .child(label(t.theme))
-                    .child(
-                        h_flex()
-                            .flex_wrap()
-                            .gap(px(6.))
-                            .child(theme_choice("theme-system", t.theme_system, Theme::System, cx))
-                            .child(theme_choice("theme-light", t.theme_light, Theme::Light, cx))
-                            .child(theme_choice("theme-dark", t.theme_dark, Theme::Dark, cx)),
-                    )
-                    .child(div().pt(px(10.)).child(hint((t.version)(VERSION).into()))),
-            );
+                    .py(px(2.))
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.settings_open = !this.settings_open;
+                        cx.notify();
+                    }))
+                    .child(div().text_size(px(9.)).text_color(tk.text_2).child(if self.settings_open { "▼" } else { "▶" }))
+                    .child(t.settings),
+            )
+            .when(self.settings_open, |card| {
+                card.child(
+                    v_flex()
+                        .gap(px(6.))
+                        .pb(px(6.))
+                        .child(label(t.theme))
+                        .child(
+                            h_flex()
+                                .flex_wrap()
+                                .gap(px(6.))
+                                .child(theme_choice("theme-system", t.theme_system, Theme::System, cx))
+                                .child(theme_choice("theme-light", t.theme_light, Theme::Light, cx))
+                                .child(theme_choice("theme-dark", t.theme_dark, Theme::Dark, cx)),
+                        )
+                        .child(div().pt(px(10.)).child(hint((t.version)(VERSION).into()))),
+                )
+            });
 
         let shortcut = if cfg!(target_os = "macos") { "⌘⇧K" } else { "Ctrl+Shift+K" };
         div().id("chooser").size_full().overflow_y_scroll().bg(tk.bg).text_size(px(15.)).line_height(relative(1.55)).child(

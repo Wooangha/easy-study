@@ -50,6 +50,8 @@ pub struct EasyStudy {
     /// A message that is not an error (the library changed, the last launch crashed).
     pub notice: Option<String>,
     pub show_log: bool,
+    /// The chooser's 앱 설정 unfolded (the Tauri chooser's <details>, folded at first).
+    pub settings_open: bool,
     pub pending_library: Option<PendingLibrary>,
     /// This computer's server, while it runs (also behind the chooser).
     pub local: Option<LocalServer>,
@@ -123,6 +125,7 @@ impl EasyStudy {
             error: None,
             notice: None,
             show_log: false,
+            settings_open: false,
             pending_library: None,
             local: None,
             local_url: None,
