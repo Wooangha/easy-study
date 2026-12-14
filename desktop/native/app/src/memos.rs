@@ -6,10 +6,9 @@ use es_api::{ApiError, Client, MemoSummary, RemovedSlide};
 use es_core::memo_list::{MemoListFilter, filter_memos, memo_lines, memo_tag_counts};
 use es_core::versions::{RemovedText, removed_rows};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Icon, Sizable, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -201,20 +200,8 @@ impl MemoList {
         }
         let m = &es_i18n::msg().memos;
         let first = memo_lines(&memo.text).map(|(first, _)| first.to_string()).unwrap_or_default();
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let (annotations, memo) = (annotations.clone(), memo.clone());
-            alert
-                .title(m.delete_title)
-                .description(first.clone())
-                .show_cancel(true)
-                .cancel_text(es_i18n::msg().common.cancel)
-                .ok_text(es_i18n::msg().annot.delete)
-                .ok_variant(ButtonVariant::Danger)
-                .on_ok(move |_, _, cx| {
-                    let memo = memo.clone();
-                    annotations.update(cx, |a, cx| a.remove_memo(memo.slide, memo.id, cx));
-                    true
-                })
+        crate::palette::confirm_deletion(window, cx, m.delete_title, first, es_i18n::msg().annot.delete, move |_, cx| {
+            annotations.update(cx, |a, cx| a.remove_memo(memo.slide, memo.id.clone(), cx));
         });
     }
 
