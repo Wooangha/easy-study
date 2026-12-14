@@ -39,7 +39,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme, Disableable, Sizable, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -895,27 +895,37 @@ impl AudioPlayer {
         let shows_pause = self.playing || waiting;
         let total = self.total();
         let error = self.error.as_ref().map(|e| (audio_error_text(e.kind), e.detail.clone()));
+        let t = crate::palette::tokens(cx);
+        let accent_strong = t.accent_strong;
         h_flex()
             .id("rec-player")
             .w_full()
             .flex_wrap()
-            .gap_x_2()
-            .gap_y_1()
+            .gap_x(px(8.))
+            .gap_y(px(6.))
             .items_center()
             .child(
-                Button::new("rec-play")
+                // `.rec-play`: a round accent button.
+                h_flex()
+                    .id("rec-play")
                     .debug_selector(|| "rec-play".into())
-                    .small()
-                    .ghost()
-                    .icon(if shows_pause { IconName::Pause } else { IconName::Play })
-                    .tooltip(if shows_pause { m.pause } else { m.play })
+                    .flex_none()
+                    .size(px(34.))
+                    .justify_center()
+                    .rounded_full()
+                    .bg(t.accent)
+                    .text_color(t.accent_contrast)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(accent_strong))
+                    .child(Icon::new(if shows_pause { IconName::Pause } else { IconName::Play }).size(px(16.)))
+                    .tooltip(move |window, cx| Tooltip::new(if shows_pause { m.pause } else { m.play }).build(window, cx))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle(cx))),
             )
             .child(
                 div()
                     .flex_none()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
+                    .text_size(px(12.))
+                    .text_color(t.text_2)
                     .whitespace_nowrap()
                     .child(format!("{} / {}", format_clock(self.time), format_clock(total))),
             )
@@ -952,7 +962,7 @@ impl AudioPlayer {
     }
 
     fn render_seek_bar(&self, total: f64, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
+        let t = crate::palette::tokens(cx);
         let end = total.max(1.);
         let fraction = (self.time.min(end) / end).clamp(0., 1.) as f32;
         let focused = self.seek_focus.is_focused(window);
@@ -969,25 +979,35 @@ impl AudioPlayer {
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, window, cx| this.seek_press(e, window, cx)))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.seek_key(e, cx)))
             .child(
+                // The range input with accent-color: an accent track up to the thumb, a filled accent thumb.
                 div()
                     .relative()
                     .w_full()
-                    .h(px(4.))
+                    .h(px(6.))
                     .rounded_full()
-                    .bg(theme.muted)
+                    .border_1()
+                    .border_color(t.border_strong)
+                    .bg(t.surface_2)
                     .child(measure(&self.seek_rail))
-                    .child(div().absolute().top_0().left_0().h_full().w(relative(fraction)).rounded_full().bg(theme.primary))
+                    .child(div().absolute().top_0().left_0().h_full().w(relative(fraction)).rounded_full().bg(t.accent))
                     .child(
                         div()
                             .absolute()
-                            .top(px(-4.))
+                            .top(px(-6.))
                             .left(relative(fraction))
-                            .ml(px(-6.))
-                            .size(px(12.))
+                            .ml(px(-8.))
+                            .size(px(16.))
                             .rounded_full()
-                            .bg(theme.background)
-                            .border_2()
-                            .border_color(if focused { theme.ring } else { theme.primary }),
+                            .bg(t.accent)
+                            .when(focused, |thumb| {
+                                thumb.shadow(vec![BoxShadow {
+                                    color: t.accent.opacity(0.3),
+                                    offset: point(px(0.), px(0.)),
+                                    blur_radius: px(0.),
+                                    spread_radius: px(3.),
+                                    inset: false,
+                                }])
+                            }),
                     ),
             )
     }
@@ -1007,6 +1027,9 @@ impl AudioPlayer {
                     .debug_selector(|| "rec-rate-btn".into())
                     .xsmall()
                     .outline()
+                    .w(px(52.))
+                    .h(px(26.))
+                    .rounded(px(6.))
                     .label(format!("{label}×"))
                     .accessibility_label((m.button)(&label))
                     .tooltip(m.title),

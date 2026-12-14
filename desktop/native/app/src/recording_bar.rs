@@ -13,13 +13,14 @@ use es_core::recording::timeline::{Span, format_clock};
 use es_core::recording::uploader::{UploadError, UploaderFatal};
 use es_core::types::{CreateLiveRecordingRequest, RecordingInfo};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::notes::ui;
+use crate::palette::tokens;
 use crate::recorder::{Notice, RecorderError, RecorderEvent, StartError, store_error_text};
 use crate::recordings_panel::{PlayerPrefs, RecordingsPanel, RecordingsPanelEvent};
 use crate::state::SideTab;
@@ -508,29 +509,61 @@ impl Workspace {
     /// The record button, or the running recording in its place (None: no lecture open and nothing recorded).
     pub(crate) fn render_record_control(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let m = &es_i18n::msg().recording.bar;
-        let theme = cx.theme().clone();
+        let t = tokens(cx);
+        let extra = ui::extra(cx);
         let open_doc = self.open_doc_id(cx);
         let recorder = self.recorder.read(cx);
         let snap = &recorder.snapshot;
         let level = recorder.level;
         let busy = self.rec_busy;
+        // `.rec-bar.is-starting` / `.is-stopping`: a grey box with what is going on.
         let status = |icon: IconName, text: String| {
-            h_flex().gap_1().px_2().text_sm().text_color(theme.muted_foreground).child(Icon::new(icon).small()).child(text)
+            h_flex()
+                .flex_none()
+                .h(px(30.))
+                .gap(px(6.))
+                .px(px(10.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(t.border_strong)
+                .bg(t.surface_2)
+                .text_size(px(13.))
+                .text_color(t.text_2)
+                .child(Icon::new(icon).size(px(15.)))
+                .child(text)
         };
         let element = match record_control(snap, open_doc.as_deref()) {
             RecordControl::Hidden => return None,
-            RecordControl::Start => Button::new("rec-start")
-                .small()
-                .ghost()
-                .icon(IconName::Mic)
-                .tooltip(m.start_title)
-                .disabled(busy)
-                .on_click(cx.listener(|this, _, window, cx| this.start_recording(window, cx)))
-                .into_any_element(),
+            RecordControl::Start => {
+                // `.rec-start`: a round bordered mic that turns red under the pointer.
+                let (rec, hover_bg, hover_border) = (extra.rec, extra.rec_soft, extra.rec.opacity(0.55));
+                h_flex()
+                    .id("rec-start")
+                    .flex_none()
+                    .size(px(30.))
+                    .justify_center()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(t.border)
+                    .bg(t.surface)
+                    .text_color(t.text_2)
+                    .child(Icon::new(IconName::Mic).size(px(16.)))
+                    .tooltip(ui::tip(m.start_title))
+                    .map(|b| {
+                        if busy {
+                            b.opacity(0.6)
+                        } else {
+                            b.cursor_pointer()
+                                .hover(move |s| s.bg(hover_bg).border_color(hover_border).text_color(rec))
+                                .on_click(cx.listener(|this, _, window, cx| this.start_recording(window, cx)))
+                        }
+                    })
+                    .into_any_element()
+            }
             RecordControl::Starting => status(IconName::Mic, m.starting_mic.into()).id("rec-starting").into_any_element(),
             RecordControl::Stopping { .. } => {
                 let text = if snap.unsent_seconds > 0. { (m.saving_left)(&span_text(es_core::recording::timeline::span(snap.unsent_seconds))) } else { m.saving.into() };
-                status(IconName::Save, text).id("rec-stopping").tooltip(|window, cx| Tooltip::new(es_i18n::msg().recording.bar.saving_title).build(window, cx)).into_any_element()
+                status(IconName::Save, text).id("rec-stopping").tooltip(ui::tip(m.saving_title)).into_any_element()
             }
             RecordControl::Running { paused, other_doc, trouble } => {
                 let other_title = other_doc.as_deref().map(|d| self.doc_title(d).unwrap_or_default());
@@ -538,82 +571,90 @@ impl Workspace {
                     Some(t) => (m.other_doc_title)(t),
                     None => (m.this_doc_title)(&snap.title),
                 };
-                let red = theme.danger;
                 let main = h_flex()
                     .id("rec-main")
-                    .gap_1p5()
-                    .px_1p5()
-                    .py_0p5()
-                    .rounded_md()
+                    .min_w_0()
+                    .h_full()
+                    .gap(px(6.))
+                    .pl(px(6.))
+                    .pr(px(4.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(t.text)
                     .cursor(CursorStyle::PointingHand)
-                    .hover(|s| s.bg(theme.accent))
-                    .child(div().size(px(8.)).rounded_full().bg(if paused { theme.muted_foreground } else { red }))
-                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(format_clock(snap.seconds)))
-                    .when(paused, |b| b.child(div().text_xs().text_color(theme.muted_foreground).child(m.paused)))
-                    .when_some(other_title.clone(), |b, t| b.child(div().text_xs().text_color(theme.muted_foreground).max_w(px(160.)).truncate().child(format!("· {t}"))))
-                    .tooltip(move |window, cx| Tooltip::new(main_title.clone()).build(window, cx))
+                    .child(div().flex_none().size(px(10.)).rounded_full().bg(if paused { t.warn } else { extra.rec }))
+                    .child(div().min_w(px(42.)).child(format_clock(snap.seconds)))
+                    .when(paused, |b| b.child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(t.warn).child(m.paused)))
+                    .when_some(other_title.clone(), |b, title| {
+                        b.child(div().max_w(px(180.)).truncate().font_weight(FontWeight::MEDIUM).text_color(t.text_2).child(format!("· {title}")))
+                    })
+                    .tooltip(ui::tip(main_title))
                     .on_click(cx.listener(move |this, _, window, cx| match &other_doc {
                         Some(doc) => this.open_lecture(doc, window, cx),
                         None => this.show_recordings(cx),
                     }));
-                let meter = div()
-                    .w(px(36.))
-                    .h(px(4.))
-                    .rounded_full()
-                    .bg(theme.muted)
-                    .overflow_hidden()
-                    .child(div().h_full().w(relative(level.clamp(0., 1.) as f32)).bg(theme.success));
-                let trouble = trouble.map(|t| {
-                    let text = match t {
+                // `.rec-meter`: green, then amber and red at the top of the range.
+                let fill = level.clamp(0., 1.) as f32;
+                let meter_color = if fill > 0.85 { extra.rec } else if fill > 0.65 { t.warn } else { t.ok };
+                let meter = div().flex_none().w(px(44.)).h(px(6.)).rounded(px(3.)).bg(t.surface_3).overflow_hidden().child(div().h_full().w(relative(fill)).bg(meter_color));
+                let trouble = trouble.map(|trouble| {
+                    let text = match trouble {
                         BarTrouble::LoginToContinue => m.login_to_continue.to_string(),
                         BarTrouble::Offline(span) => (m.offline)(&span_text(span)),
                     };
                     let detail = snap.upload_error.as_ref().map(upload_error_text).unwrap_or_else(|| text.clone());
                     h_flex()
                         .id("rec-trouble")
-                        .gap_1()
-                        .text_xs()
-                        .text_color(theme.warning)
-                        .child(Icon::new(IconName::TriangleAlert).xsmall())
-                        .child(text)
-                        .tooltip(move |window, cx| Tooltip::new(detail.clone()).build(window, cx))
+                        .max_w(px(260.))
+                        .gap(px(4.))
+                        .text_size(px(12.))
+                        .text_color(t.warn)
+                        .child(Icon::new(IconName::TriangleAlert).size(px(13.)).flex_none())
+                        .child(div().min_w_0().truncate().child(text))
+                        .tooltip(ui::tip(detail))
                 });
+                // `.icon-btn.small` on the surface color.
+                let icon_button = |id: &'static str, icon: IconName, color: Hsla| {
+                    let (hover_bg, hover_border) = (t.surface_2, t.border_strong);
+                    h_flex()
+                        .id(id)
+                        .flex_none()
+                        .size(px(24.))
+                        .justify_center()
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(t.border)
+                        .bg(t.surface)
+                        .text_color(color)
+                        .child(Icon::new(icon).size(px(13.)))
+                        .map(|b| if busy { b.opacity(0.5) } else { b.cursor_pointer().hover(move |s| s.bg(hover_bg).border_color(hover_border)) })
+                };
                 let toggle = if paused {
-                    Button::new("rec-resume")
-                        .xsmall()
-                        .ghost()
-                        .icon(IconName::Play)
-                        .tooltip(m.resume)
-                        .disabled(busy)
-                        .on_click(cx.listener(|this, _, window, cx| this.resume_recording(window, cx)))
+                    icon_button("rec-resume", IconName::Play, t.text)
+                        .tooltip(ui::tip(m.resume))
+                        .when(!busy, |b| b.on_click(cx.listener(|this, _, window, cx| this.resume_recording(window, cx))))
                 } else {
-                    Button::new("rec-pause")
-                        .xsmall()
-                        .ghost()
-                        .icon(IconName::Pause)
-                        .tooltip(m.pause_title)
-                        .disabled(busy)
-                        .on_click(cx.listener(|this, _, _, cx| this.pause_recording(cx)))
+                    icon_button("rec-pause", IconName::Pause, t.text).tooltip(ui::tip(m.pause_title)).when(!busy, |b| b.on_click(cx.listener(|this, _, _, cx| this.pause_recording(cx))))
                 };
                 h_flex()
                     .id("rec-bar")
-                    .gap_1()
-                    .pl_1()
-                    .rounded_lg()
+                    .flex_none()
+                    .min_w_0()
+                    .h(px(30.))
+                    .gap(px(6.))
+                    .pl(px(2.))
+                    .pr(px(4.))
+                    .rounded(px(8.))
                     .border_1()
-                    .border_color(if paused { theme.border } else { red.opacity(0.5) })
+                    .map(|b| if paused { b.border_color(t.warn).bg(t.warn_soft) } else { b.border_color(extra.rec).bg(extra.rec_soft) })
+                    .text_size(px(13.))
                     .child(main)
                     .when(!paused, |b| b.child(meter))
                     .children(trouble)
                     .child(toggle)
                     .child(
-                        Button::new("rec-stop")
-                            .xsmall()
-                            .ghost()
-                            .icon(Icon::new(IconName::Square).text_color(red))
-                            .tooltip(m.stop_title)
-                            .disabled(busy)
-                            .on_click(cx.listener(|this, _, window, cx| this.stop_recording(window, cx))),
+                        icon_button("rec-stop", IconName::Square, extra.rec)
+                            .tooltip(ui::tip(m.stop_title))
+                            .when(!busy, |b| b.on_click(cx.listener(|this, _, window, cx| this.stop_recording(window, cx)))),
                     )
                     .into_any_element()
             }
@@ -623,10 +664,10 @@ impl Workspace {
 
     // ---- the strip --------------------------------------------------------------------------------------------
 
-    /// Under the top bar: the live transcript, an interrupted recording to continue, recording problems.
+    /// Under the top bar (`.rec-strip`): the live transcript, an interrupted recording to continue, recording problems.
     pub(crate) fn render_recording_strip(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let m = &es_i18n::msg().recording.strip;
-        let theme = cx.theme().clone();
+        let t = tokens(cx);
         let recorder = self.recorder.read(cx);
         let snap = &recorder.snapshot;
         let feed = self.strip_feed.as_ref().and_then(|(d, r)| self.feeds.read(cx).snapshot(d, r));
@@ -635,8 +676,9 @@ impl Workspace {
         let collapsed = self.ui.layout().live_strip_collapsed;
         let view = strip_view(snap, segments, transcribed, collapsed, false)?;
         let busy = self.rec_busy;
-        let row = || h_flex().w_full().gap_2().px_4().py_1().text_sm();
-        let mut strip = v_flex().flex_none().w_full().border_b_1().border_color(theme.border).bg(theme.secondary);
+        let border = t.border;
+        let row = move || h_flex().w_full().flex_wrap().gap_x(px(10.)).gap_y(px(6.)).px(px(14.)).py(px(6.)).border_b_1().border_color(border);
+        let mut strip = v_flex().flex_none().w_full().border_b_1().border_color(t.border).bg(t.surface).text_size(px(13.)).text_color(t.text);
 
         for (i, r) in view.interrupted.iter().enumerate() {
             let rec = r.recording;
@@ -647,46 +689,38 @@ impl Workspace {
             let (id, id2) = (rec.id.clone(), rec.id.clone());
             strip = strip.child(
                 row()
-                    .child(Icon::new(IconName::Mic).small().text_color(theme.muted_foreground))
+                    .bg(t.warn_soft)
                     .child(
-                        div()
+                        h_flex()
                             .flex_1()
                             .min_w_0()
+                            .flex_wrap()
+                            .child(Icon::new(IconName::Mic).size(px(15.)).mr(px(4.)))
                             .child(before)
-                            .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("‘{}’", rec.title)))
-                            .child(after)
-                            .flex()
-                            .flex_row()
-                            .flex_wrap(),
+                            .child(div().font_weight(FontWeight::BOLD).child(format!("‘{}’", rec.title)))
+                            .child(after),
                     )
                     .child(
-                        Button::new(("rec-continue", i))
-                            .xsmall()
-                            .outline()
-                            .icon(IconName::Mic)
-                            .label(m.continue_)
-                            .disabled(busy)
-                            .on_click(cx.listener(move |this, _, window, cx| this.continue_interrupted(id.clone(), window, cx))),
+                        ui::small_button(("rec-continue", i), Some(IconName::Mic), Some(m.continue_.into()), ui::Tone::Accent, !busy, &t)
+                            .when(!busy, |b| b.on_click(cx.listener(move |this, _, window, cx| this.continue_interrupted(id.clone(), window, cx)))),
                     )
                     .child(
-                        Button::new(("rec-finish", i))
-                            .xsmall()
-                            .ghost()
-                            .label(m.finish_here)
-                            .tooltip(m.finish_here_title)
-                            .disabled(busy)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.recorder.update(cx, |r, cx| r.finish_interrupted(&id2, cx)).detach();
-                            })),
+                        ui::small_button(("rec-finish", i), None, Some(m.finish_here.into()), ui::Tone::Plain, !busy, &t)
+                            .tooltip(ui::tip(m.finish_here_title))
+                            .when(!busy, |b| {
+                                b.on_click(cx.listener(move |this, _, _, cx| {
+                                    this.recorder.update(cx, |r, cx| r.finish_interrupted(&id2, cx)).detach();
+                                }))
+                            }),
                     ),
             );
         }
         if let Some(problem) = view.mic_problem {
             strip = strip.child(
                 row()
-                    .text_color(theme.warning)
-                    .child(Icon::new(IconName::TriangleAlert).small())
-                    .child(mic_problem_text(problem)),
+                    .bg(t.warn_soft)
+                    .text_color(t.warn)
+                    .child(h_flex().gap(px(4.)).child(Icon::new(IconName::TriangleAlert).size(px(15.))).child(mic_problem_text(problem))),
             );
         }
         if let Some(live) = &view.live {
@@ -697,22 +731,26 @@ impl Workspace {
                 LiveLine::AfterStop => m.after_stop.to_string(),
             };
             let recorded_here = self.open_doc_id(cx).is_some() && self.open_doc_id(cx) == snap.doc_id;
-            let head = row()
-                .child(Icon::new(IconName::NotebookPen).small())
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(m.live_title))
-                .child(div().text_xs().text_color(theme.muted_foreground).child(line))
+            let head = h_flex()
+                .min_h(px(24.))
+                .gap(px(8.))
+                .child(
+                    h_flex()
+                        .gap(px(4.))
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(t.text_2)
+                        .child(Icon::new(IconName::NotebookPen).size(px(14.)))
+                        .child(m.live_title),
+                )
+                .child(div().text_size(px(12.)).text_color(t.muted).child(line))
                 .child(div().flex_1())
-                .when(recorded_here, |h| {
-                    h.child(Button::new("rec-strip-tab").xsmall().ghost().label(m.recording_tab).on_click(cx.listener(|this, _, _, cx| this.show_recordings(cx))))
-                })
+                .when(recorded_here, |h| h.child(ui::tiny_button("rec-strip-tab", None, m.recording_tab, &t).on_click(cx.listener(|this, _, _, cx| this.show_recordings(cx)))))
                 .when(live.can_collapse, |h| {
                     h.child(
-                        Button::new("rec-strip-toggle")
-                            .xsmall()
-                            .ghost()
-                            .label(if collapsed { m.expand } else { m.collapse })
-                            .icon(if collapsed { IconName::ChevronDown } else { IconName::ChevronUp })
-                            .tooltip(if collapsed { m.expand_title } else { m.collapse_title })
+                        ui::tiny_button("rec-strip-toggle", None, if collapsed { m.expand } else { m.collapse }, &t)
+                            .child(Icon::new(if collapsed { IconName::ChevronDown } else { IconName::ChevronUp }).size(px(12.5)))
+                            .tooltip(ui::tip(if collapsed { m.expand_title } else { m.collapse_title }))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let layout = this.ui.layout_mut();
                                 layout.live_strip_collapsed = !layout.live_strip_collapsed;
@@ -721,16 +759,17 @@ impl Workspace {
                             })),
                     )
                 });
-            strip = strip.child(head);
-            if !live.lines.is_empty() {
-                strip = strip.child(v_flex().px_4().pb_1().gap_0p5().text_sm().children(live.lines.iter().map(|s| {
+            let lines = (!live.lines.is_empty()).then(|| {
+                v_flex().mt(px(2.)).children(live.lines.iter().map(|s| {
                     h_flex()
-                        .gap_2()
-                        .items_start()
-                        .child(div().flex_none().text_xs().text_color(theme.muted_foreground).child(format_clock(s.start)))
-                        .child(div().flex_1().min_w_0().child(s.text.clone()))
-                })));
-            }
+                        .items_baseline()
+                        .gap(px(4.))
+                        .line_height(px(20.))
+                        .child(div().flex_none().text_size(px(11.)).text_color(t.muted).child(format_clock(s.start)))
+                        .child(div().flex_1().min_w_0().when(collapsed, |d| d.truncate()).child(s.text.clone()))
+                }))
+            });
+            strip = strip.child(v_flex().px(px(14.)).pt(px(5.)).pb(px(7.)).child(head).children(lines));
         }
         Some(strip.id("rec-strip").into_any_element())
     }
