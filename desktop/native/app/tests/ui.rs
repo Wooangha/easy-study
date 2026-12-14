@@ -68,6 +68,7 @@ fn main() {
     let images = ServerImages::new();
     cx.update(|cx| {
         gpui_kit::init(cx);
+        easy_study::palette::install(cx);
         cx.set_http_client(images.clone());
         easy_study::viewer::bind_keys(cx);
         easy_study::picker::bind_keys(cx);
@@ -539,8 +540,8 @@ fn drag_and_drop(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Enti
     cx.update(|cx| assert_eq!(ws.read(cx).shelf, Shelf::Course(seeded.os.clone())));
     wait_for_images(cx, window);
 
-    // The mouse: 운영체제 1강 (the shelf's first row) onto 컴파일러 (the tree's fourth row).
-    let (from, to) = (point(px(538.), px(206.)), point(px(86.), px(184.)));
+    // The mouse: 운영체제 1강 (the shelf's first row) onto 컴파일러 (the tree's fourth row, under PDF 올리기 and 과목).
+    let (from, to) = (point(px(538.), px(206.)), point(px(86.), px(255.)));
     let none = Modifiers::default();
     pointer(cx, window, PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: from, modifiers: none, click_count: 1, first_mouse: false }));
     for step in [point(px(545.), px(210.)), point(px(300.), px(195.)), to] {

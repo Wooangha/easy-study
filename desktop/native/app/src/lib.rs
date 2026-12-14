@@ -23,6 +23,7 @@ pub mod markdown;
 pub mod llm;
 pub mod memos;
 pub mod organize;
+pub mod palette;
 pub mod picker;
 pub mod recorder;
 pub mod recording_bar;
@@ -83,6 +84,7 @@ pub fn run() {
 
     gpui_kit::application().with_assets(assets::AppAssets).run(move |cx| {
         gpui_kit::init(cx);
+        palette::install(cx);
         let images = images::ServerImages::new();
         cx.set_http_client(images.clone());
         viewer::bind_keys(cx);

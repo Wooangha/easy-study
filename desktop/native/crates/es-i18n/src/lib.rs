@@ -441,6 +441,14 @@ pub struct Org {
     pub load_failed: fn(&str) -> String,
     pub layout_failed: fn(&str) -> String,
     pub back_to_library: &'static str,
+    /// The course's badges beside its lecture count: digests made / lectures, then what is under way.
+    pub summary_digests: fn(usize, usize) -> String,
+    pub summary_running: fn(usize) -> String,
+    pub summary_converting: fn(usize) -> String,
+    pub summary_failed: fn(usize) -> String,
+    pub summary_uploading: fn(usize) -> String,
+    /// Before the library folder, under the shelf.
+    pub stored_at: &'static str,
 }
 
 pub struct Picker {

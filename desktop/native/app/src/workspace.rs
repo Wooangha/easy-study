@@ -21,7 +21,6 @@ use crate::images::ServerImages;
 use crate::organize::Naming;
 use crate::state::{self, SideTab, UiState};
 use crate::viewer::Viewer;
-use crate::{ChangeConnection, VERSION};
 
 /// How often the lectures that are being converted are asked for again (web/src/hooks/useDocs.ts POLL_MS).
 const POLL: Duration = Duration::from_millis(800);
@@ -891,39 +890,50 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// The web's .topbar: the book and easy-study (back to the library), the lecture picker, the recording, then
+    /// the side panel's switch (in a lecture), the other computer it is connected to (if so) and the gear. Versions
+    /// and 연결 대상 바꾸기 are in 설정 and in the app menu.
     fn render_top_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let m = es_i18n::msg();
-        let theme = cx.theme().clone();
-        let place = match &self.remote {
-            Some(origin) => (m.main.connected_remote)(origin.trim_end_matches('/')),
-            None => m.main.connected_local.to_string(),
-        };
-        let server_version = self.health.version.clone().unwrap_or_default();
+        let t = crate::palette::tokens(cx);
+        let remote = self.remote.as_ref().map(|origin| (m.main.connected_remote)(origin.trim_end_matches('/')));
         let in_lecture = matches!(self.screen, Screen::Lecture(_));
         let picker = self.render_picker(window, cx);
+        let hover = t.surface_2;
         h_flex()
             .flex_none()
-            .px_4()
-            .py_2()
-            .gap_3()
+            .h(px(46.))
+            .px(px(12.))
+            .gap(px(8.))
+            .bg(t.surface)
             .border_b_1()
-            .border_color(theme.border)
-            .when(in_lecture, |bar| {
-                bar.child(
-                    Button::new("back-to-library")
-                        .small()
-                        .ghost()
-                        .label(format!("← {}", m.org.back_to_library))
-                        .on_click(cx.listener(|this, _, window, cx| this.back_to_library(window, cx))),
-                )
-            })
-            .when(!in_lecture, |bar| {
-                bar.child(div().flex_none().font_weight(FontWeight::BOLD).child("easy-study"))
-                    .child(div().flex_none().text_sm().text_color(theme.muted_foreground).child(place))
-            })
+            .border_color(t.border)
+            .child(
+                // .brand
+                h_flex()
+                    .id("back-to-library")
+                    .flex_none()
+                    .gap(px(4.))
+                    .px(px(6.))
+                    .py(px(4.))
+                    .rounded(px(6.))
+                    .text_size(px(15.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(t.text)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .when(in_lecture, |b| b.tooltip(move |window, cx| Tooltip::new(es_i18n::msg().org.back_to_library).build(window, cx)))
+                    .child(Icon::new(IconName::BookOpen).size(px(17.)))
+                    .child("easy-study")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if matches!(this.screen, Screen::Lecture(_)) {
+                            this.back_to_library(window, cx)
+                        }
+                    })),
+            )
             .child(picker)
-            .child(div().flex_1())
             .children(self.render_record_control(cx))
+            .child(div().flex_1())
             .when(in_lecture, |bar| {
                 let hidden = self.ui.layout().side_hidden;
                 bar.child(
@@ -936,15 +946,26 @@ impl Workspace {
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_side(cx))),
                 )
             })
-            .when(!server_version.is_empty() && matches!(self.screen, Screen::Library), |bar| {
-                bar.child(div().text_xs().text_color(theme.muted_foreground).child(format!("server {server_version} · app {VERSION}")))
-            })
-            .child(Button::new("open-settings").small().ghost().icon(IconName::Settings).tooltip(m.settings.title).on_click(|_, window, cx| {
-                window.dispatch_action(Box::new(crate::OpenSettings), cx);
-            }))
-            .child(Button::new("change-connection").small().outline().label(m.main.change_connection).on_click(|_, window, cx| {
-                window.dispatch_action(Box::new(ChangeConnection), cx);
-            }))
+            .when_some(remote, |bar, place| bar.child(div().flex_none().text_size(px(12.)).text_color(t.muted).child(place)))
+            .child(
+                // .icon-btn
+                h_flex()
+                    .id("open-settings")
+                    .flex_none()
+                    .justify_center()
+                    .w(px(30.))
+                    .h(px(30.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(t.border)
+                    .bg(t.surface)
+                    .text_color(t.text)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover).border_color(t.border_strong))
+                    .tooltip(|window, cx| Tooltip::new(es_i18n::msg().settings.title).build(window, cx))
+                    .child(Icon::new(IconName::Settings).size(px(16.)))
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::OpenSettings), cx)),
+            )
     }
 }
 

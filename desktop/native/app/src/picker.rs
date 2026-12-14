@@ -12,7 +12,7 @@ use es_core::picker::{PickerModel, highlight_parts, push_recent, recent_lectures
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -324,21 +324,26 @@ impl Workspace {
             })),
         };
         let tip = (p.button_title)(SHORTCUT);
+        // .lp-btn (and .lp-step beside it: one joined control).
+        let t = crate::palette::tokens(cx);
+        let hover = t.surface_2;
         let button = h_flex()
             .id("lecture-picker")
             .flex_1()
             .min_w_0()
             .h(px(30.))
-            .pl_2p5()
-            .pr_2()
-            .gap_1p5()
+            .pl(px(10.))
+            .pr(px(8.))
+            .gap(px(6.))
             .border_1()
-            .border_color(if open { theme.ring } else { theme.border })
-            .when(around.is_none(), |b| b.rounded_md())
-            .bg(theme.background)
-            .text_sm()
+            .border_color(if open { t.accent } else { t.border })
+            .when(around.is_none(), |b| b.rounded(px(8.)))
+            .when(around.is_some(), |b| b.ml(px(-1.)).mr(px(-1.)))
+            .bg(t.surface)
+            .text_size(px(13.))
+            .text_color(t.text)
             .cursor_pointer()
-            .hover(|s| s.bg(theme.secondary))
+            .hover(move |s| s.bg(hover))
             .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             .on_click(cx.listener(|this, _, window, cx| this.toggle_picker(&TogglePicker, window, cx)))
             .child(div().flex_1().min_w_0().child(label))
@@ -349,12 +354,22 @@ impl Workspace {
                 Some((_, t)) => title(t),
                 None => none.to_string(),
             };
-            Button::new(id)
-                .icon(icon)
-                .small()
-                .outline()
-                .disabled(to.is_none())
-                .tooltip(tip)
+            let first = id == "lecture-prev";
+            let enabled = to.is_some();
+            h_flex()
+                .id(id)
+                .flex_none()
+                .justify_center()
+                .w(px(30.))
+                .h(px(30.))
+                .border_1()
+                .border_color(t.border)
+                .bg(t.surface)
+                .text_color(if enabled { t.text } else { t.muted.opacity(0.5) })
+                .map(|b| if first { b.rounded_l(px(8.)) } else { b.rounded_r(px(8.)) })
+                .when(enabled, |b| b.cursor_pointer().hover(move |s| s.bg(hover)))
+                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .child(Icon::new(icon).size(px(15.)))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if let Some((id, _)) = &to {
                         this.open_lecture(id, window, cx);
@@ -363,7 +378,8 @@ impl Workspace {
         };
         let steps = around.as_ref().map(|(.., prev, next)| (prev.clone(), next.clone()));
 
-        let mut bar = h_flex().relative().flex_1().min_w_0().max_w(px(640.)).gap_1();
+        // .lecture-picker: as wide as what it says, up to 460px.
+        let mut bar = h_flex().relative().min_w_0().max_w(px(460.));
         if let Some((prev, _)) = &steps {
             bar = bar.child(step("lecture-prev", IconName::ChevronLeft, prev.clone(), p.no_prev, p.prev_title, cx));
         }
