@@ -38,6 +38,9 @@ sha256sums_aarch64=('89b6c5e4682daeea9704ea0670f015e83863f0c7de22a9b9ea2468e7883
 package() {
   # makepkg has already unpacked the .deb (debian-binary, control.tar.*, data.tar.*) into $srcdir.
   bsdtar -xf data.tar.* -C "$pkgdir"
+  # The bundler puts a GStreamer plugin in every .deb for a webview's media (the Tauri app's); the native app has no
+  # webview, and the plugin would need glib2.
+  rm -rf "$pkgdir/usr/lib/$_pkgname/gstreamer-1.0"
 
   install -dm755 "$pkgdir/usr/share/licenses/$pkgname"
   ln -s "/usr/lib/$_pkgname/node/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/node-LICENSE"
