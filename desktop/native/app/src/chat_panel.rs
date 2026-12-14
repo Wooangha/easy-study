@@ -410,6 +410,11 @@ impl ChatPanel {
     }
 
     /// A Q&A of the notes or a 질문 표시: its chat, scrolled to the question, lit for a moment.
+    /// The keys go to the input ("/" on the slides).
+    pub fn focus_input(&self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.input.read(cx).focus_handle(cx), cx);
+    }
+
     pub fn reveal(&mut self, session_id: String, message_id: String, cx: &mut Context<Self>) {
         self.chat.update(cx, |c, cx| c.select(Some(session_id), cx));
         self.reveal = Some(message_id);
@@ -2130,7 +2135,10 @@ fn with_keys(text: &str, t: &Tokens) -> Div {
     let mut parts: Vec<(bool, String)> = Vec::new();
     for (i, c) in chars.iter().enumerate() {
         let alone = |j: Option<usize>| j.and_then(|j| chars.get(j)).is_none_or(|n| !n.is_alphanumeric());
-        let key = KEYS.contains(c) && alone(i.checked_sub(1)) && alone(Some(i + 1));
+        // "/" between two spaces is the key; in J/K and ↑/↓ it is a separator.
+        let spaced = |j: Option<usize>| j.and_then(|j| chars.get(j)).is_none_or(|n| n.is_whitespace());
+        let key = (KEYS.contains(c) && alone(i.checked_sub(1)) && alone(Some(i + 1)))
+            || (*c == '/' && spaced(i.checked_sub(1)) && spaced(Some(i + 1)));
         match parts.last_mut() {
             Some((false, s)) if !key => s.push(*c),
             _ => parts.push((key, c.to_string())),

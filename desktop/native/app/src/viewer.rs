@@ -43,7 +43,7 @@ const ABOVE: f32 = 89.;
 /// The toolbar's width besides the tools and the hint: its padding, the page box, ⋯ 필기, − 맞춤 + and the gaps.
 const TOOLBAR_FIXED: f32 = 24. + 80. + 10. + 10. + 62. + 10. + 10. + 112.;
 
-actions!(viewer, [NextSlide, PrevSlide, ZoomIn, ZoomOut, ZoomFit, UndoAnnotation, RedoAnnotation, DeleteSelected, Cancel]);
+actions!(viewer, [NextSlide, PrevSlide, ZoomIn, ZoomOut, ZoomFit, UndoAnnotation, RedoAnnotation, DeleteSelected, Cancel, FocusComposer]);
 
 pub fn bind_keys(cx: &mut App) {
     let ctx = Some("Viewer");
@@ -55,6 +55,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("up", PrevSlide, ctx),
         KeyBinding::new("pageup", PrevSlide, ctx),
         KeyBinding::new("escape", Cancel, ctx),
+        // (Typed into a text field, "/" stays text: GPUI prefers the character there.)
+        KeyBinding::new("/", FocusComposer, ctx),
         KeyBinding::new("delete", DeleteSelected, ctx),
         KeyBinding::new("backspace", DeleteSelected, ctx),
     ]);
@@ -98,6 +100,8 @@ pub enum ViewerEvent {
     OpenQa { session_id: String, message_id: String },
     /// A memo's link to a moment of a recording: the 녹음 tab plays it from there.
     PlayRecording { rid: String, t: f64 },
+    /// "/": the chat's input takes the keys (the web's Composer).
+    FocusComposer,
 }
 
 pub struct Viewer {
@@ -684,6 +688,7 @@ impl Render for Viewer {
                 }
             }))
             .on_action(cx.listener(|this, _: &Cancel, window, cx| this.escape(window, cx)))
+            .on_action(cx.listener(|_, _: &FocusComposer, _, cx| cx.emit(ViewerEvent::FocusComposer)))
             .on_scroll(cx.listener(Self::on_wheel))
             .on_pinch(cx.listener(|this, event: &PinchEvent, _, cx| this.on_pinch(event, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| window.focus(&this.focus, cx)))

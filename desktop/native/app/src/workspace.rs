@@ -735,6 +735,13 @@ impl Workspace {
                 chat.update(cx, |c, cx| c.reveal(session_id.clone(), message_id.clone(), cx));
                 cx.notify();
             }
+            crate::viewer::ViewerEvent::FocusComposer => {
+                let Some(chat) = this.chat.clone() else { return };
+                this.ui.layout_mut().side_tab = SideTab::Chat;
+                this.ui.save();
+                chat.update(cx, |c, cx| c.focus_input(window, cx));
+                cx.notify();
+            }
             crate::viewer::ViewerEvent::AttachItems { slide, items, ink } => {
                 let Some(chat) = this.chat.clone() else { return };
                 this.ui.layout_mut().side_tab = SideTab::Chat;

@@ -338,6 +338,13 @@ fn zoom(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ws: &Entity<Worksp
     cx.update(|cx| assert_eq!(input.read(cx).value().as_ref(), last.to_string(), "the box shows where it went"));
     press(cx, window, "k");
     cx.update(|cx| assert_eq!(viewer.read(cx).focused, last - 1, "the keys are the slides' again"));
+
+    // "/" on the slides: the 채팅 tab's input takes the keys.
+    press(cx, window, "/");
+    let panel = cx.update(|cx| ws.read(cx).chat.clone().expect("a lecture is open"));
+    let typing = cx.update_window(window, |_, window, cx| panel.read(cx).input.read(cx).focus_handle(cx).is_focused(window)).unwrap();
+    assert!(typing, "\"/\" gives the keys to the chat's input");
+    cx.update(|cx| assert_eq!(ws.read(cx).ui.layout().side_tab, easy_study::state::SideTab::Chat));
     jump(cx, "1");
 }
 
