@@ -10,6 +10,7 @@ use es_shell::config::{self, Theme};
 use es_shell::server;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::radio::Radio;
 use gpui_kit::component::{ActiveTheme, Disableable, Sizable, WindowExt, h_flex, v_flex};
@@ -103,20 +104,22 @@ impl SettingsView {
         });
     }
 
+    /// The web's .settings-nav: a gray column, the chosen section in the accent's soft color.
     fn nav(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let m = &es_i18n::msg().settings;
-        let theme = cx.theme().clone();
+        let t = crate::palette::tokens(cx);
         let item = |id: &'static str, section: Section, label: &'static str, cx: &mut Context<Self>| {
             let on = self.section == section;
+            let hover = t.surface_3;
             div()
                 .id(id)
-                .px_3()
-                .py_1p5()
-                .rounded_md()
-                .text_sm()
+                .px(px(14.))
+                .py(px(8.))
+                .rounded(px(8.))
+                .text_size(px(14.))
                 .cursor(CursorStyle::PointingHand)
-                .when(on, |d| d.bg(theme.accent).font_weight(FontWeight::SEMIBOLD))
-                .when(!on, |d| d.hover(|s| s.bg(theme.accent)))
+                .when(on, |d| d.bg(t.accent_soft).text_color(t.accent).font_weight(FontWeight::SEMIBOLD))
+                .when(!on, |d| d.text_color(t.text_2).hover(move |s| s.bg(hover)))
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.section = section;
@@ -125,11 +128,12 @@ impl SettingsView {
         };
         v_flex()
             .flex_none()
-            .w(px(150.))
-            .gap_0p5()
-            .pr_3()
-            .border_r_1()
-            .border_color(theme.border)
+            .w(px(160.))
+            .h_full()
+            .gap(px(4.))
+            .p(px(8.))
+            .rounded(px(10.))
+            .bg(t.surface_2)
             .child(item("settings-display", Section::Display, m.display, cx))
             .child(item("settings-study", Section::Study, m.study, cx))
             .when(self.ws.is_some(), |nav| nav.child(item("settings-recording", Section::Recording, m.recording, cx)))
@@ -165,6 +169,7 @@ impl SettingsView {
         let weak = ws.downgrade();
         v_flex()
             .gap_3()
+            .child(heading(m.recording, cx))
             .children(notice)
             .child(asr)
             .child(
@@ -183,20 +188,38 @@ impl SettingsView {
         let m = &es_i18n::msg().settings;
         let Some(app) = self.app() else { return hint(m.language_hint, cx).into_any_element() };
         let current = app.read(cx).config.theme();
-        let choice = |id: &'static str, label: &'static str, theme: Theme| {
+        let t = crate::palette::tokens(cx);
+        // The web's .segmented: one bordered row, the chosen one filled with the accent.
+        let choices = [(m.theme_system, Theme::System, "settings-theme-system"), (m.theme_light, Theme::Light, "settings-theme-light"), (m.theme_dark, Theme::Dark, "settings-theme-dark")];
+        let last = choices.len() - 1;
+        let segmented = h_flex().flex_none().children(choices.into_iter().enumerate().map(|(i, (label, theme, id))| {
             let app = app.downgrade();
-            Radio::new(id).label(label).checked(current == theme).on_click(move |_, window, cx| {
-                let _ = app.update(cx, |a, cx| a.set_theme(theme, window, cx));
-            })
-        };
-        let options = [
-            choice("settings-theme-system", m.theme_system, Theme::System),
-            choice("settings-theme-light", m.theme_light, Theme::Light),
-            choice("settings-theme-dark", m.theme_dark, Theme::Dark),
-        ];
+            let on = current == theme;
+            let hover = t.surface_2;
+            h_flex()
+                .id(id)
+                .h(px(34.))
+                .px(px(14.))
+                .border_1()
+                .border_color(if on { t.accent } else { t.border_strong })
+                .when(i > 0, |b| b.ml(px(-1.)))
+                .when(i == 0, |b| b.rounded_l(px(8.)))
+                .when(i == last, |b| b.rounded_r(px(8.)))
+                .bg(if on { t.accent } else { t.surface })
+                .text_size(px(14.))
+                .text_color(if on { t.accent_contrast } else { t.text })
+                .when(on, |b| b.font_weight(FontWeight::MEDIUM))
+                .when(!on, |b| b.cursor(CursorStyle::PointingHand).hover(move |s| s.bg(hover)))
+                .child(label)
+                .on_click(move |_, window, cx| {
+                    let _ = app.update(cx, |a, cx| a.set_theme(theme, window, cx));
+                })
+        }));
         v_flex()
-            .gap_4()
-            .child(field(m.theme, Some(m.theme_hint), h_flex().gap_4().children(options), cx))
+            .gap(px(14.))
+            .child(heading(m.display, cx))
+            .child(h_flex().gap(px(12.)).child(label(m.theme)).child(segmented))
+            .child(hint(m.theme_hint, cx))
             .child(hint(m.language_hint, cx))
             .into_any_element()
     }
@@ -218,21 +241,25 @@ impl SettingsView {
                 crate::llm::provider_picker("settings-llm", Some(&providers), choice.as_ref(), on_change, cx)
             }
         };
-        let mut body = v_flex().gap_4().child(field(m.llm, Some(m.llm_hint), picker, cx));
+        let mut body = v_flex().gap(px(18.)).child(heading(m.study, cx)).child(field(m.llm, Some(m.llm_hint), picker, cx));
         if let Some(ws) = &ws {
             let (neighbors, memos, markers) = {
                 let layout = ws.read(cx).ui.layout();
                 (layout.neighbors.unwrap_or(crate::chat::DEFAULT_NEIGHBORS), layout.memos_to_tutor.unwrap_or(true), layout.question_markers.unwrap_or(true))
             };
-            let options = (0..=3u32).map(|n| {
-                let target = ws.downgrade();
-                Radio::new(("settings-neighbors", n as usize))
-                    .label(if n == 0 { m.neighbors_none.to_string() } else { (m.neighbors_count)(n) })
-                    .checked(neighbors == n)
-                    .on_click(move |_, _, cx| {
-                        let _ = target.update(cx, |w, cx| w.set_neighbors(n, cx));
+            // The web's <select>: the choice, a caret, the four counts in its menu.
+            let named = |n: u32| if n == 0 { m.neighbors_none.to_string() } else { (m.neighbors_count)(n) };
+            let target = ws.downgrade();
+            let select = Button::new("settings-neighbors").outline().label(named(neighbors)).dropdown_caret(true).min_w(px(160.)).dropdown_menu(
+                move |menu: PopupMenu, _, _| {
+                    (0..=3u32).fold(menu, |menu, n| {
+                        let target = target.clone();
+                        menu.item(PopupMenuItem::new(named(n)).checked(neighbors == n).on_click(move |_, _, cx| {
+                            let _ = target.update(cx, |w, cx| w.set_neighbors(n, cx));
+                        }))
                     })
-            });
+                },
+            );
             let target = ws.downgrade();
             let memos = Checkbox::new("settings-memos-to-tutor").label(m.memos_to_tutor).checked(memos).on_click(move |on: &bool, _, cx| {
                 let on = *on;
@@ -244,7 +271,7 @@ impl SettingsView {
                 let _ = target.update(cx, |w, cx| w.set_question_markers(on, cx));
             });
             body = body
-                .child(field(m.neighbors, Some(m.neighbors_hint), h_flex().gap_4().flex_wrap().children(options), cx))
+                .child(v_flex().gap(px(8.)).child(h_flex().gap(px(12.)).child(label(m.neighbors)).child(select)).child(hint(m.neighbors_hint, cx)))
                 .child(field(m.annotations, Some(m.memos_to_tutor_hint), memos, cx))
                 .child(v_flex().gap_1().child(markers).child(hint(m.question_markers_hint, cx)));
         }
@@ -283,7 +310,7 @@ impl SettingsView {
                 window.close_all_dialogs(cx);
                 window.dispatch_action(Box::new(ChangeConnection), cx);
             }));
-        let mut body = v_flex().gap_5().child(field(m.connection, None, connection, cx));
+        let mut body = v_flex().gap_5().child(heading(m.desktop, cx)).child(field(m.connection, None, connection, cx));
         if remote.is_none() {
             let mut sharing = v_flex()
                 .gap_2()
@@ -390,7 +417,7 @@ impl SettingsView {
                 .child(div().w(px(150.)).flex_none().font_family(theme.mono_font_family.clone()).text_color(theme.muted_foreground).child(*keys))
                 .child(div().child(*what))
         }));
-        v_flex().gap_5().child(versions).children(updates).child(field(m.shortcuts, Some(m.shortcuts_hint), shortcuts, cx)).into_any_element()
+        v_flex().gap_5().child(heading(m.about, cx)).child(versions).children(updates).child(field(m.shortcuts, Some(m.shortcuts_hint), shortcuts, cx)).into_any_element()
     }
 
     /// 업데이트: the state, 업데이트 확인, the install or the release page, the automatic checks.
@@ -454,12 +481,22 @@ fn shortcut_keys() -> [&'static str; 10] {
 }
 
 /// A setting: its name, what it does, the control.
-fn field(label: &'static str, about: Option<&'static str>, control: impl IntoElement, cx: &App) -> impl IntoElement {
-    v_flex().gap_2().child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(label)).child(control).children(about.map(|a| hint(a, cx)))
+fn field(name: &'static str, about: Option<&'static str>, control: impl IntoElement, cx: &App) -> impl IntoElement {
+    v_flex().gap(px(8.)).child(label(name)).child(control).children(about.map(|a| hint(a, cx)))
+}
+
+/// A setting's name (the web's .settings-label).
+fn label(text: &'static str) -> Div {
+    div().flex_none().text_size(px(14.5)).font_weight(FontWeight::SEMIBOLD).child(text)
+}
+
+/// A section's title at the top of its page (the web's h3).
+fn heading(text: &'static str, cx: &App) -> Div {
+    div().text_size(px(17.)).font_weight(FontWeight::BOLD).text_color(crate::palette::tokens(cx).text).child(text)
 }
 
 fn hint(text: &'static str, cx: &App) -> Div {
-    div().text_xs().text_color(cx.theme().muted_foreground).child(text)
+    div().text_size(px(13.)).line_height(px(20.)).text_color(crate::palette::tokens(cx).muted).child(text)
 }
 
 impl Render for SettingsView {
@@ -473,8 +510,8 @@ impl Render for SettingsView {
         };
         h_flex()
             .items_start()
-            .h(px(460.))
+            .h(px(520.))
             .child(self.nav(cx))
-            .child(div().id("settings-content").flex_1().min_w_0().h_full().pl_5().overflow_y_scroll().child(content))
+            .child(div().id("settings-content").flex_1().min_w_0().h_full().pl(px(28.)).pr(px(8.)).pt(px(6.)).overflow_y_scroll().child(content))
     }
 }

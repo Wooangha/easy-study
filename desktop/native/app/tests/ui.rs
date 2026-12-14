@@ -142,12 +142,46 @@ fn main() {
     organise(&mut cx, window, &ws, &check, &seeded, &home, out.as_ref());
     drag_and_drop(&mut cx, window, &ws, &check, &seeded, out.as_ref());
     new_version(&mut cx, window, &ws, &check, &home, out.as_ref());
+    chooser(&mut cx, &images, &home, out.as_ref());
 
     drop(cx);
     let how = server.stop().expect("it was running");
     assert!(how.contains("종료 코드 0") || how.contains("exit code 0"), "{how}");
     std::fs::remove_dir_all(&home).unwrap();
     eprintln!("ui: ok");
+}
+
+/// The chooser, in a window of its own (a smoke run's app: nothing connects by itself): this computer, then another
+/// computer, then dark.
+fn chooser(cx: &mut HeadlessAppContext, images: &Arc<ServerImages>, home: &std::path::Path, out: Option<&PathBuf>) {
+    let root = home.join("chooser");
+    let dirs = es_shell::paths::Dirs { config: root.join("config"), logs: root.join("logs"), data: root.join("data") };
+    let slot: Rc<RefCell<Option<Entity<easy_study::app::EasyStudy>>>> = Rc::default();
+    let window = {
+        let slot = slot.clone();
+        let images = images.clone();
+        cx.open_window(size(px(1280.), px(840.)), move |window, cx| {
+            let app = cx.new(|cx| easy_study::app::EasyStudy::new(dirs, images, easy_study::smoke::Smoke::Chooser, window, cx));
+            *slot.borrow_mut() = Some(app.clone());
+            cx.new(|cx| gpui_kit::base::Root::new(app, window, cx))
+        })
+        .unwrap()
+    };
+    let window: AnyWindowHandle = window.into();
+    let app = slot.borrow().clone().unwrap();
+    settle(cx, window, |cx| app.read(cx).connection.is_none() && app.read(cx).busy.is_none());
+    snapshot(cx, window, out, "chooser");
+    cx.update_window(window, |_, window, cx| {
+        app.update(cx, |a, cx| {
+            a.mode = easy_study::app::Mode::Remote;
+            a.error = Some("서버에 연결하지 못했어요.".into());
+            a.set_theme(es_shell::config::Theme::Dark, window, cx);
+        })
+    })
+    .unwrap();
+    settle(cx, window, |_| true);
+    snapshot(cx, window, out, "chooser-remote-dark");
+    cx.update_window(window, |_, window, cx| app.update(cx, |a, cx| a.set_theme(es_shell::config::Theme::Light, window, cx))).unwrap();
 }
 
 /// The top bar's lecture picker, by its keys: ⌘K opens it on the open lecture's course, a search narrows it, Enter

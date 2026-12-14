@@ -51,6 +51,7 @@ pub static TEXTS: Texts = Texts {
         theme_light: "Light",
         theme_dark: "Dark",
         version: |v| format!("Version {v}"),
+        footer: |key| format!("You can change the connection later with \"Change connection…\" in ⚙ Settings › Desktop app, or in the menu with easy-study › Change connection… ({key})."),
     },
     library: Library {
         pick_title: "Choose library folder",

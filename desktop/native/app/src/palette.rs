@@ -1,7 +1,9 @@
 //! The web client's look (web/src/styles.css `:root` tokens) as the kit's theme: its colors in light and dark, the
 //! 14px base size (the kit's rem: every `text_sm()`, `p_2()` … scales with it) and its radii. `theme.json` maps the
-//! tokens (--bg, --surface, --border, --text, --muted, --accent …) onto the kit's color slots; [`tokens`] gives the
-//! tokens themselves to what the app draws on its own (the library's rows, badges …), as the web's CSS uses them.
+//! tokens (--surface, --border, --text, --muted, --accent …) onto the kit's color slots — the kit's "background" is the
+//! web's --surface (white: dialogs, inputs, menus are white there), the page's --bg is painted where the web shows
+//! it (the library's shelf). [`tokens`] gives the tokens themselves to what the app draws on its own (the library's
+//! rows, badges …), as the web's CSS uses them.
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
@@ -134,11 +136,11 @@ mod tests {
         let light = set.themes.iter().find(|t| !t.mode.is_dark()).unwrap();
         assert_eq!(light.font_size, Some(14.));
         let raw: serde_json::Value = serde_json::from_str(include_str!("theme.json")).unwrap();
-        // --bg, --text and --accent of web/src/styles.css.
-        assert_eq!(raw["themes"][0]["colors"]["background"], "#f5f6f8");
+        // --surface, --text and --accent of web/src/styles.css.
+        assert_eq!(raw["themes"][0]["colors"]["background"], "#ffffff");
         assert_eq!(raw["themes"][0]["colors"]["foreground"], "#1c2230");
         assert_eq!(raw["themes"][0]["colors"]["primary.background"], "#4b6bf5");
-        assert_eq!(raw["themes"][1]["colors"]["background"], "#0e1015");
+        assert_eq!(raw["themes"][1]["colors"]["background"], "#161920");
     }
 
     // theme.json and the tokens say the same.
@@ -147,7 +149,7 @@ mod tests {
         let raw: serde_json::Value = serde_json::from_str(include_str!("theme.json")).unwrap();
         for (i, values) in [super::LIGHT, super::DARK].into_iter().enumerate() {
             let colors = &raw["themes"][i]["colors"];
-            for (slot, token) in [("background", 0), ("list.background", 1), ("muted.background", 2), ("border", 4), ("foreground", 6), ("muted.foreground", 8), ("primary.background", 9), ("list.active.background", 11)] {
+            for (slot, token) in [("background", 1), ("list.background", 1), ("muted.background", 2), ("border", 4), ("foreground", 6), ("muted.foreground", 8), ("primary.background", 9), ("list.active.background", 11)] {
                 assert_eq!(colors[slot], format!("#{:06x}", values[token]), "{slot}");
             }
         }

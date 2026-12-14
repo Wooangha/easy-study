@@ -9,7 +9,6 @@ use std::collections::HashSet;
 
 use es_api::DocMeta;
 use es_core::picker::{PickerModel, highlight_parts, push_recent, recent_lectures, title_has_number};
-use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
@@ -399,10 +398,11 @@ impl Workspace {
             bar = bar
                 .child(deferred(anchored().position(point(px(0.), px(0.))).child(scrim)).with_priority(1))
                 .child(
+                    // Under the button itself (after ‹).
                     div()
                         .absolute()
                         .top_full()
-                        .left_0()
+                        .left(px(if steps.is_some() { 29. } else { 0. }))
                         .mt_1()
                         .child(deferred(anchored().snap_to_window_with_margin(px(8.)).child(self.render_panel(window, cx))).with_priority(2)),
                 );
@@ -449,13 +449,13 @@ impl Workspace {
                         .rounded_md()
                         .cursor_pointer()
                         .when(i == active, |r| r.bg(theme.secondary))
-                        .text_sm()
+                        .text_size(px(14.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .on_hover(cx.listener(move |this, hovered: &bool, _, cx| this.hover_row(i, *hovered, cx)))
                         .on_click(cx.listener(move |this, _, _, cx| this.toggle_course(&toggle, None, cx)))
                         .child(Icon::new(if *open { IconName::ChevronDown } else { IconName::ChevronRight }).small().text_color(theme.muted_foreground))
                         .child(div().min_w_0().truncate().child(label.clone()))
-                        .child(div().flex_none().text_xs().font_weight(FontWeight::NORMAL).text_color(theme.muted_foreground).child(count.to_string()))
+                        .child(div().flex_none().text_size(px(12.5)).font_weight(FontWeight::NORMAL).text_color(theme.muted_foreground).child(count.to_string()))
                         .into_any_element()
                 }
                 PickerRow::Lecture { doc, tag, number, ranges } => {
@@ -501,7 +501,7 @@ impl Workspace {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_sm()
+                                .text_size(px(14.))
                                 .text_color(color)
                                 .when(is_current, |t| t.font_weight(FontWeight::SEMIBOLD))
                                 .child(title),
@@ -558,7 +558,7 @@ impl Workspace {
                     .gap_2p5()
                     .border_b_1()
                     .border_color(theme.border)
-                    .child(Icon::new(IconName::Search).small().text_color(theme.muted_foreground))
+                    .child(Icon::new(IconName::Search).size(px(17.)).text_color(theme.muted_foreground))
                     .child(div().flex_1().min_w_0().child(Input::new(&panel.input).appearance(false)))
                     .child(div().flex_none().px_1p5().border_1().border_color(theme.border).rounded_sm().text_xs().text_color(theme.muted_foreground).child("Esc")),
             )
@@ -566,12 +566,19 @@ impl Workspace {
             .child(list)
             .child(
                 div().flex_none().p_1p5().border_t_1().border_color(theme.border).child(
-                    Button::new("picker-add-pdf")
-                        .ghost()
-                        .small()
-                        .w_full()
-                        .icon(IconName::Plus)
-                        .label(add_label)
+                    // .lp-add: on the left, like the rows.
+                    h_flex()
+                        .id("picker-add-pdf")
+                        .h(px(36.))
+                        .px(px(10.))
+                        .gap(px(8.))
+                        .rounded(px(6.))
+                        .text_size(px(14.))
+                        .text_color(theme.foreground)
+                        .cursor_pointer()
+                        .hover(|s| s.bg(theme.secondary))
+                        .child(Icon::new(IconName::Plus).size(px(15.)).text_color(theme.muted_foreground))
+                        .child(add_label)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.close_picker(window, cx);
                             this.act(Act::Upload(upload_id.clone()), window, cx);

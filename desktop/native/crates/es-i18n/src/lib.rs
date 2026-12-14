@@ -352,6 +352,8 @@ pub struct Chooser {
     pub theme_light: &'static str,
     pub theme_dark: &'static str,
     pub version: fn(&str) -> String,
+    /// Where the connection is changed later; {key} is the shortcut.
+    pub footer: fn(&str) -> String,
 }
 
 pub struct Library {

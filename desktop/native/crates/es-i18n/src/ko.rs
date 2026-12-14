@@ -51,6 +51,7 @@ pub static TEXTS: Texts = Texts {
         theme_light: "라이트",
         theme_dark: "다크",
         version: |v| format!("버전 {v}"),
+        footer: |key| format!("연결 대상은 나중에 ⚙ 설정 › 데스크톱 앱의 \"연결 대상 바꾸기…\", 또는 메뉴 easy-study › 연결 대상 바꾸기… ({key})에서 바꿀 수 있어요."),
     },
     library: Library {
         pick_title: "라이브러리 폴더 선택",
